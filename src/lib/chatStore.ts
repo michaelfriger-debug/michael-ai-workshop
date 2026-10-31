@@ -15,6 +15,10 @@ export interface LegacyMessage {
   attachments?: LegacyAttachment[];
   createdAt?: number;
   model?: string;
+  /** OpenRouter cost of this answer in USD (assistant messages only). */
+  cost?: number;
+  tokensIn?: number;
+  tokensOut?: number;
 }
 export interface LegacyChat { id: string; title: string; messages: LegacyMessage[]; createdAt: number }
 
