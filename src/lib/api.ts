@@ -487,3 +487,99 @@ export async function getCredits(): Promise<Credits> {
   }
   return json("/api/credits", { cache: "no-store" }, { retries: 0 });
 }
+
+// ---------- Video generation: /api/videos (server relays to OpenRouter /api/v1/videos) ----------
+export interface VideoModel {
+  id: string;
+  name: string;
+  description?: string;
+  supported_resolutions?: string[];
+  supported_aspect_ratios?: string[];
+  supported_durations?: number[];
+  supported_frame_images?: string[];
+  generate_audio?: boolean | null;
+  upscale_factor?: unknown;
+  creativity?: unknown;
+  pricing_skus?: Record<string, string>;
+}
+export type VideoStatus = "pending" | "in_progress" | "completed" | "failed" | "cancelled" | "expired";
+export interface VideoJob {
+  id: string;
+  status: VideoStatus;
+  urls?: string[];
+  expires_at?: number;
+  usage?: { cost?: number | null };
+  error?: string;
+}
+
+/** fetch for video endpoints — surfaces OpenRouter's own error message ({error:{message}}). */
+async function videoJson<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(path, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "TimeoutError") throw new ApiError(hebrewError(408), 408);
+    throw new ApiError(hebrewError(undefined));
+  }
+  const text = await res.text();
+  let j: unknown = null;
+  try { j = JSON.parse(text); } catch { /* not json */ }
+  if (!res.ok) {
+    const err = (j as { error?: unknown } | null)?.error;
+    const msg = typeof err === "string" ? err : (err as { message?: string } | undefined)?.message;
+    throw new ApiError(msg ? `הבקשה נכשלה: ${msg}` : hebrewError(res.status), res.status);
+  }
+  return j as T;
+}
+
+const MOCK_VIDEO_MODELS: VideoModel[] = [
+  { id: "x-ai/grok-imagine-video-1.5-lite", name: "Grok Imagine Video 1.5 Lite", supported_resolutions: ["480p", "720p"], supported_aspect_ratios: ["16:9", "9:16", "1:1"], supported_durations: [5, 8], supported_frame_images: ["first_frame"], generate_audio: true, pricing_skus: { cents_per_video_output_second_480p: "2", cents_per_video_output_second_720p: "3" } },
+  { id: "google/veo-3.1-lite", name: "Google Veo 3.1 Lite", supported_resolutions: ["720p", "1080p"], supported_aspect_ratios: ["16:9", "9:16"], supported_durations: [4, 6, 8], supported_frame_images: ["first_frame", "last_frame"], generate_audio: true, pricing_skus: { cents_per_video_output_second_720p: "5", cents_per_video_output_second_1080p: "8" } },
+];
+const mockJobs = new Map<string, number>();
+
+export async function getVideoModels(): Promise<VideoModel[]> {
+  if (isMockMode()) return mockDelay(MOCK_VIDEO_MODELS, 100);
+  const r = await videoJson<{ data?: VideoModel[] } | VideoModel[]>("/api/videos/models", { cache: "no-store" });
+  const list = Array.isArray(r) ? r : (r.data ?? []);
+  // video *generation* only — upscalers have upscale_factor / creativity
+  return list.filter((m) => m && typeof m.id === "string" && m.upscale_factor == null && m.creativity == null);
+}
+
+export async function createVideo(body: {
+  model: string; prompt?: string; duration?: number; aspect_ratio?: string; resolution?: string; generate_audio?: boolean;
+  frame_images?: { type: "image_url"; image_url: { url: string }; frame_type: "first_frame" | "last_frame" }[];
+}): Promise<VideoJob> {
+  if (isMockMode()) {
+    const id = `gen-vid-${Date.now()}-${"x".repeat(20)}`;
+    mockJobs.set(id, Date.now());
+    return mockDelay({ id, status: "pending" as const }, 400);
+  }
+  return videoJson<VideoJob>("/api/videos", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+
+export async function getVideo(id: string): Promise<VideoJob> {
+  if (isMockMode()) {
+    const started = mockJobs.get(id) ?? 0;
+    const done = Date.now() - started > 8000;
+    return mockDelay(done ? { id, status: "completed" as const, usage: { cost: 0.16 } } : { id, status: "in_progress" as const }, 100);
+  }
+  return videoJson<VideoJob>(`/api/videos/${enc(id)}`, { cache: "no-store" });
+}
+
+/** USD per second for a model at a resolution (pricing_skus are in cents). null when unknown. */
+export function videoPricePerSecond(m: VideoModel, resolution?: string, audio?: boolean): number | null {
+  const entries = Object.entries(m.pricing_skus ?? {})
+    .filter(([k]) => k.includes("second"))
+    .map(([k, v]) => [k.toLowerCase(), Number(v)] as const)
+    .filter(([, v]) => Number.isFinite(v));
+  if (!entries.length) return null;
+  const res = resolution?.toLowerCase();
+  let pool = res ? entries.filter(([k]) => k.endsWith(`_${res}`) || k.includes(`_${res}_`)) : [];
+  if (!pool.length) pool = entries;
+  const withAudio = pool.filter(([k]) => k.includes("audio"));
+  const noAudio = pool.filter(([k]) => !k.includes("audio"));
+  if (audio && withAudio.length) pool = withAudio;
+  else if (!audio && noAudio.length) pool = noAudio;
+  return Math.min(...pool.map(([, v]) => v)) / 100;
+}
