@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Bot, Feather, Folder, Plus, Settings, X } from "lucide-react";
+import { Bot, Clapperboard, Feather, Folder, Plus, Settings, X } from "lucide-react";
 import { getAgents, getMockChats, getWorkspaceList } from "@/lib/api";
 import { useLocalChats } from "@/lib/chatStore";
 import { useApi } from "@/lib/useApi";
@@ -120,6 +120,9 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
       <nav className="flex-1 overflow-y-auto px-3 pb-3">
         <Link to="/" onClick={onNavigate} className={cn(item, "border border-sidebar-border bg-background")}>
           <Plus className="size-4" /> שיחה חדשה
+        </Link>
+        <Link to="/video" onClick={onNavigate} className={cn(item, "mt-1", is("/video") && active)}>
+          <Clapperboard className="size-4" /> סרטונים
         </Link>
 
         <Label>סוכנים</Label>
