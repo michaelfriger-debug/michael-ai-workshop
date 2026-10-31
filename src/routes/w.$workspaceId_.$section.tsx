@@ -4,13 +4,14 @@ import { Bot, Plus } from "lucide-react";
 import { PageHeader } from "@/components/app/PageHeader";
 import { Btn, Card, Empty, Row, Toggle, inputCls } from "@/components/app/ui";
 import { sections, WorkspaceNav, type SectionId } from "@/components/app/WorkspaceNav";
-import { findWorkspace } from "@/mocks/data";
+import { getWorkspace } from "@/lib/api";
 import { toast } from "sonner";
 import { setTaskEnabled } from "@/lib/api";
 
 export const Route = createFileRoute("/w/$workspaceId_/$section")({
-  loader: ({ params }) => {
-    const ws = findWorkspace(params.workspaceId);
+  ssr: false,
+  loader: async ({ params }) => {
+    const ws = await getWorkspace(params.workspaceId);
     const section = sections.find((s) => s.id === params.section);
     if (!ws || !section) throw notFound();
     return { ws, section };

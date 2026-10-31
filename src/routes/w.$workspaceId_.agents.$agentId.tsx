@@ -5,13 +5,14 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/app/PageHeader";
 import { ModelSelector } from "@/components/app/ChatView";
 import { Btn, Card, Empty, Row, Toggle, inputCls } from "@/components/app/ui";
-import { findWorkspace, modelLabel, type ContentPost, type DiscoveredGroup } from "@/mocks/data";
+import { modelLabel, type ContentPost, type DiscoveredGroup } from "@/mocks/data";
 import { cn } from "@/lib/utils";
-import { discoveredGroupAction, runAgent, updateAgent, type AgentPatch } from "@/lib/api";
+import { discoveredGroupAction, getWorkspace, runAgent, toLegacySchedule, updateAgent, uploadPostImage, type AgentPatch } from "@/lib/api";
 
 export const Route = createFileRoute("/w/$workspaceId_/agents/$agentId")({
-  loader: ({ params }) => {
-    const ws = findWorkspace(params.workspaceId);
+  ssr: false,
+  loader: async ({ params }) => {
+    const ws = await getWorkspace(params.workspaceId);
     const agent = ws?.agents.find((a) => a.id === params.agentId);
     if (!ws || !agent) throw notFound();
     return { ws, agent };

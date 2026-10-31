@@ -4,14 +4,17 @@ import { FileCode, FileImage, FileText, Files, MessageSquare, MessagesSquare, Mo
 import { PageHeader } from "@/components/app/PageHeader";
 import { Btn, Card, Empty, Row, inputCls } from "@/components/app/ui";
 import { WorkspaceNav } from "@/components/app/WorkspaceNav";
-import { agents, findWorkspace, workspaceChats, type WorkspaceFile } from "@/mocks/data";
+import type { WorkspaceFile } from "@/mocks/data";
+import { getAgents, getWorkspace, getWorkspaceChatList } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/w/$workspaceId")({
-  loader: ({ params }) => {
-    const ws = findWorkspace(params.workspaceId);
+  ssr: false,
+  loader: async ({ params }) => {
+    const ws = await getWorkspace(params.workspaceId);
     if (!ws) throw notFound();
-    return { ws, chats: workspaceChats.filter((c) => c.workspaceId === ws.id) };
+    const [chats, agents] = await Promise.all([getWorkspaceChatList(ws.id).catch(() => []), getAgents()]);
+    return { ws, chats, agents };
   },
   head: ({ loaderData }) => ({
     meta: [
@@ -27,7 +30,7 @@ export const Route = createFileRoute("/w/$workspaceId")({
 const fileIcon = (k: WorkspaceFile["kind"]) => (k === "sql" ? <FileCode className="size-5" /> : k === "image" ? <FileImage className="size-5" /> : <FileText className="size-5" />);
 
 function WorkspacePage() {
-  const { ws, chats } = Route.useLoaderData();
+  const { ws, chats, agents } = Route.useLoaderData();
   const [tab, setTab] = useState<"chats" | "files" | "instructions">("chats");
   const [editing, setEditing] = useState(false);
   const [instructions, setInstructions] = useState(ws.instructions);
@@ -61,7 +64,7 @@ function WorkspacePage() {
   );
   const chatsList = chats.length ? (
     chats.map((c) => (
-      <Link key={c.id} to="/chat/$chatId" params={{ chatId: c.id }} className="flex min-h-14 items-center gap-3 border-t border-border py-2 first:border-t-0 hover:bg-accent/50 max-md:mb-3 max-md:rounded-xl max-md:border max-md:px-4 max-md:py-3">
+      <Link key={c.id} to="/chat/$chatId" params={{ chatId: c.id }} search={{ w: ws.id }} className="flex min-h-14 items-center gap-3 border-t border-border py-2 first:border-t-0 hover:bg-accent/50 max-md:mb-3 max-md:rounded-xl max-md:border max-md:px-4 max-md:py-3">
         <MessageSquare className="size-5 shrink-0 text-muted-foreground md:hidden" />
         <div className="min-w-0 flex-1">
           <div className="truncate">{c.title}</div>
