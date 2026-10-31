@@ -6,6 +6,7 @@ import { ModelSelector } from "@/components/app/ChatView";
 import { useTheme } from "@/components/app/ThemeToggle";
 import { StatusDot } from "@/components/app/StatusDot";
 import { Btn, Card, Row, Toggle } from "@/components/app/ui";
+import { useCredits, fmtUsd, creditsColor } from "@/components/app/CreditsBadge";
 import { getAgents, getSettings, type SettingsData } from "@/lib/api";
 import { setStoredModel } from "@/lib/chatStore";
 import { useApi } from "@/lib/useApi";
@@ -25,6 +26,29 @@ export const Route = createFileRoute("/settings")({
 
 const sessionTxt = { LOGGED_IN: "מחובר", LOGIN_REQUIRED: "נדרשת התחברות", CHECKPOINT: "נדרש אימות", UNKNOWN: "לא ידוע" };
 
+function CreditsCard() {
+  const { data, error, loading, refresh } = useCredits();
+  const usd = (v: number | null | undefined) => <bdi dir="ltr">{fmtUsd(v)}</bdi>;
+  return (
+    <Card title="OpenRouter">
+      {error || !data ? (
+        <Row meta={loading ? "טוען…" : "לא זמין"}>יתרה</Row>
+      ) : (
+        <>
+          <Row meta={<span className={`font-medium ${creditsColor(data.remaining)}`}>{usd(data.remaining)}</span>}>נותרו</Row>
+          <Row meta={usd(data.totalCredits)}>סך הכול נטען</Row>
+          <Row meta={usd(data.totalUsage)}>נוצל</Row>
+          <Row meta={usd(data.keyUsage)}>נוצל במפתח של האתר</Row>
+          {data.keyLimit !== null && (
+            <Row meta={<>{usd(data.keyLimitRemaining)} מתוך {usd(data.keyLimit)}</>}>מגבלת המפתח</Row>
+          )}
+        </>
+      )}
+      <Btn className="mt-3" onClick={() => { void refresh(); }}>{loading ? "מרענן…" : "רענן"}</Btn>
+    </Card>
+  );
+}
+
 function SettingsPage() {
   const { dark, set } = useTheme();
   const agents = useApi(getAgents, [], []);
@@ -42,6 +66,7 @@ function SettingsPage() {
             <Row meta={<ModelSelector value={model} onChange={setModel} />}>מודל ברירת מחדל</Row>
             <Row meta={<Toggle label="מצב כהה" checked={dark} onChange={set} />}>מצב כהה</Row>
           </Card>
+          <CreditsCard />
           <Card title="סוכנים">
             {agents.map((a) => <Row key={a.id} meta={<span className="flex items-center gap-2"><StatusDot status={a.status} />{a.status === "online" ? "מחובר" : "מנותק"}</span>}>{a.name}</Row>)}
           </Card>
