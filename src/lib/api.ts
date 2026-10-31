@@ -90,7 +90,7 @@ function uploadRaw<T>(path: string, file: File, onProgress?: (p: number) => void
       let r: Record<string, unknown> = {};
       try { r = JSON.parse(xhr.responseText); } catch {}
       if (xhr.status >= 200 && xhr.status < 300) resolve(r as T);
-      else reject(new ApiError(hebrewError(xhr.status, typeof r.error === "string" ? r.error : undefined), xhr.status));
+      else reject(new ApiError(hebrewError(xhr.status, typeof r["error"] === "string" ? r["error"] : undefined), xhr.status));
     };
     xhr.onerror = () => reject(new ApiError(hebrewError(undefined)));
     xhr.ontimeout = () => reject(new ApiError(hebrewError(408), 408));
