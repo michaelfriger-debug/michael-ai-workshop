@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, ArrowUp, ChevronDown, FileText, Globe, Mic, MonitorPlay, Paperclip, RefreshCw, Square, Star, X } from "lucide-react";
 import type { Attachment, Message } from "@/mocks/data";
 import { toast } from "sonner";
-import { ApiError, CHAT_ACCEPT, MAX_UPLOAD_BYTES, getModels, getWorkspaceList, streamChat, uploadChatAttachment, workspaceReply, type ApiModel } from "@/lib/api";
+import { ApiError, CHAT_ACCEPT, MAX_UPLOAD_BYTES, getModels, getWorkspaceList, streamChat, uploadChatAttachment, workspaceReply, type ApiModel, type ChatUsage } from "@/lib/api";
 import { autoTitle, createLocalChat, getLocalChat, getStoredModel, saveLocalChat, setStoredModel, useLocalChats, type LegacyMessage } from "@/lib/chatStore";
 import { useApi } from "@/lib/useApi";
 import { Markdown } from "./Markdown";
@@ -208,7 +208,18 @@ export function ModelSelector({ value, onChange }: { value: string; onChange: (v
   );
 }
 
-function Bubble({ m, onRetry, onEdit }: { m: Message; onRetry: () => void; onEdit?: (() => void) | undefined }) {
+/** UI message + optional OpenRouter usage (kept in the same localStorage structure). */
+type CostedMessage = Message & { cost?: number | undefined; tokensIn?: number | undefined; tokensOut?: number | undefined };
+
+/** $0.0004 for tiny amounts, $0.012 / $1.23 for bigger ones. */
+function fmtCost(c: number): string {
+  if (c === 0) return "$0";
+  if (c < 0.01) return `$${c.toFixed(4)}`;
+  if (c < 1) return `$${c.toFixed(3)}`;
+  return `$${c.toFixed(2)}`;
+}
+
+function Bubble({ m, onRetry, onEdit }: { m: CostedMessage; onRetry: () => void; onEdit?: (() => void) | undefined }) {
   if (m.error)
     return (
       <div role="alert" className="flex w-fit max-w-full flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-error-soft px-3 py-1 text-destructive">
@@ -230,11 +241,18 @@ function Bubble({ m, onRetry, onEdit }: { m: Message; onRetry: () => void; onEdi
       </div>
     );
   return (
-    <div className="flex justify-end">
+    <div className="flex flex-col items-end gap-1">
       <div className="max-w-[92%] rounded-2xl bg-muted px-4 py-3 md:max-w-[75%]">
         {m.author && <div className="mb-1 text-sm text-muted-foreground">{m.author}</div>}
         <Markdown>{m.content}</Markdown>
       </div>
+      {(m.cost != null || m.tokensOut != null) && (
+        <div className="px-2 text-[11px] text-muted-foreground" title={`טוקנים: ${(m.tokensIn ?? 0).toLocaleString()} נכנסו · ${(m.tokensOut ?? 0).toLocaleString()} יצאו`}>
+          {m.cost != null && <bdi dir="ltr">{fmtCost(m.cost)}</bdi>}
+          {m.cost != null && m.tokensOut != null && " · "}
+          {m.tokensOut != null && <>{((m.tokensIn ?? 0) + m.tokensOut).toLocaleString()} טוקנים</>}
+        </div>
+      )}
     </div>
   );
 }
@@ -245,7 +263,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   /** Regular chat id in localStorage "michael-ai-chats-v2". Omit to create a new chat on first send. */
   localChatId?: string | undefined;
 }) {
-  const [messages, setMessages] = useState<Message[]>(initialMessages);
+  const [messages, setMessages] = useState<CostedMessage[]>(initialMessages);
   const [model, setModelState] = useState(initialModel);
   const [text, setText] = useState("");
   const [pending, setPending] = useState<Attachment[]>([]);
@@ -292,15 +310,18 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   const abortRef = useRef<AbortController | null>(null);
 
   /** Legacy message objects (no UI-only fields, no error boxes). */
-  const toLegacy = (list: Message[]): LegacyMessage[] =>
+  const toLegacy = (list: CostedMessage[]): LegacyMessage[] =>
     list.filter((m) => !m.error).map((m) => ({
       role: m.role, content: m.content,
       ...(m.attachments ? { attachments: m.attachments as NonNullable<LegacyMessage["attachments"]> } : {}),
       ...(m.createdAt ? { createdAt: m.createdAt } : {}),
       ...(m.model ? { model: m.model } : {}),
+      ...(m.cost != null ? { cost: m.cost } : {}),
+      ...(m.tokensIn != null ? { tokensIn: m.tokensIn } : {}),
+      ...(m.tokensOut != null ? { tokensOut: m.tokensOut } : {}),
     }));
 
-  const persist = (list: Message[]) => {
+  const persist = (list: CostedMessage[]) => {
     if (!isLocal) return;
     const id = storeIdRef.current;
     const existing = id ? getLocalChat(id) : undefined;
@@ -324,23 +345,29 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
       return !v;
     });
   };
+  const totalCost = messages.reduce((s, m) => s + (typeof m.cost === "number" ? m.cost : 0), 0);
   const agentCapable = isLocal && OPENROUTER_ID.test(model);
   const effectiveModel = agentCapable && agentMode ? `openclaw:openrouter/${model}` : model;
 
-  const respond = async (history: Message[], attachmentIds: string[]) => {
+  const respond = async (history: CostedMessage[], attachmentIds: string[]) => {
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     setThinking(true); setStreaming("");
     const last = history.at(-1)?.content ?? "";
+    let usage: ChatUsage | null = null;
     try {
       // Same body as legacy sendMessage(): { messages: chat.messages, model, workspaceId, chatId, attachmentIds }
       const answer = !isLocal
         ? await workspaceReply(workspaceId!, chatId!, { content: last, model, attachmentIds }, ctrl.signal)
         : await streamChat(
             { messages: toLegacy(history), model: effectiveModel, workspaceId: null, chatId: storeIdRef.current ?? null, attachmentIds },
-            setStreaming, ctrl.signal);
+            setStreaming, ctrl.signal, (u) => { usage = u; });
+      const u = usage as ChatUsage | null;
+      const costFields = u
+        ? { ...(u.cost != null ? { cost: u.cost } : {}), tokensIn: u.tokensIn, tokensOut: u.tokensOut }
+        : {};
       setMessages((p) => {
-        const next: Message[] = [...p, { role: "assistant", content: answer, createdAt: Date.now(), model: effectiveModel }];
+        const next: CostedMessage[] = [...p, { role: "assistant", content: answer, createdAt: Date.now(), model: effectiveModel, ...costFields }];
         if (answer.trim()) persist(next);
         return next;
       });
@@ -481,7 +508,10 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
               <button aria-label="שלח" onClick={send} className="grid size-11 shrink-0 place-items-center rounded-xl bg-send text-send-foreground disabled:opacity-50" disabled={(!text.trim() && !pending.length) || uploading}><ArrowUp className="size-5" /></button>
             )}
           </div>
-          <p className="mt-2 text-center text-xs text-muted-foreground">Michael AI יכול לטעות. בדוק מידע חשוב. {uploading ? "מעלה קובץ..." : ""}</p>
+          <p className="mt-2 text-center text-xs text-muted-foreground">
+            Michael AI יכול לטעות. בדוק מידע חשוב. {uploading ? "מעלה קובץ..." : ""}
+            {totalCost > 0 && <> · עלות השיחה: <bdi dir="ltr" className="font-medium">{fmtCost(totalCost)}</bdi></>}
+          </p>
         </div>
       </div>
     </>
