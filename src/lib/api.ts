@@ -88,7 +88,7 @@ const mockDelay = <T,>(v: T, ms = 400) => sleep(ms).then(() => v);
 // ---------- Types (as used by legacy client) ----------
 export interface ApiModel { id: string; name: string; icon?: string }
 export interface ApiAttachment { id: string; name: string; size?: number; type?: string }
-export interface ChatMessage { role: "user" | "assistant" | "system"; content: string }
+export interface ChatMessage { role: "user" | "assistant" | "system"; content: string; attachments?: unknown[]; createdAt?: number; model?: string }
 type Items<T> = { items: T[] };
 export type WorkspaceSection = "agents" | "tasks" | "prompts" | "files";
 
@@ -395,7 +395,7 @@ export async function getWorkspaceChatList(workspaceId: string): Promise<mock.Ch
 }
 
 // ---------- Settings (legacy: default model comes from GET /api/models) ----------
-export interface SettingsData { defaultModel: string; browserHealth: { ok: boolean; version: string } | null; facebookSession: keyof typeof mock.settings extends never ? string : string | null }
+export interface SettingsData { defaultModel: string; browserHealth: { ok: boolean; version: string } | null; facebookSession: typeof mock.settings.facebookSession | null }
 export async function getSettings(): Promise<SettingsData> {
   if (isMockMode()) return mockDelay({ defaultModel: mock.settings.defaultModel, browserHealth: mock.settings.browserHealth, facebookSession: mock.settings.facebookSession }, 50);
   const m = await getModels();
