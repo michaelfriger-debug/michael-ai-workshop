@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, ArrowUp, ChevronDown, FileText, Mic, Paperclip, RefreshCw, Square, X } from "lucide-react";
 import type { Attachment, Message } from "@/mocks/data";
-import { ApiError, getModels, getWorkspaceList, streamChat, uploadChatAttachment, workspaceReply, type ApiModel } from "@/lib/api";
+import { toast } from "sonner";
+import { ApiError, CHAT_ACCEPT, MAX_UPLOAD_BYTES, getModels, getWorkspaceList, streamChat, uploadChatAttachment, workspaceReply, type ApiModel } from "@/lib/api";
 import { autoTitle, createLocalChat, getLocalChat, getStoredModel, saveLocalChat, setStoredModel, type LegacyMessage } from "@/lib/chatStore";
 import { useApi } from "@/lib/useApi";
 import { Markdown } from "./Markdown";
@@ -174,16 +175,30 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
     void respond(history, lastUser?.attachments?.map((a) => a.id) ?? []);
   };
   const stop = () => { abortRef.current?.abort(); };
+  const [progress, setProgress] = useState<{ key: string; name: string; p: number }[]>([]);
+  const uploadCtrls = useRef(new Map<string, AbortController>());
+  const cancelUpload = (key: string) => { uploadCtrls.current.get(key)?.abort(); };
   const onFiles = async (files: File[]) => {
     setUploading(true);
     try {
       for (const f of files) {
-        const att = await uploadChatAttachment(f);
-        // keep the server attachment object as-is (legacy stores result.attachment)
-        setPending((p) => [...p, { ...att, name: att.name || f.name }]);
+        // legacy chatFileInput change: 20 MB limit
+        if (f.size > MAX_UPLOAD_BYTES) { toast.error(f.name + " גדול מ-20 MB"); continue; }
+        const key = crypto.randomUUID();
+        const ctrl = new AbortController();
+        uploadCtrls.current.set(key, ctrl);
+        setProgress((p) => [...p, { key, name: f.name, p: 0 }]);
+        try {
+          const att = await uploadChatAttachment(f, (v) => setProgress((p) => p.map((x) => (x.key === key ? { ...x, p: v } : x))), ctrl.signal);
+          // keep the server attachment object as-is (legacy stores result.attachment)
+          setPending((p) => [...p, { ...att, name: att.name || f.name }]);
+        } catch (e) {
+          if (!(e instanceof ApiError && e.status === 0)) toast.error(e instanceof Error ? e.message : "העלאה נכשלה");
+        } finally {
+          uploadCtrls.current.delete(key);
+          setProgress((p) => p.filter((x) => x.key !== key));
+        }
       }
-    } catch (e) {
-      setMessages((p) => [...p, { role: "assistant", content: "", error: e instanceof Error ? e.message : "העלאה נכשלה" }]);
     } finally { setUploading(false); }
   };
 
@@ -204,12 +219,19 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
       </div>
       <div className="shrink-0 border-t border-border px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6">
         <div className="mx-auto max-w-3xl">
-          {pending.length > 0 && (
+          {(pending.length > 0 || progress.length > 0) && (
             <div className="mb-2 flex flex-wrap gap-2">
               {pending.map((a) => (
                 <span key={a.id} className="flex items-center gap-1 rounded-lg border border-border bg-muted ps-3 text-sm">
                   <FileText className="size-4" /> {a.name}
                   <button aria-label={`הסר ${a.name}`} onClick={() => setPending((p) => p.filter((x) => x.id !== a.id))} className="grid size-11 place-items-center"><X className="size-4" /></button>
+                </span>
+              ))}
+              {progress.map((u) => (
+                <span key={u.key} className="relative flex items-center gap-1 overflow-hidden rounded-lg border border-border bg-muted ps-3 text-sm">
+                  <span aria-hidden className="absolute inset-y-0 right-0 bg-accent transition-all" style={{ width: `${Math.round(u.p * 100)}%` }} />
+                  <span className="relative flex items-center gap-1"><FileText className="size-4" /> {u.name} · {Math.round(u.p * 100)}%</span>
+                  <button aria-label={`בטל העלאה של ${u.name}`} onClick={() => cancelUpload(u.key)} className="relative grid size-11 place-items-center"><X className="size-4" /></button>
                 </span>
               ))}
             </div>
@@ -222,7 +244,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
                 ))}
               </ul>
             )}
-            <input ref={fileRef} type="file" hidden multiple onChange={(e) => {
+            <input ref={fileRef} type="file" hidden multiple accept={CHAT_ACCEPT} onChange={(e) => {
               const files = Array.from(e.target.files ?? []);
               e.target.value = "";
               void onFiles(files);

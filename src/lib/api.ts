@@ -224,9 +224,11 @@ export async function createSectionItem(workspaceId: string, section: Exclude<Wo
   if (isMockMode()) return mockDelay({ success: true });
   return jsonOk<{ success?: boolean; error?: string }>(`/api/workspaces/${enc(workspaceId)}/${section}`, postJson(payload));
 }
-export async function uploadWorkspaceFile(workspaceId: string, file: File) {
-  if (isMockMode()) return mockDelay({ success: true });
-  return jsonOk<{ success?: boolean; error?: string }>(`/api/workspaces/${enc(workspaceId)}/files/upload`, rawFile(file));
+export async function uploadWorkspaceFile(workspaceId: string, file: File, onProgress?: (p: number) => void) {
+  if (isMockMode()) return mockUpload({ success: true }, onProgress);
+  const r = await uploadRaw<{ success?: boolean; error?: string }>(`/api/workspaces/${enc(workspaceId)}/files/upload`, file, onProgress);
+  if (!r.success) throw new ApiError(`העלאת הקובץ נכשלה: ${r.error || "Unknown error"}`);
+  return r;
 }
 export async function getResults<T = unknown>(workspaceId: string): Promise<{ results: T[] }> {
   if (isMockMode()) return mockDelay({ results: (mock.findWorkspace(workspaceId)?.results ?? []) as T[] }, 50);
