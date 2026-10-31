@@ -108,8 +108,10 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
   return (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
       <div className="flex items-center gap-3 px-4 py-4">
-        <div className="grid size-9 place-items-center rounded-lg bg-user-bubble font-bold text-user-bubble-foreground">M</div>
-        <span className="flex-1 text-lg font-bold">Michael AI</span>
+        <Link to="/" onClick={onNavigate} aria-label="חזרה למסך הבית" title="חזרה למסך הבית" className="-m-1 flex min-h-11 flex-1 items-center gap-3 rounded-lg p-1 hover:bg-sidebar-accent">
+          <div className="grid size-9 place-items-center rounded-lg bg-user-bubble font-bold text-user-bubble-foreground">M</div>
+          <span className="text-lg font-bold">Michael AI</span>
+        </Link>
         {onClose && (
           <button aria-label="סגור תפריט" onClick={onClose} className="grid size-11 place-items-center rounded-lg hover:bg-sidebar-accent">
             <X className="size-5" />
