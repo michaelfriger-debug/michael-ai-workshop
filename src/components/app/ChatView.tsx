@@ -70,15 +70,25 @@ function priceLabel(p?: { prompt?: string; completion?: string }): string | unde
 const NON_CHAT = /(guard|embed|moderat|rerank|tts|whisper|transcri|speech)/i;
 const isChatModel = (m: { id: string; name: string }) => !NON_CHAT.test(m.id) && !NON_CHAT.test(m.name);
 
+/** Image models: show an approximate price per picture instead of per 1M tokens.
+ *  Uses pricing.image_output when OpenRouter gives it; otherwise ~1,290 output tokens per image (Gemini's size). */
+function imagePriceLabel(p?: { completion?: string; image_output?: string }): string | undefined {
+  const per = Number(p?.image_output);
+  if (Number.isFinite(per) && per > 0) return `~$${per.toFixed(3)} לתמונה`;
+  const o = Number(p?.completion);
+  if (!Number.isFinite(o) || o <= 0) return undefined;
+  return `~$${(o * 1290).toFixed(3)} לתמונה (הערכה)`;
+}
+
 async function fetchOpenRouterModels(): Promise<ModelOption[]> {
   const res = await fetch("https://openrouter.ai/api/v1/models", { signal: AbortSignal.timeout(20_000) });
   if (!res.ok) throw new Error(String(res.status));
-  const j = (await res.json()) as { data?: { id: string; name?: string; pricing?: { prompt?: string; completion?: string }; architecture?: { output_modalities?: string[] }; supported_parameters?: string[] }[] };
+  const j = (await res.json()) as { data?: { id: string; name?: string; pricing?: { prompt?: string; completion?: string; image_output?: string }; architecture?: { output_modalities?: string[] }; supported_parameters?: string[] }[] };
   const list: ModelOption[] = (j.data ?? [])
     .filter((m) => typeof m.id === "string" && OPENROUTER_ID.test(m.id))
     .filter((m) => !m.architecture?.output_modalities || m.architecture.output_modalities.includes("text") || m.architecture.output_modalities.includes("image"))
     .filter((m) => isChatModel({ id: m.id, name: m.name || m.id }))
-    .map((m) => ({ id: m.id, name: m.name || m.id, price: priceLabel(m.pricing), tools: (m.supported_parameters ?? []).includes("tools"), image: !!m.architecture?.output_modalities?.includes("image") }));
+    .map((m) => ({ id: m.id, name: m.name || m.id, price: m.architecture?.output_modalities?.includes("image") ? imagePriceLabel(m.pricing) : priceLabel(m.pricing), tools: (m.supported_parameters ?? []).includes("tools"), image: !!m.architecture?.output_modalities?.includes("image") }));
   list.sort((a, b) => a.name.localeCompare(b.name));
   writeJson(OR_CACHE_KEY, { at: Date.now(), models: list });
   return list;
