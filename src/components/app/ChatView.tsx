@@ -112,7 +112,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   const toLegacy = (list: Message[]): LegacyMessage[] =>
     list.filter((m) => !m.error).map((m) => ({
       role: m.role, content: m.content,
-      ...(m.attachments ? { attachments: m.attachments as LegacyMessage["attachments"] } : {}),
+      ...(m.attachments ? { attachments: m.attachments as NonNullable<LegacyMessage["attachments"]> } : {}),
       ...(m.createdAt ? { createdAt: m.createdAt } : {}),
       ...(m.model ? { model: m.model } : {}),
     }));

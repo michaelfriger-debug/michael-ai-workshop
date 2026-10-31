@@ -275,7 +275,7 @@ export async function getAgents(): Promise<mock.Agent[]> {
 }
 
 // ---------- Normalized workspace data (server shape -> UI shape) ----------
-type Raw = Record<string, unknown>;
+type Raw = Partial<Record<"action"|"active"|"activity"|"agentName"|"agents"|"answer"|"connections"|"content"|"contentQueue"|"createdAt"|"days"|"decisions"|"description"|"discoveredGroups"|"enabled"|"facts"|"files"|"frequency"|"id"|"instructions"|"labels"|"lastRunAt"|"lastRunStatus"|"memory"|"message"|"messages"|"model"|"name"|"nextRunAt"|"output"|"prompts"|"publicId"|"results"|"role"|"schedule"|"scheduleEnabled"|"scheduledAt"|"score"|"size"|"status"|"summary"|"tasks"|"text"|"time"|"timezone"|"timing"|"title"|"todos"|"tools"|"type"|"updatedAt"|"url"|"workspaceId", unknown>> & Record<string, unknown>;
 const arr = (v: unknown): Raw[] => (Array.isArray(v) ? (v as Raw[]) : []);
 const str = (v: unknown, d = "") => (v === undefined || v === null ? d : String(v));
 const fmtDate = (v: unknown) => {
