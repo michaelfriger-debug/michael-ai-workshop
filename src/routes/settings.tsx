@@ -6,7 +6,10 @@ import { ModelSelector } from "@/components/app/ChatView";
 import { useTheme } from "@/components/app/ThemeToggle";
 import { StatusDot } from "@/components/app/StatusDot";
 import { Btn, Card, Row, Toggle } from "@/components/app/ui";
-import { agents, settings } from "@/mocks/data";
+import { getAgents, getSettings, type SettingsData } from "@/lib/api";
+import { setStoredModel } from "@/lib/chatStore";
+import { useApi } from "@/lib/useApi";
+import { useEffect } from "react";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
@@ -24,7 +27,12 @@ const sessionTxt = { LOGGED_IN: "מחובר", LOGIN_REQUIRED: "נדרשת התח
 
 function SettingsPage() {
   const { dark, set } = useTheme();
-  const [model, setModel] = useState(settings.defaultModel);
+  const agents = useApi(getAgents, [], []);
+  const settings = useApi<SettingsData | null>(getSettings, [], null);
+  const [model, setModelState] = useState("");
+  useEffect(() => { if (settings) setModelState(settings.defaultModel); }, [settings]);
+  // legacy has no settings save endpoint; model choice is kept like selectModel() does
+  const setModel = (m: string) => { setModelState(m); setStoredModel(m); };
   return (
     <>
       <PageHeader title="הגדרות" />
@@ -38,8 +46,8 @@ function SettingsPage() {
             {agents.map((a) => <Row key={a.id} meta={<span className="flex items-center gap-2"><StatusDot status={a.status} />{a.status === "online" ? "מחובר" : "מנותק"}</span>}>{a.name}</Row>)}
           </Card>
           <Card title="פייסבוק ודפדפן">
-            <Row meta={<span className="flex items-center gap-2"><StatusDot status={settings.browserHealth.ok ? "online" : "offline"} /><span dir="ltr" className="max-sm:hidden">{settings.browserHealth.version}</span></span>}>דפדפן Chrome</Row>
-            <Row meta={sessionTxt[settings.facebookSession]}>חיבור לפייסבוק</Row>
+            <Row meta={settings?.browserHealth ? <span className="flex items-center gap-2"><StatusDot status={settings.browserHealth.ok ? "online" : "offline"} /><span dir="ltr" className="max-sm:hidden">{settings.browserHealth.version}</span></span> : "לא זמין"}>דפדפן Chrome</Row>
+            <Row meta={settings?.facebookSession ? sessionTxt[settings.facebookSession] : "לא זמין"}>חיבור לפייסבוק</Row>
             <Btn className="mt-3" onClick={() => toast("בדיקת חיבור התחילה (דמו)")}>בדוק חיבור</Btn>
           </Card>
         </div>
