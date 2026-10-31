@@ -88,7 +88,7 @@ const mockDelay = <T,>(v: T, ms = 400) => sleep(ms).then(() => v);
 // ---------- Types (as used by legacy client) ----------
 export interface ApiModel { id: string; name: string; icon?: string }
 export interface ApiAttachment { id: string; name: string; size?: number; type?: string }
-export interface ChatMessage { role: "user" | "assistant" | "system"; content: string }
+export interface ChatMessage { role: "user" | "assistant" | "system"; content: string; attachments?: unknown[]; createdAt?: number; model?: string }
 type Items<T> = { items: T[] };
 export type WorkspaceSection = "agents" | "tasks" | "prompts" | "files";
 
@@ -258,4 +258,155 @@ export async function discoveredGroupAction(workspaceId: string, agentId: string
 export async function uploadPostImage(file: File): Promise<{ filename: string; path: string; type: string; size: number }> {
   if (isMockMode()) return mockDelay({ filename: file.name, path: URL.createObjectURL(file), type: file.type, size: file.size });
   return jsonOk("/api/uploads/image", rawFile(file, false)) as never;
+}
+
+// ---------- Built-in agents (legacy openHermesAgent / openOpenClawAgent) ----------
+// Legacy: an agent is "available" when its model id is in GET /api/models.
+export const HERMES_MODEL = "hermes-agent";
+export const OPENCLAW_MODEL = "openclaw:openrouter/openai/gpt-5.6-luna";
+export async function getAgents(): Promise<mock.Agent[]> {
+  if (isMockMode()) return mockDelay(mock.agents, 50);
+  let ids: string[] = [];
+  try { ids = (await getModels()).models.map((m) => m.id); } catch { ids = []; }
+  return [
+    { id: "hermes", name: "Hermes Agent", short: "Hermes", defaultModel: HERMES_MODEL, status: ids.includes(HERMES_MODEL) ? "online" : "offline" },
+    { id: "openclaw", name: "OpenClaw Agent", short: "OpenClaw", defaultModel: OPENCLAW_MODEL, status: ids.includes(OPENCLAW_MODEL) ? "online" : "offline" },
+  ];
+}
+
+// ---------- Normalized workspace data (server shape -> UI shape) ----------
+type Raw = Partial<Record<"action"|"active"|"activity"|"agentName"|"agents"|"answer"|"connections"|"content"|"contentQueue"|"createdAt"|"days"|"decisions"|"description"|"discoveredGroups"|"enabled"|"facts"|"files"|"frequency"|"id"|"instructions"|"labels"|"lastRunAt"|"lastRunStatus"|"memory"|"message"|"messages"|"model"|"name"|"nextRunAt"|"output"|"prompts"|"publicId"|"results"|"role"|"schedule"|"scheduleEnabled"|"scheduledAt"|"score"|"size"|"status"|"summary"|"tasks"|"text"|"time"|"timezone"|"timing"|"title"|"todos"|"tools"|"type"|"updatedAt"|"url"|"workspaceId", unknown>> & Record<string, unknown>;
+const arr = (v: unknown): Raw[] => (Array.isArray(v) ? (v as Raw[]) : []);
+const str = (v: unknown, d = "") => (v === undefined || v === null ? d : String(v));
+const fmtDate = (v: unknown) => {
+  if (!v) return "";
+  const d = new Date(typeof v === "number" ? v : String(v));
+  return isNaN(d.getTime()) ? String(v) : d.toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" });
+};
+const fmtSize = (n: unknown) => (typeof n === "number" ? `${Math.max(1, Math.ceil(n / 1024))}KB` : str(n));
+const fileKind = (name: string, type: string): mock.WorkspaceFile["kind"] =>
+  type.startsWith("image/") ? "image" : /\.sql$/i.test(name) ? "sql" : /\.pdf$/i.test(name) || type === "application/pdf" ? "pdf" : "doc";
+
+// Legacy tool list (index.html availableTools) and schedule days ("sun".."sat").
+export const LEGACY_TOOLS = [
+  ["web_search", "Web Search"], ["browser", "Browser"], ["http", "HTTP / API"],
+  ["files", "Files"], ["terminal", "Code / Terminal"], ["vision", "Vision"],
+] as const;
+const DAY_CODES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const FREQ_DAYS: Record<string, number[]> = { daily: [0, 1, 2, 3, 4, 5, 6], weekdays: [0, 1, 2, 3, 4], weekends: [5, 6] };
+
+function normSchedule(s: unknown): mock.WorkspaceAgent["schedule"] {
+  const r = (s ?? {}) as Raw;
+  const frequency = str(r.frequency, "daily");
+  const days = frequency === "custom"
+    ? arr(r.days).map((d) => DAY_CODES.indexOf(String(d))).filter((i) => i >= 0)
+    : FREQ_DAYS[frequency] ?? [0, 1, 2, 3, 4, 5, 6];
+  return { enabled: !!r.enabled, time: str(r.time, "19:30"), days, frequency, timezone: str(r.timezone, "Asia/Jerusalem") };
+}
+/** UI schedule -> legacy { enabled, frequency, days, time, timezone } */
+export function toLegacySchedule(s: mock.WorkspaceAgent["schedule"], original?: mock.WorkspaceAgent["schedule"]) {
+  const sorted = [...s.days].sort().join();
+  const sameAsOriginal = original && [...original.days].sort().join() === sorted;
+  let frequency = sameAsOriginal && original.frequency ? original.frequency : "custom";
+  if (frequency === "custom") {
+    const match = Object.entries(FREQ_DAYS).find(([, d]) => d.join() === sorted);
+    if (match) frequency = match[0];
+  }
+  return {
+    enabled: s.enabled,
+    frequency,
+    days: frequency === "custom" ? [...s.days].sort().map((i) => DAY_CODES[i]) : [],
+    time: s.time,
+    timezone: "Asia/Jerusalem",
+  };
+}
+
+export function normPost(p: Raw): mock.ContentPost {
+  const timing = str(p.timing, "immediate");
+  return {
+    id: str(p.id), publicId: str(p.publicId), text: str(p.text), labels: arr(p.labels).map(String),
+    status: (["draft", "scheduled", "published"].includes(str(p.status)) ? p.status : "draft") as mock.ContentPost["status"],
+    timing: timing === "scheduled" ? "scheduled" : "immediate",
+    ...(p.scheduledAt ? { scheduledAt: str(p.scheduledAt) } : {}),
+    raw: p,
+  };
+}
+
+function normAgent(a: Raw): mock.WorkspaceAgent {
+  const tools = arr(a.tools).map(String);
+  return {
+    id: str(a.id), name: str(a.name, "Agent"), description: str(a.description), model: str(a.model),
+    instructions: str(a.instructions),
+    connections: arr(a.connections).map((c) => ({ ...c, id: str(c.id), name: str(c.name || c.type), type: str(c.type, "custom"), status: str(c.status, "not_connected") })),
+    contentQueue: arr(a.contentQueue).map(normPost),
+    schedule: normSchedule(a.schedule),
+    tools: LEGACY_TOOLS.map(([id, name]) => ({ id, name, enabled: tools.includes(id) })),
+    discoveredGroups: arr(a.discoveredGroups).map((g) => ({
+      id: str(g.id), name: str(g.name || g.url), members: str(g.score ?? ""),
+      status: (["approved", "rejected"].includes(str(g.status)) ? g.status : "pending") as mock.DiscoveredGroup["status"],
+    })),
+    lastRun: fmtDate(a.lastRunAt) || str(a.lastRunStatus, "—"),
+  };
+}
+
+function normWorkspace(w: Raw): mock.Workspace {
+  const mem = (w.memory ?? {}) as Raw;
+  return {
+    id: str(w.id), name: str(w.name), subtitle: "", instructions: "", defaultAgent: "hermes",
+    files: arr(w.files).map((f) => ({ id: str(f.id), name: str(f.name), size: fmtSize(f.size), kind: fileKind(str(f.name), str(f.type)) })),
+    agents: arr(w.agents).map(normAgent),
+    tasks: arr(w.tasks).map((t) => {
+      const s = t.schedule as Raw | string | undefined;
+      return {
+        id: str(t.id), name: str(t.name), instructions: str(t.instructions),
+        schedule: typeof s === "object" && s ? [str(s.frequency), str(s.time)].filter(Boolean).join(" ") : str(s),
+        nextRunAt: fmtDate(t.nextRunAt), enabled: !!(t.scheduleEnabled ?? t.active),
+      };
+    }),
+    prompts: arr(w.prompts).map((p) => ({ id: str(p.id), title: str(p.title || p.name), body: str(p.content || p.text) })),
+    results: arr(w.results).map((r) => ({ id: str(r.id), title: str(r.agentName || r.title || r.type), summary: str(r.output || r.answer || r.status), at: fmtDate(r.createdAt) })),
+    activity: arr(w.activity).map((a, i) => ({ id: str(a.id, String(i)), text: str(a.text || a.message || a.action), at: fmtDate(a.createdAt) })),
+    memory: [str(mem.summary), ...arr(mem.facts), ...arr(mem.decisions), ...arr(mem.todos)].map(String).filter(Boolean),
+  };
+}
+
+export async function getWorkspaceList(): Promise<mock.Workspace[]> {
+  if (isMockMode()) return mockDelay(mock.workspaces, 50);
+  const r = await getWorkspaces<Raw>();
+  return (r.workspaces ?? []).map(normWorkspace);
+}
+export async function getWorkspace(id: string): Promise<mock.Workspace | undefined> {
+  if (isMockMode()) return mockDelay(mock.findWorkspace(id), 50);
+  const r = await getWorkspaces<Raw>();
+  const raw = (r.workspaces ?? []).find((w) => String(w.id) === id);
+  if (!raw) return undefined;
+  // legacy overview also refreshes tasks from GET /api/workspaces/:id/tasks
+  try { const t = await listSection<Raw>(id, "tasks"); if (Array.isArray(t.items)) raw.tasks = t.items; } catch { /* keep embedded */ }
+  return normWorkspace(raw);
+}
+export async function getWorkspaceChatList(workspaceId: string): Promise<mock.Chat[]> {
+  if (isMockMode()) return mockDelay(mock.workspaceChats.filter((c) => c.workspaceId === workspaceId), 50);
+  const r = await listWorkspaceChats<Raw>(workspaceId);
+  return (r.chats ?? []).map((c) => ({
+    id: str(c.id), title: str(c.title, "שיחה חדשה"), workspaceId, model: "", meta: fmtDate(c.updatedAt || c.createdAt),
+    messages: arr(c.messages).map((m) => ({ role: m.role === "user" ? "user" : "assistant", content: str(m.content), ...(m.model ? { model: str(m.model) } : {}) })),
+    createdAt: Number(c.createdAt) || 0,
+  }));
+}
+
+// ---------- Settings (legacy: default model comes from GET /api/models) ----------
+export interface SettingsData { defaultModel: string; browserHealth: { ok: boolean; version: string } | null; facebookSession: typeof mock.settings.facebookSession | null }
+export async function getSettings(): Promise<SettingsData> {
+  if (isMockMode()) return mockDelay({ defaultModel: mock.settings.defaultModel, browserHealth: mock.settings.browserHealth, facebookSession: mock.settings.facebookSession }, 50);
+  const m = await getModels();
+  // The legacy client never calls /api/facebook/browser-health or /session-check, so no status is shown in real mode.
+  return { defaultModel: m.defaultModel ?? m.models[0]?.id ?? "", browserHealth: null, facebookSession: null };
+}
+
+/** Demo conversations shown only in mock mode (real mode uses localStorage "michael-ai-chats-v2" only). */
+export async function getMockChats(): Promise<mock.Chat[]> {
+  return isMockMode() ? mock.chats.filter((c) => !c.workspaceId) : [];
+}
+export function findMockChat(id: string): mock.Chat | undefined {
+  return isMockMode() ? mock.findChat(id) : undefined;
 }

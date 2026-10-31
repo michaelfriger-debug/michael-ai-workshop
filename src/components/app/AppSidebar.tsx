@@ -1,6 +1,8 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Bot, Feather, Folder, Plus, Settings, X } from "lucide-react";
-import { agents, chats, workspaces } from "@/mocks/data";
+import { getAgents, getMockChats, getWorkspaceList } from "@/lib/api";
+import { useLocalChats } from "@/lib/chatStore";
+import { useApi } from "@/lib/useApi";
 import { cn } from "@/lib/utils";
 import { StatusDot } from "./StatusDot";
 
@@ -15,6 +17,11 @@ function Label({ children }: { children: React.ReactNode }) {
 export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; onClose?: () => void }) {
   const path = useRouterState({ select: (s) => s.location.pathname });
   const is = (p: string) => path === p || path.startsWith(p + "/");
+  const agents = useApi(getAgents, [], []);
+  const workspaces = useApi(getWorkspaceList, [path], []);
+  const mockChats = useApi(getMockChats, [], []);
+  const localChats = useLocalChats();
+  const chats = [...localChats.map((c) => ({ id: c.id, title: c.title })), ...mockChats];
 
   return (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">

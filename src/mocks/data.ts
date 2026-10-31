@@ -20,7 +20,8 @@ export interface Model {
 export interface Attachment {
   id: string;
   name: string;
-  size: string;
+  size?: string | number;
+  type?: string;
 }
 
 export interface Message {
@@ -87,6 +88,7 @@ export interface ContentPost {
   status: "draft" | "scheduled" | "published";
   timing: "immediate" | "scheduled";
   scheduledAt?: string;
+  raw?: Record<string, unknown>;
 }
 
 export interface DiscoveredGroup {
@@ -102,9 +104,9 @@ export interface WorkspaceAgent {
   description: string;
   model: string;
   instructions: string;
-  connections: { id: string; name: string; type: string }[];
+  connections: { id: string; name: string; type: string; status?: string }[];
   contentQueue: ContentPost[];
-  schedule: { days: number[]; time: string; enabled: boolean };
+  schedule: { days: number[]; time: string; enabled: boolean; frequency?: string; timezone?: string };
   tools: { id: string; name: string; enabled: boolean }[];
   discoveredGroups: DiscoveredGroup[];
   lastRun: string;
@@ -127,7 +129,7 @@ export interface Workspace {
 
 export const agents: Agent[] = [
   { id: "hermes", name: "Hermes Agent", short: "Hermes", status: "online", defaultModel: "hermes-agent" },
-  { id: "openclaw", name: "OpenClaw Agent", short: "OpenClaw", status: "online", defaultModel: "openclaw:main" },
+  { id: "openclaw", name: "OpenClaw Agent", short: "OpenClaw", status: "online", defaultModel: "openclaw:openrouter/openai/gpt-5.6-luna" },
 ];
 
 export const models: Model[] = [
@@ -136,6 +138,7 @@ export const models: Model[] = [
   { id: "openai/gpt-5", label: "GPT-5", provider: "OpenRouter" },
   { id: "google/gemini-3.6-flash", label: "Gemini Flash", provider: "OpenRouter" },
   { id: "openclaw:main", label: "OpenClaw", provider: "OpenClaw" },
+  { id: "openclaw:openrouter/openai/gpt-5.6-luna", label: "OpenClaw · GPT-5.6 Luna", provider: "OpenClaw" },
 ];
 
 export const defaultModel = "anthropic/claude-sonnet";
