@@ -8,7 +8,7 @@ import { StatusDot } from "@/components/app/StatusDot";
 import { Btn, Card, Row, Toggle } from "@/components/app/ui";
 import { useCredits, fmtUsd, creditsColor } from "@/components/app/CreditsBadge";
 import { getAgents, getSettings, type SettingsData } from "@/lib/api";
-import { setStoredModel } from "@/lib/chatStore";
+import { deleteAllLocalChats, setStoredModel, useLocalChats } from "@/lib/chatStore";
 import { useApi } from "@/lib/useApi";
 import { useEffect } from "react";
 
@@ -49,6 +49,26 @@ function CreditsCard() {
   );
 }
 
+function ChatsCard() {
+  const chats = useLocalChats();
+  const deleteAll = () => {
+    const typed = window.prompt(`פעולה זו תמחק לצמיתות ${chats.length} שיחות מהדפדפן.\nכדי לאשר, הקלד: מחק הכל`);
+    if (typed === null) return;
+    if (typed.trim() === "מחק הכל") {
+      deleteAllLocalChats();
+      toast.success("כל השיחות נמחקו");
+    } else {
+      toast.error("הטקסט לא תאם, שום דבר לא נמחק");
+    }
+  };
+  return (
+    <Card title="שיחות">
+      <Row meta={`${chats.length}`}>שיחות שמורות בדפדפן</Row>
+      <Btn className="mt-3 text-destructive" onClick={deleteAll}>מחק את כל השיחות</Btn>
+    </Card>
+  );
+}
+
 function SettingsPage() {
   const { dark, set } = useTheme();
   const agents = useApi(getAgents, [], []);
@@ -67,6 +87,7 @@ function SettingsPage() {
             <Row meta={<Toggle label="מצב כהה" checked={dark} onChange={set} />}>מצב כהה</Row>
           </Card>
           <CreditsCard />
+          <ChatsCard />
           <Card title="סוכנים">
             {agents.map((a) => <Row key={a.id} meta={<span className="flex items-center gap-2"><StatusDot status={a.status} />{a.status === "online" ? "מחובר" : "מנותק"}</span>}>{a.name}</Row>)}
           </Card>
