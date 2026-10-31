@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, ArrowUp, ChevronDown, FileText, Globe, Image as ImageIcon, Mic, MonitorPlay, Paperclip, RefreshCw, Square, Star, X } from "lucide-react";
 import type { Attachment, Message } from "@/mocks/data";
 import { toast } from "sonner";
+import { useNavigate } from "@tanstack/react-router";
 import { ApiError, CHAT_ACCEPT, MAX_UPLOAD_BYTES, getModels, generateImage, getWorkspaceList, streamChat, uploadChatAttachment, workspaceReply, type ApiModel, type ChatUsage } from "@/lib/api";
 import { autoTitle, createLocalChat, getLocalChat, getStoredModel, saveLocalChat, setStoredModel, useLocalChats, type LegacyMessage } from "@/lib/chatStore";
 import { useApi } from "@/lib/useApi";
@@ -334,6 +335,22 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   const liveTitle = isLocal && localId ? localChats.find((c) => c.id === localId)?.title : undefined;
   useEffect(() => { storeIdRef.current = localChatId; setLocalId(localChatId); }, [localChatId]);
   useEffect(() => { if (storeIdRef.current !== localId) setLocalId(storeIdRef.current); }, [messages, localId]);
+
+  // If this chat is deleted (from the sidebar or the header menu), clear the screen right away
+  const navigate = useNavigate();
+  const existedRef = useRef(false);
+  useEffect(() => {
+    if (!isLocal || !localId) return;
+    if (localChats.some((c) => c.id === localId)) { existedRef.current = true; return; }
+    if (!existedRef.current) return;
+    existedRef.current = false;
+    abortRef.current?.abort();
+    storeIdRef.current = undefined;
+    setLocalId(undefined);
+    setMessages([]);
+    setText("");
+    void navigate({ to: "/" });
+  }, [localChats, localId, isLocal]);
 
   // legacy selectModel(): persist choice under "michael-ai-model"
   const setModel = (m: string) => { setModelState(m); setStoredModel(m); };
