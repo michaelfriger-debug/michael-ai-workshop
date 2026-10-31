@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Bot, ExternalLink, Feather, Folder, MonitorPlay, Plus, Settings, X } from "lucide-react";
+import { Bot, Feather, Folder, MonitorPlay, Plus, Settings, X } from "lucide-react";
 
 /** Live view of the agents' browser (noVNC behind Caddy basic auth, same origin). */
 const LIVE_BROWSER_URL = "/live-browser/vnc.html?autoconnect=1&resize=scale&path=live-browser/websockify";
@@ -66,17 +66,25 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
 
         <Label>סוכנים</Label>
         {agents.map((a) => (
-          <Link key={a.id} to="/agent/$agentId" params={{ agentId: a.id }} onClick={onNavigate} className={cn(item, is(`/agent/${a.id}`) && active)}>
-            {a.id === "hermes" ? <Feather className="size-4" /> : <Bot className="size-4" />}
-            <span className="flex-1">{a.name}</span>
-            <StatusDot status={a.status} />
-          </Link>
+          <div key={a.id} className={cn("flex items-center rounded-lg transition-colors hover:bg-sidebar-accent", is(`/agent/${a.id}`) && active)}>
+            <Link to="/agent/$agentId" params={{ agentId: a.id }} onClick={onNavigate} className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-lg px-3 text-[15px]">
+              {a.id === "hermes" ? <Feather className="size-4" /> : <Bot className="size-4" />}
+              <span className="flex-1 truncate">{a.name}</span>
+              <StatusDot status={a.status} />
+            </Link>
+            <a
+              href={LIVE_BROWSER_URL}
+              target="_blank"
+              rel="noopener"
+              onClick={onNavigate}
+              aria-label={`צפה בדפדפן של ${a.name}`}
+              title="דפדפן ענן — צפייה חיה"
+              className="grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+            >
+              <MonitorPlay className="size-4" />
+            </a>
+          </div>
         ))}
-        <a href={LIVE_BROWSER_URL} target="_blank" rel="noopener" onClick={onNavigate} className={item}>
-          <MonitorPlay className="size-4" />
-          <span className="flex-1">דפדפן חי</span>
-          <ExternalLink className="size-3.5 text-muted-foreground" />
-        </a>
 
         <Label>סביבות עבודה</Label>
         {workspaces.map((w) => (
