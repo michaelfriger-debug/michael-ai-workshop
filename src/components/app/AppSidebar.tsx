@@ -9,16 +9,20 @@ import { StatusDot } from "./StatusDot";
 import { ChatActions } from "./ChatActions";
 import { CreditsBadge } from "./CreditsBadge";
 
-/** Live view of the agents' browser (noVNC behind Caddy basic auth, same origin). */
-const LIVE_BROWSER_URL = "/live-browser/vnc.html?autoconnect=1&resize=scale&path=live-browser/websockify";
+/** Each agent has its own cloud browser (noVNC behind Caddy basic auth, same origin). */
+const LIVE_PATHS: Record<string, string> = {
+  hermes: "live-browser",
+  openclaw: "live-browser-openclaw",
+};
+const fullUrl = (p: string) => `/${p}/vnc.html?autoconnect=1&resize=scale&path=${p}/websockify`;
 /** View-only stream, rendered at the browser's real size and shrunk with CSS so the whole screen fits. */
-const LIVE_THUMB_URL = "/live-browser/vnc_lite.html?path=live-browser/websockify&view_only=true";
+const thumbUrl = (p: string) => `/${p}/vnc_lite.html?path=${p}/websockify&view_only=true`;
 const SCREEN_W = 1366; // matches Xvfb / Chromium window size on the server
 const SCREEN_H = 900;
 const LITE_BAR = 26; // vnc_lite status bar height (hidden above the frame)
 
 /** Small live preview of the cloud browser, full sidebar width. Click opens the full live view. */
-function LiveThumb({ onNavigate }: { onNavigate?: (() => void) | undefined }) {
+function LiveThumb({ path, name, onNavigate }: { path: string; name: string; onNavigate?: (() => void) | undefined }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(0.18);
   useEffect(() => {
@@ -34,12 +38,12 @@ function LiveThumb({ onNavigate }: { onNavigate?: (() => void) | undefined }) {
   return (
     <div
       ref={boxRef}
-      className="relative mt-2 w-full overflow-hidden rounded-lg border border-sidebar-border bg-black"
+      className="relative mt-1 mb-2 w-full overflow-hidden rounded-lg border border-sidebar-border bg-black"
       style={{ aspectRatio: `${SCREEN_W} / ${SCREEN_H}` }}
     >
       <iframe
-        src={LIVE_THUMB_URL}
-        title="דפדפן ענן — תצוגה מקדימה"
+        src={thumbUrl(path)}
+        title={`הדפדפן של ${name} — תצוגה מקדימה`}
         tabIndex={-1}
         className="pointer-events-none absolute border-0"
         style={{
@@ -52,12 +56,12 @@ function LiveThumb({ onNavigate }: { onNavigate?: (() => void) | undefined }) {
         }}
       />
       <a
-        href={LIVE_BROWSER_URL}
+        href={fullUrl(path)}
         target="_blank"
         rel="noopener"
         onClick={onNavigate}
-        aria-label="פתח את דפדפן הענן בצפייה מלאה"
-        title="דפדפן ענן — לחץ לצפייה מלאה"
+        aria-label={`פתח את הדפדפן של ${name} בצפייה מלאה`}
+        title={`הדפדפן של ${name} — לחץ לצפייה מלאה`}
         className="absolute inset-0"
       />
       <span className="pointer-events-none absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white">
@@ -120,14 +124,19 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
         </Link>
 
         <Label>סוכנים</Label>
-        {agents.map((a) => (
-          <Link key={a.id} to="/agent/$agentId" params={{ agentId: a.id }} onClick={onNavigate} className={cn(item, is(`/agent/${a.id}`) && active)}>
-            {a.id === "hermes" ? <Feather className="size-4" /> : <Bot className="size-4" />}
-            <span className="flex-1">{a.name}</span>
-            <StatusDot status={a.status} />
-          </Link>
-        ))}
-        {agents.length > 0 && <LiveThumb onNavigate={onNavigate} />}
+        {agents.map((a) => {
+          const livePath = LIVE_PATHS[a.id];
+          return (
+            <div key={a.id}>
+              <Link to="/agent/$agentId" params={{ agentId: a.id }} onClick={onNavigate} className={cn(item, is(`/agent/${a.id}`) && active)}>
+                {a.id === "hermes" ? <Feather className="size-4" /> : <Bot className="size-4" />}
+                <span className="flex-1">{a.name}</span>
+                <StatusDot status={a.status} />
+              </Link>
+              {livePath && <LiveThumb path={livePath} name={a.name} onNavigate={onNavigate} />}
+            </div>
+          );
+        })}
 
         <Label>סביבות עבודה</Label>
         {workspaces.map((w) => (
