@@ -1,0 +1,160 @@
+import { createFileRoute, Link, notFound } from "@tanstack/react-router";
+import { useState } from "react";
+import { ArrowRight, Check, ImagePlus, Play, Plus, Trash2, X } from "lucide-react";
+import { toast } from "sonner";
+import { PageHeader } from "@/components/app/PageHeader";
+import { ModelSelector } from "@/components/app/ChatView";
+import { Btn, Card, Empty, Row, Toggle, inputCls } from "@/components/app/ui";
+import { findWorkspace, modelLabel, type ContentPost, type DiscoveredGroup } from "@/mocks/data";
+import { cn } from "@/lib/utils";
+
+export const Route = createFileRoute("/w/$workspaceId_/agents/$agentId")({
+  loader: ({ params }) => {
+    const ws = findWorkspace(params.workspaceId);
+    const agent = ws?.agents.find((a) => a.id === params.agentId);
+    if (!ws || !agent) throw notFound();
+    return { ws, agent };
+  },
+  head: ({ loaderData }) => ({
+    meta: [
+      { title: `${loaderData?.agent.name ?? "סוכן"} · Michael AI` },
+      { name: "description", content: "הגדרות סוכן: הוראות, חיבורים, תוכן, תזמון, כלים ומודל" },
+      { property: "og:title", content: `${loaderData?.agent.name ?? "סוכן"} · Michael AI` },
+      { property: "og:description", content: "הגדרות סוכן ב־Michael AI" },
+    ],
+  }),
+  component: AgentPage,
+});
+
+const views = [
+  ["details", "פרטים"], ["instructions", "הוראות"], ["connections", "חיבורים"], ["content", "תוכן"],
+  ["schedule", "תזמון"], ["tools", "כלים"], ["model", "מודל"], ["groups", "קבוצות שנמצאו"],
+] as const;
+type View = (typeof views)[number][0];
+const days = ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"];
+const statusTxt: Record<ContentPost["status"], string> = { draft: "טיוטה", scheduled: "מתוזמן", published: "פורסם" };
+
+function PostEditor({ post, onDone }: { post?: ContentPost | undefined; onDone: () => void }) {
+  const [timing, setTiming] = useState(post?.timing ?? "immediate");
+  const [images, setImages] = useState<string[]>([]);
+  return (
+    <form className="space-y-3 rounded-xl border border-border p-4" onSubmit={(e) => { e.preventDefault(); toast.success("הפוסט נשמר (דמו)"); onDone(); }}>
+      <h3 className="font-bold">{post ? "עריכת פוסט" : "פוסט חדש"}</h3>
+      <textarea className={inputCls + " min-h-28"} defaultValue={post?.text} placeholder="תוכן הפוסט" required />
+      <input className={inputCls} defaultValue={post?.labels.join(", ")} placeholder="תוויות (מופרדות בפסיק)" />
+      <div className="flex flex-wrap gap-2">
+        {images.map((src, i) => <img key={i} src={src} alt="" className="size-16 rounded-lg object-cover" />)}
+        <label className="grid size-16 cursor-pointer place-items-center rounded-lg border border-dashed border-border text-muted-foreground" aria-label="הוסף תמונה">
+          <ImagePlus className="size-5" />
+          <input type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) setImages((p) => [...p, URL.createObjectURL(f)]); }} />
+        </label>
+      </div>
+      <div className="flex gap-2">
+        {(["immediate", "scheduled"] as const).map((t) => (
+          <Btn key={t} type="button" variant={timing === t ? "primary" : "outline"} onClick={() => setTiming(t)}>{t === "immediate" ? "מיידי" : "מתוזמן"}</Btn>
+        ))}
+      </div>
+      {timing === "scheduled" && <input type="datetime-local" className={inputCls} defaultValue={post?.scheduledAt?.replace(" ", "T")} aria-label="מועד פרסום" />}
+      <div className="flex gap-2"><Btn variant="primary">שמור</Btn><Btn type="button" variant="ghost" onClick={onDone}>ביטול</Btn></div>
+    </form>
+  );
+}
+
+function AgentPage() {
+  const { ws, agent } = Route.useLoaderData();
+  const [view, setView] = useState<View>("details");
+  const [instructions, setInstructions] = useState(agent.instructions);
+  const [connections, setConnections] = useState(agent.connections);
+  const [schedule, setSchedule] = useState(agent.schedule);
+  const [tools, setTools] = useState(agent.tools);
+  const [model, setModel] = useState(agent.model);
+  const [groups, setGroups] = useState<DiscoveredGroup[]>(agent.discoveredGroups);
+  const [editing, setEditing] = useState<ContentPost | "new" | null>(null);
+  const [newConn, setNewConn] = useState("");
+
+  return (
+    <>
+      <PageHeader
+        title={<><Link to="/w/$workspaceId/$section" params={{ workspaceId: ws.id, section: "agents" }} aria-label="חזרה" className="grid size-11 place-items-center rounded-lg hover:bg-accent"><ArrowRight className="size-5" /></Link><span className="truncate">{agent.name}</span></>}
+        actions={<Btn variant="primary" onClick={() => toast("הסוכן הופעל (דמו)")}><Play className="size-4" /><span className="max-sm:hidden">הרץ עכשיו</span></Btn>}
+      />
+      <div className="flex-1 overflow-y-auto overflow-x-hidden">
+        <div className="mx-auto max-w-4xl space-y-4 p-4 md:p-8">
+          <nav className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
+            {views.map(([id, l]) => (
+              <button key={id} onClick={() => setView(id)} className={cn("min-h-11 shrink-0 rounded-full border border-border px-4 text-sm", view === id ? "bg-primary text-primary-foreground" : "hover:bg-accent")}>{l}</button>
+            ))}
+          </nav>
+
+          {view === "details" && (
+            <Card title="פרטי הסוכן">
+              <Row meta={agent.description}>תיאור</Row>
+              <Row meta={modelLabel(model)}>מודל</Row>
+              <Row meta={`${schedule.time} · ${schedule.days.map((d) => days[d]).join(" ")}`}>תזמון</Row>
+              <Row meta={agent.lastRun}>הרצה אחרונה</Row>
+              <Row meta={`${agent.contentQueue.length} פוסטים`}>תור תוכן</Row>
+            </Card>
+          )}
+          {view === "instructions" && (
+            <Card title="הוראות">
+              <textarea className={inputCls + " min-h-40"} value={instructions} onChange={(e) => setInstructions(e.target.value)} aria-label="הוראות הסוכן" />
+              <Btn variant="primary" className="mt-3" onClick={() => toast.success("נשמר (דמו)")}>שמור</Btn>
+            </Card>
+          )}
+          {view === "connections" && (
+            <Card title="חיבורים">
+              {connections.map((c) => <Row key={c.id} meta={<button aria-label={`הסר ${c.name}`} onClick={() => setConnections((p) => p.filter((x) => x.id !== c.id))} className="grid size-11 place-items-center rounded-lg text-destructive hover:bg-error-soft"><Trash2 className="size-4" /></button>}>{c.name}</Row>)}
+              {!connections.length && <Empty>אין חיבורים</Empty>}
+              <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (newConn.trim()) { setConnections((p) => [...p, { id: crypto.randomUUID(), name: newConn, type: "custom" }]); setNewConn(""); } }}>
+                <input className={inputCls} value={newConn} onChange={(e) => setNewConn(e.target.value)} placeholder="שם חיבור חדש" />
+                <Btn><Plus className="size-4" /> הוסף</Btn>
+              </form>
+            </Card>
+          )}
+          {view === "content" && (
+            <Card title="תור תוכן" action={!editing && <Btn onClick={() => setEditing("new")}><Plus className="size-4" /> פוסט חדש</Btn>}>
+              {editing ? <PostEditor post={editing === "new" ? undefined : editing} onDone={() => setEditing(null)} /> :
+                agent.contentQueue.map((p) => (
+                  <Row key={p.id} meta={<Btn variant="ghost" onClick={() => setEditing(p)}>עריכה</Btn>}>
+                    <div className="truncate">{p.text}</div>
+                    <div className="text-sm text-muted-foreground">{statusTxt[p.status]}{p.scheduledAt ? ` · ${p.scheduledAt}` : ""} · {p.labels.join(", ")}</div>
+                  </Row>
+                ))}
+            </Card>
+          )}
+          {view === "schedule" && (
+            <Card title="תזמון" action={<Toggle label="תזמון פעיל" checked={schedule.enabled} onChange={(v) => setSchedule({ ...schedule, enabled: v })} />}>
+              <div className="flex flex-wrap gap-2">
+                {days.map((d, i) => {
+                  const on = schedule.days.includes(i);
+                  return <button key={i} aria-pressed={on} onClick={() => setSchedule({ ...schedule, days: on ? schedule.days.filter((x) => x !== i) : [...schedule.days, i] })} className={cn("size-11 rounded-full border border-border", on && "bg-primary text-primary-foreground")}>{d}</button>;
+                })}
+              </div>
+              <label className="mt-4 block text-sm">שעה<input type="time" className={inputCls + " mt-1 max-w-40"} value={schedule.time} onChange={(e) => setSchedule({ ...schedule, time: e.target.value })} /></label>
+            </Card>
+          )}
+          {view === "tools" && (
+            <Card title="כלים">
+              {tools.map((t) => <Row key={t.id} meta={<Toggle label={t.name} checked={t.enabled} onChange={(v) => setTools((p) => p.map((x) => x.id === t.id ? { ...x, enabled: v } : x))} />}>{t.name}</Row>)}
+            </Card>
+          )}
+          {view === "model" && <Card title="מודל"><ModelSelector value={model} onChange={setModel} /></Card>}
+          {view === "groups" && (
+            <Card title="קבוצות פייסבוק שנמצאו">
+              {groups.map((g) => (
+                <Row key={g.id} meta={g.status === "pending" ? (
+                  <div className="flex gap-1">
+                    <button aria-label="אשר" onClick={() => setGroups((p) => p.map((x) => x.id === g.id ? { ...x, status: "approved" } : x))} className="grid size-11 place-items-center rounded-lg text-success hover:bg-accent"><Check className="size-5" /></button>
+                    <button aria-label="דחה" onClick={() => setGroups((p) => p.map((x) => x.id === g.id ? { ...x, status: "rejected" } : x))} className="grid size-11 place-items-center rounded-lg text-destructive hover:bg-accent"><X className="size-5" /></button>
+                  </div>
+                ) : g.status === "approved" ? <Btn variant="outline" onClick={() => { setView("content"); setEditing("new"); }}>צור פוסט</Btn> : <span>נדחתה</span>}>
+                  <div className="truncate">{g.name}</div><div className="text-sm text-muted-foreground">{g.members} חברים</div>
+                </Row>
+              ))}
+            </Card>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}

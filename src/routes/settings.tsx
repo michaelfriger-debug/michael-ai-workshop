@@ -1,0 +1,49 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useState } from "react";
+import { toast } from "sonner";
+import { PageHeader } from "@/components/app/PageHeader";
+import { ModelSelector } from "@/components/app/ChatView";
+import { useTheme } from "@/components/app/ThemeToggle";
+import { StatusDot } from "@/components/app/StatusDot";
+import { Btn, Card, Row, Toggle } from "@/components/app/ui";
+import { agents, settings } from "@/mocks/data";
+
+export const Route = createFileRoute("/settings")({
+  head: () => ({
+    meta: [
+      { title: "הגדרות · Michael AI" },
+      { name: "description", content: "מודל ברירת מחדל, ערכת נושא ומצב חיבורים" },
+      { property: "og:title", content: "הגדרות · Michael AI" },
+      { property: "og:description", content: "הגדרות Michael AI" },
+    ],
+  }),
+  component: SettingsPage,
+});
+
+const sessionTxt = { LOGGED_IN: "מחובר", LOGIN_REQUIRED: "נדרשת התחברות", CHECKPOINT: "נדרש אימות", UNKNOWN: "לא ידוע" };
+
+function SettingsPage() {
+  const { dark, set } = useTheme();
+  const [model, setModel] = useState(settings.defaultModel);
+  return (
+    <>
+      <PageHeader title="הגדרות" />
+      <div className="flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-3xl space-y-4 p-4 md:p-8">
+          <Card title="כללי">
+            <Row meta={<ModelSelector value={model} onChange={setModel} />}>מודל ברירת מחדל</Row>
+            <Row meta={<Toggle label="מצב כהה" checked={dark} onChange={set} />}>מצב כהה</Row>
+          </Card>
+          <Card title="סוכנים">
+            {agents.map((a) => <Row key={a.id} meta={<span className="flex items-center gap-2"><StatusDot status={a.status} />{a.status === "online" ? "מחובר" : "מנותק"}</span>}>{a.name}</Row>)}
+          </Card>
+          <Card title="פייסבוק ודפדפן">
+            <Row meta={<span className="flex items-center gap-2"><StatusDot status={settings.browserHealth.ok ? "online" : "offline"} /><span dir="ltr" className="max-sm:hidden">{settings.browserHealth.version}</span></span>}>דפדפן Chrome</Row>
+            <Row meta={sessionTxt[settings.facebookSession]}>חיבור לפייסבוק</Row>
+            <Btn className="mt-3" onClick={() => toast("בדיקת חיבור התחילה (דמו)")}>בדוק חיבור</Btn>
+          </Card>
+        </div>
+      </div>
+    </>
+  );
+}

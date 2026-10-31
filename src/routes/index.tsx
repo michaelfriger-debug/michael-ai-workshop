@@ -1,24 +1,33 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { ChatView } from "@/components/app/ChatView";
+import { defaultModel } from "@/mocks/data";
 
-// No head() here: the home route inherits title/description/og/twitter from
-// __root.tsx, and ships no og:image so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
 export const Route = createFileRoute("/")({
-  component: Index,
+  head: () => ({
+    meta: [
+      { title: "שיחה חדשה · Michael AI" },
+      { name: "description", content: "פתח שיחה חדשה עם Hermes, OpenClaw או מודל לבחירתך." },
+      { property: "og:title", content: "שיחה חדשה · Michael AI" },
+      { property: "og:description", content: "פתח שיחה חדשה עם סוכני Michael AI." },
+    ],
+  }),
+  component: NewChat,
 });
 
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
-function Index() {
+const empty: never[] = [];
+
+function NewChat() {
   return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
+    <ChatView
+      title="שיחה חדשה"
+      initialModel={defaultModel}
+      initialMessages={empty}
+      empty={
+        <div className="py-20 text-center">
+          <h1 className="text-2xl font-bold">במה אפשר לעזור?</h1>
+          <p className="mt-2 text-muted-foreground">כתוב @ כדי להוסיף הקשר של סביבת עבודה</p>
+        </div>
+      }
+    />
   );
 }
