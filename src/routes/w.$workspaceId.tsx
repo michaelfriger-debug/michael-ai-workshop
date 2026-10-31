@@ -5,7 +5,8 @@ import { PageHeader } from "@/components/app/PageHeader";
 import { Btn, Card, Empty, Row, inputCls } from "@/components/app/ui";
 import { WorkspaceNav } from "@/components/app/WorkspaceNav";
 import type { WorkspaceFile } from "@/mocks/data";
-import { getAgents, getWorkspace, getWorkspaceChatList } from "@/lib/api";
+import { toast } from "sonner";
+import { MAX_UPLOAD_BYTES, WORKSPACE_FILE_ACCEPT, getAgents, getWorkspace, getWorkspaceChatList, uploadWorkspaceFile } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/w/$workspaceId")({
@@ -35,6 +36,7 @@ function WorkspacePage() {
   const [editing, setEditing] = useState(false);
   const [instructions, setInstructions] = useState(ws.instructions);
   const [files, setFiles] = useState(ws.files);
+  const [upload, setUpload] = useState<{ name: string; p: number } | null>(null);
   const agent = agents.find((a) => a.id === ws.defaultAgent);
 
   const instructionsCard = (
@@ -52,13 +54,32 @@ function WorkspacePage() {
       </div>
     </Card>
   );
+  // legacy uploadWorkspaceFile(): one file, 20 MB limit, then reload the files list
+  const onUpload = async (f: File) => {
+    if (f.size > MAX_UPLOAD_BYTES) { toast.error("הקובץ גדול מ-20 MB"); return; }
+    setUpload({ name: f.name, p: 0 });
+    try {
+      await uploadWorkspaceFile(ws.id, f, (p) => setUpload({ name: f.name, p }));
+      const fresh = await getWorkspace(ws.id);
+      if (fresh) setFiles(fresh.files);
+      toast.success("הקובץ הועלה");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "העלאת הקובץ נכשלה");
+    } finally { setUpload(null); }
+  };
   const filesCard = (
     <Card title="קבצים" icon={<Files className="size-5" />} action={
-      <label className="flex min-h-11 cursor-pointer items-center gap-1 px-2 text-sm text-user-bubble-foreground">
+      <label className={cn("flex min-h-11 cursor-pointer items-center gap-1 px-2 text-sm text-user-bubble-foreground", upload && "pointer-events-none opacity-50")}>
         <Upload className="size-4" /> העלאה
-        <input type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) setFiles((p) => [...p, { id: crypto.randomUUID(), name: f.name, size: `${Math.ceil(f.size / 1024)}KB`, kind: "doc" }]); }} />
+        <input type="file" hidden accept={WORKSPACE_FILE_ACCEPT} disabled={!!upload} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void onUpload(f); }} />
       </label>
     }>
+      {upload && (
+        <div className="mb-2 space-y-1" aria-live="polite">
+          <div className="flex justify-between text-sm"><span className="truncate">{upload.name}</span><span>{Math.round(upload.p * 100)}%</span></div>
+          <div className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full bg-send transition-all" style={{ width: `${Math.round(upload.p * 100)}%` }} /></div>
+        </div>
+      )}
       {files.length ? files.map((f) => <Row key={f.id} icon={fileIcon(f.kind)} meta={f.size}>{f.name}</Row>) : <Empty>אין קבצים עדיין (עד 20MB)</Empty>}
     </Card>
   );

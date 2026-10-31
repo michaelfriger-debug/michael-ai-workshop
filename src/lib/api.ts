@@ -77,6 +77,40 @@ const rawFile = (file: File, withName = true): RequestInit => ({
   headers: { "Content-Type": file.type || "application/octet-stream", ...(withName ? { "X-File-Name": enc(file.name) } : {}) },
   body: file,
 });
+/** Same raw-body POST as rawFile(), via XHR so upload progress (0..1) can be reported. */
+function uploadRaw<T>(path: string, file: File, onProgress?: (p: number) => void, signal?: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", path);
+    xhr.timeout = TIMEOUT_MS;
+    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    xhr.setRequestHeader("X-File-Name", enc(file.name));
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(e.loaded / e.total); };
+    xhr.onload = () => {
+      let r: Record<string, unknown> = {};
+      try { r = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) resolve(r as T);
+      else reject(new ApiError(hebrewError(xhr.status, typeof r["error"] === "string" ? r["error"] : undefined), xhr.status));
+    };
+    xhr.onerror = () => reject(new ApiError(hebrewError(undefined)));
+    xhr.ontimeout = () => reject(new ApiError(hebrewError(408), 408));
+    xhr.onabort = () => reject(new ApiError("הבקשה בוטלה", 0));
+    signal?.addEventListener("abort", () => xhr.abort());
+    xhr.send(file);
+  });
+}
+async function mockUpload<T>(v: T, onProgress?: (p: number) => void, signal?: AbortSignal): Promise<T> {
+  for (let i = 1; i <= 5; i++) {
+    await sleep(120);
+    if (signal?.aborted) throw new ApiError("הבקשה בוטלה", 0);
+    onProgress?.(i / 5);
+  }
+  return v;
+}
+/** Legacy limits (legacy/public/index.html): 20 MB per file. */
+export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+export const CHAT_ACCEPT = ".pdf,.txt,.md,.csv,.json,.docx,.xlsx";
+export const WORKSPACE_FILE_ACCEPT = ".pdf,.txt,.md,.csv,.json,.docx";
 const mockFailedOnce = new Set<string>();
 function mockAnswer(text: string) {
   const r = mock.mockReply(text);
@@ -143,9 +177,9 @@ export async function streamChat(
 }
 
 // ---------- Chat attachments: POST /api/chat/attachments (raw body) ----------
-export async function uploadChatAttachment(file: File): Promise<ApiAttachment> {
-  if (isMockMode()) return mockDelay({ id: crypto.randomUUID(), name: file.name, size: file.size, type: file.type });
-  const r = await json<{ success?: boolean; attachment?: ApiAttachment; error?: string }>("/api/chat/attachments", rawFile(file));
+export async function uploadChatAttachment(file: File, onProgress?: (p: number) => void, signal?: AbortSignal): Promise<ApiAttachment> {
+  if (isMockMode()) return mockUpload({ id: crypto.randomUUID(), name: file.name, size: file.size, type: file.type }, onProgress, signal);
+  const r = await uploadRaw<{ success?: boolean; attachment?: ApiAttachment; error?: string }>("/api/chat/attachments", file, onProgress, signal);
   if (!r.success || !r.attachment?.id) throw new ApiError(`העלאת ${file.name} נכשלה${r.error ? `: ${r.error}` : ""}`);
   return r.attachment;
 }
@@ -190,9 +224,11 @@ export async function createSectionItem(workspaceId: string, section: Exclude<Wo
   if (isMockMode()) return mockDelay({ success: true });
   return jsonOk<{ success?: boolean; error?: string }>(`/api/workspaces/${enc(workspaceId)}/${section}`, postJson(payload));
 }
-export async function uploadWorkspaceFile(workspaceId: string, file: File) {
-  if (isMockMode()) return mockDelay({ success: true });
-  return jsonOk<{ success?: boolean; error?: string }>(`/api/workspaces/${enc(workspaceId)}/files/upload`, rawFile(file));
+export async function uploadWorkspaceFile(workspaceId: string, file: File, onProgress?: (p: number) => void) {
+  if (isMockMode()) return mockUpload({ success: true }, onProgress);
+  const r = await uploadRaw<{ success?: boolean; error?: string }>(`/api/workspaces/${enc(workspaceId)}/files/upload`, file, onProgress);
+  if (!r.success) throw new ApiError(`העלאת הקובץ נכשלה: ${r.error || "Unknown error"}`);
+  return r;
 }
 export async function getResults<T = unknown>(workspaceId: string): Promise<{ results: T[] }> {
   if (isMockMode()) return mockDelay({ results: (mock.findWorkspace(workspaceId)?.results ?? []) as T[] }, 50);
