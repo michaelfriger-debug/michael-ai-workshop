@@ -204,8 +204,9 @@ export function ModelSelector({ value, onChange }: { value: string; onChange: (v
       </button>
       {open && (
         <>
-          <div className="fixed inset-0 z-30" onClick={() => { setOpen(false); setQuery(""); }} />
-          <div className="absolute top-full left-0 z-40 mt-1 flex max-h-[70vh] w-80 max-w-[90vw] flex-col rounded-lg border border-border bg-popover p-1 shadow-lg">
+          <div className="fixed inset-0 z-30 bg-black/30 sm:bg-transparent" onClick={() => { setOpen(false); setQuery(""); }} />
+          {/* Phone: centered sheet inside the screen. Desktop: dropdown under the button. */}
+          <div className="fixed inset-x-3 top-16 z-40 flex max-h-[75dvh] flex-col rounded-xl border border-border bg-popover p-1 shadow-xl sm:absolute sm:inset-x-auto sm:top-full sm:left-0 sm:mt-1 sm:max-h-[70vh] sm:w-80 sm:rounded-lg">
             <div className="flex items-center gap-1 p-1">
               <input
                 value={query}
@@ -554,7 +555,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
 
   return (
     <>
-      <PageHeader title={liveTitle ?? title}>
+      <PageHeader title={<span className="block max-w-[38vw] truncate sm:max-w-md" title={typeof (liveTitle ?? title) === "string" ? String(liveTitle ?? title) : undefined}>{liveTitle ?? title}</span>}>
         <div className="flex items-center gap-1">
           <ModelSelector value={model} onChange={setModel} />
           {isLocal && localId && (
