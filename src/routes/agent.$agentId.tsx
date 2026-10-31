@@ -2,13 +2,16 @@ import { createFileRoute, notFound } from "@tanstack/react-router";
 import { Bot, Feather } from "lucide-react";
 import { ChatView } from "@/components/app/ChatView";
 import { StatusDot, statusLabel } from "@/components/app/StatusDot";
-import { agents, chats } from "@/mocks/data";
+import { useEffect } from "react";
+import { getAgents } from "@/lib/api";
+import { setStoredModel } from "@/lib/chatStore";
 
 export const Route = createFileRoute("/agent/$agentId")({
-  loader: ({ params }) => {
-    const agent = agents.find((a) => a.id === params.agentId);
+  ssr: false,
+  loader: async ({ params }) => {
+    const agent = (await getAgents()).find((a) => a.id === params.agentId);
     if (!agent) throw notFound();
-    return { agent, messages: chats.find((c) => c.agentId === agent.id)?.messages ?? [] };
+    return { agent };
   },
   head: ({ loaderData }) => ({
     meta: [
@@ -21,14 +24,20 @@ export const Route = createFileRoute("/agent/$agentId")({
   component: AgentChat,
 });
 
+const noMessages: never[] = [];
+
 function AgentChat() {
-  const { agent, messages } = Route.useLoaderData();
+  const { agent } = Route.useLoaderData();
   const Icon = agent.id === "hermes" ? Feather : Bot;
+  const available = agent.status !== "offline";
+  // legacy openHermesAgent()/openOpenClawAgent(): select the agent's model, persist it, open a new regular chat
+  useEffect(() => { if (available) setStoredModel(agent.defaultModel); }, [agent.defaultModel, available]);
   return (
     <ChatView
       key={agent.id}
-      initialMessages={messages}
-      initialModel={agent.id === "openclaw" ? "anthropic/claude-sonnet" : agent.defaultModel}
+      initialMessages={noMessages}
+      initialModel={agent.defaultModel}
+      empty={available ? undefined : <p role="alert" className="py-20 text-center text-muted-foreground">{agent.name} אינו זמין כרגע</p>}
       placeholder={`כתוב הודעה ל־${agent.short}...`}
       title={
         <>

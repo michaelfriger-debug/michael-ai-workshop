@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ChatView } from "@/components/app/ChatView";
-import { defaultModel } from "@/mocks/data";
+import { HERMES_MODEL as defaultModel } from "@/lib/api";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -21,6 +21,7 @@ function NewChat() {
     <ChatView
       title="שיחה חדשה"
       initialModel={defaultModel}
+      useStoredModel
       initialMessages={empty}
       empty={
         <div className="py-20 text-center">
