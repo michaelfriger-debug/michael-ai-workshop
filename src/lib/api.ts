@@ -321,7 +321,7 @@ export function toLegacySchedule(s: mock.WorkspaceAgent["schedule"], original?: 
   };
 }
 
-function normPost(p: Raw): mock.ContentPost {
+export function normPost(p: Raw): mock.ContentPost {
   const timing = str(p.timing, "immediate");
   return {
     id: str(p.id), publicId: str(p.publicId), text: str(p.text), labels: arr(p.labels).map(String),

@@ -7,7 +7,7 @@ import { ModelSelector } from "@/components/app/ChatView";
 import { Btn, Card, Empty, Row, Toggle, inputCls } from "@/components/app/ui";
 import { modelLabel, type ContentPost, type DiscoveredGroup } from "@/mocks/data";
 import { cn } from "@/lib/utils";
-import { discoveredGroupAction, getWorkspace, runAgent, toLegacySchedule, updateAgent, uploadPostImage, type AgentPatch } from "@/lib/api";
+import { discoveredGroupAction, getWorkspace, runAgent, toLegacySchedule, updateAgent, uploadPostImage, normPost, type AgentPatch } from "@/lib/api";
 
 export const Route = createFileRoute("/w/$workspaceId_/agents/$agentId")({
   ssr: false,
@@ -44,7 +44,7 @@ function PostEditor({ post, queue, onSave, busy, onDone }: {
 }) {
   const raw = post?.raw ?? {};
   const [timing, setTiming] = useState(post?.timing ?? "immediate");
-  const [images, setImages] = useState<PostImage[]>(Array.isArray(raw.images) ? (raw.images as PostImage[]) : []);
+  const [images, setImages] = useState<PostImage[]>(Array.isArray(raw["images"]) ? (raw["images"] as PostImage[]) : []);
   const [uploading, setUploading] = useState(false);
   const addImage = async (f: File) => {
     setUploading(true);
@@ -59,10 +59,10 @@ function PostEditor({ post, queue, onSave, busy, onDone }: {
       const scheduledAt = String(fd.get("scheduledAt") ?? "");
       // Same postData fields as legacy savePost
       const postData = {
-        title: String(raw.title ?? "").trim() || "Untitled post",
-        mode: raw.mode ?? "exact",
+        title: String(raw["title"] ?? "").trim() || "Untitled post",
+        mode: raw["mode"] ?? "exact",
         text: String(fd.get("text") ?? "").trim(),
-        targetGroup: raw.targetGroup ?? null,
+        targetGroup: raw["targetGroup"] ?? null,
         timing,
         scheduledAt: timing === "scheduled" ? scheduledAt : null,
         timezone: "Asia/Jerusalem",
@@ -72,7 +72,7 @@ function PostEditor({ post, queue, onSave, busy, onDone }: {
       };
       const list = queue.map((q) => q.raw ?? { id: q.id, publicId: q.publicId, text: q.text, timing: q.timing, scheduledAt: q.scheduledAt ?? null, status: q.status });
       const next = post
-        ? list.map((q) => (String(q.id) === String(post.id) ? { ...q, ...postData } : q))
+        ? list.map((q) => (String(q["id"]) === String(post.id) ? { ...q, ...postData } : q))
         : [...list, { id: Date.now().toString(), ...postData, createdAt: Date.now() }];
       if (await onSave(next)) onDone();
     }}>
@@ -161,7 +161,7 @@ function AgentPage() {
           )}
           {view === "content" && (
             <Card title="תור תוכן" action={!editing && <Btn onClick={() => setEditing("new")}><Plus className="size-4" /> פוסט חדש</Btn>}>
-              {editing ? <PostEditor post={editing === "new" ? undefined : editing} queue={queue} busy={busy} onSave={(contentQueue) => act(async () => { const r = await updateAgent<{ contentQueue?: Record<string, unknown>[] }>(ws.id, agent.id, { contentQueue }); const saved = r.agent?.contentQueue ?? contentQueue; setQueue(saved.map((p) => ({ id: String(p.id), publicId: String(p.publicId ?? ""), text: String(p.text ?? ""), labels: Array.isArray(p.labels) ? p.labels.map(String) : [], status: (["draft", "scheduled", "published"].includes(String(p.status)) ? p.status : "draft") as ContentPost["status"], timing: p.timing === "scheduled" ? "scheduled" : "immediate", ...(p.scheduledAt ? { scheduledAt: String(p.scheduledAt) } : {}), raw: p }))); }, "הפוסט נשמר")} onDone={() => setEditing(null)} /> :
+              {editing ? <PostEditor post={editing === "new" ? undefined : editing} queue={queue} busy={busy} onSave={(contentQueue) => act(async () => { const r = await updateAgent<{ contentQueue?: Record<string, unknown>[] }>(ws.id, agent.id, { contentQueue }); const saved = r.agent?.contentQueue ?? contentQueue; setQueue(saved.map(normPost)); }, "הפוסט נשמר")} onDone={() => setEditing(null)} /> :
                 queue.map((p) => (
                   <Row key={p.id} meta={<Btn variant="ghost" onClick={() => setEditing(p)}>עריכה</Btn>}>
                     <div className="truncate">{p.text}</div>

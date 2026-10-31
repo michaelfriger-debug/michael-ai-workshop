@@ -6,7 +6,7 @@ import type { Message } from "@/mocks/data";
 
 export const Route = createFileRoute("/chat/$chatId")({
   ssr: false,
-  validateSearch: (s: Record<string, unknown>): { w?: string } => (typeof s.w === "string" ? { w: s.w } : {}),
+  validateSearch: (s: Record<string, unknown>): { w?: string } => (typeof s["w"] === "string" ? { w: s["w"] } : {}),
   loaderDeps: ({ search }) => ({ w: search.w }),
   loader: async ({ params, deps }) => {
     // Workspace chat (server)
