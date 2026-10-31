@@ -134,11 +134,15 @@ export async function getModels(): Promise<{ models: ApiModel[]; defaultModel?: 
   return json("/api/models", { cache: "no-store" });
 }
 
+/** Token usage + cost reported by OpenRouter at the end of a streamed answer. */
+export interface ChatUsage { tokensIn: number; tokensOut: number; cost: number | null }
+
 // ---------- Global chat: POST /api/chat (SSE stream, OpenAI-style deltas) ----------
 export async function streamChat(
   body: { messages: ChatMessage[]; model: string; workspaceId?: string | null; chatId?: string | null; attachmentIds?: string[] },
   onDelta: (fullText: string) => void,
   signal?: AbortSignal,
+  onUsage?: (u: ChatUsage) => void,
 ): Promise<string> {
   if (isMockMode()) {
     const last = body.messages.at(-1)?.content ?? "";
@@ -150,6 +154,7 @@ export async function streamChat(
       if (signal?.aborted) throw new ApiError("הבקשה בוטלה", 0);
       acc += word; onDelta(acc); await sleep(15);
     }
+    onUsage?.({ tokensIn: 812, tokensOut: 146, cost: 0.00042 });
     return acc;
   }
   // Agents (Hermes / OpenClaw) can browse and run tools for minutes — allow 10 minutes.
@@ -171,8 +176,18 @@ export async function streamChat(
         const payload = t.slice(5).trim();
         if (!payload || payload === "[DONE]") continue;
         try {
-          const delta = JSON.parse(payload)?.choices?.[0]?.delta?.content;
+          const j = JSON.parse(payload);
+          const delta = j?.choices?.[0]?.delta?.content;
           if (delta) { answer += delta; onDelta(answer); }
+          // OpenRouter sends usage (tokens + cost in USD) in the last chunk when usage.include is on
+          if (j?.usage && onUsage) {
+            const u = j.usage;
+            onUsage({
+              tokensIn: Number(u.prompt_tokens) || 0,
+              tokensOut: Number(u.completion_tokens) || 0,
+              cost: typeof u.cost === "number" ? u.cost : (u.cost != null && !isNaN(Number(u.cost)) ? Number(u.cost) : null),
+            });
+          }
         } catch { /* incomplete chunk */ }
       }
     }
@@ -308,7 +323,7 @@ export async function uploadPostImage(file: File): Promise<{ filename: string; p
 // ---------- Built-in agents (legacy openHermesAgent / openOpenClawAgent) ----------
 // Legacy: an agent is "available" when its model id is in GET /api/models.
 export const HERMES_MODEL = "hermes-agent";
-export const OPENCLAW_MODEL = "openclaw:openrouter/openai/gpt-5.6-luna";
+export const OPENCLAW_MODEL = "openclaw:openrouter/moonshotai/kimi-k2.6";
 export async function getAgents(): Promise<mock.Agent[]> {
   if (isMockMode()) return mockDelay(mock.agents, 50);
   let ids: string[] = [];
