@@ -6,7 +6,7 @@ import * as mock from "@/mocks/data";
 export const TIMEOUT_MS = 60_000;
 
 export function isMockMode(): boolean {
-  if (import.meta.env.VITE_USE_MOCKS === "true") return true;
+  if (import.meta.env['VITE_USE_MOCKS'] === "true") return true;
   if (typeof window === "undefined") return true; // SSR: never call the VPS from the server render
   return window.location.hostname.includes("lovable");
 }
