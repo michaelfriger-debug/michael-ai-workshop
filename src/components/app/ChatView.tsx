@@ -1,19 +1,143 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, ArrowUp, ChevronDown, FileText, Mic, Paperclip, RefreshCw, Square, X } from "lucide-react";
+import { AlertCircle, ArrowUp, ChevronDown, FileText, Mic, Paperclip, RefreshCw, Square, Star, X } from "lucide-react";
 import type { Attachment, Message } from "@/mocks/data";
 import { toast } from "sonner";
 import { ApiError, CHAT_ACCEPT, MAX_UPLOAD_BYTES, getModels, getWorkspaceList, streamChat, uploadChatAttachment, workspaceReply, type ApiModel } from "@/lib/api";
-import { autoTitle, createLocalChat, getLocalChat, getStoredModel, saveLocalChat, setStoredModel, type LegacyMessage } from "@/lib/chatStore";
+import { autoTitle, createLocalChat, getLocalChat, getStoredModel, saveLocalChat, setStoredModel, useLocalChats, type LegacyMessage } from "@/lib/chatStore";
 import { useApi } from "@/lib/useApi";
 import { Markdown } from "./Markdown";
 import { PageHeader } from "./PageHeader";
+import { ChatActions } from "./ChatActions";
 import { cn } from "@/lib/utils";
+
+// ---------- OpenRouter model list (public endpoint, no API key) ----------
+const OR_CACHE_KEY = "michael-ai-openrouter-models";
+const FAV_KEY = "michael-ai-model-favorites";
+const OR_TTL = 24 * 60 * 60 * 1000;
+/** Same rule as the server's getAllowedModel(): "provider/model-name". */
+export const OPENROUTER_ID = /^[a-z0-9][a-z0-9-]*\/[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+
+type ModelOption = { id: string; name: string; icon?: string | undefined; price?: string | undefined };
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const v = localStorage.getItem(key);
+    return v ? (JSON.parse(v) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function writeJson(key: string, value: unknown) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full or blocked */ }
+}
+/** Price per 1M tokens, input / output. */
+function priceLabel(p?: { prompt?: string; completion?: string }): string | undefined {
+  const i = Number(p?.prompt), o = Number(p?.completion);
+  if (!Number.isFinite(i) || !Number.isFinite(o)) return undefined;
+  if (i === 0 && o === 0) return "חינם";
+  return `$${(i * 1e6).toFixed(2)} / $${(o * 1e6).toFixed(2)} ל־1M`;
+}
+async function fetchOpenRouterModels(): Promise<ModelOption[]> {
+  const res = await fetch("https://openrouter.ai/api/v1/models", { signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) throw new Error(String(res.status));
+  const j = (await res.json()) as { data?: { id: string; name?: string; pricing?: { prompt?: string; completion?: string } }[] };
+  const list: ModelOption[] = (j.data ?? [])
+    .filter((m) => typeof m.id === "string" && OPENROUTER_ID.test(m.id))
+    .map((m) => ({ id: m.id, name: m.name || m.id, price: priceLabel(m.pricing) }));
+  list.sort((a, b) => a.name.localeCompare(b.name));
+  writeJson(OR_CACHE_KEY, { at: Date.now(), models: list });
+  return list;
+}
+
+function SectionLabel({ children }: { children: ReactNode }) {
+  return <li role="presentation" className="px-3 pt-2 pb-1 text-xs text-muted-foreground">{children}</li>;
+}
 
 export function ModelSelector({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const [open, setOpen] = useState(false);
   const [models, setModels] = useState<ApiModel[]>([]);
-  useEffect(() => { getModels().then((d) => setModels(d.models)).catch(() => setModels([])); }, []);
-  const label = models.find((m) => m.id === value)?.name ?? value;
+  const [orModels, setOrModels] = useState<ModelOption[]>([]);
+  const [orAt, setOrAt] = useState(0);
+  const [loadingOr, setLoadingOr] = useState(false);
+  const [favs, setFavs] = useState<string[]>([]);
+  const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    getModels().then((d) => setModels(d.models)).catch(() => setModels([]));
+    const cached = readJson<{ at: number; models: ModelOption[] } | null>(OR_CACHE_KEY, null);
+    if (cached && Array.isArray(cached.models)) { setOrModels(cached.models); setOrAt(cached.at || 0); }
+    const f = readJson<string[]>(FAV_KEY, []);
+    setFavs(Array.isArray(f) ? f : []);
+  }, []);
+
+  const refresh = async (silent: boolean) => {
+    if (loadingOr) return;
+    setLoadingOr(true);
+    try {
+      const list = await fetchOpenRouterModels();
+      setOrModels(list);
+      setOrAt(Date.now());
+      if (!silent) toast.success(`עודכנו ${list.length} מודלים מ־OpenRouter`);
+    } catch {
+      if (!silent) toast.error("עדכון המודלים מ־OpenRouter נכשל");
+    } finally {
+      setLoadingOr(false);
+    }
+  };
+
+  // Refresh automatically when the cached list is older than 24 hours.
+  useEffect(() => {
+    if (open && Date.now() - orAt > OR_TTL) void refresh(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const toggleFav = (id: string) => {
+    setFavs((p) => {
+      const next = p.includes(id) ? p.filter((x) => x !== id) : [...p, id];
+      writeJson(FAV_KEY, next);
+      return next;
+    });
+  };
+
+  const byId = new Map<string, ModelOption>();
+  orModels.forEach((m) => byId.set(m.id, m));
+  models.forEach((m) => byId.set(m.id, { id: m.id, name: m.name, icon: m.icon }));
+  const serverIds = new Set(models.map((m) => m.id));
+
+  const q = query.trim().toLowerCase();
+  const match = (m: ModelOption) => !q || m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q);
+  const favList = favs.map((id) => byId.get(id) ?? { id, name: id }).filter(match);
+  const serverList: ModelOption[] = models.filter((m) => !favs.includes(m.id)).map((m) => ({ id: m.id, name: m.name, icon: m.icon })).filter(match);
+  const orList = orModels.filter((m) => !serverIds.has(m.id) && !favs.includes(m.id) && match(m)).slice(0, 80);
+  const nothing = favList.length + serverList.length + orList.length === 0;
+
+  const label = byId.get(value)?.name ?? value;
+
+  const pick = (id: string) => { onChange(id); setOpen(false); setQuery(""); };
+  const row = (m: ModelOption) => {
+    const fav = favs.includes(m.id);
+    return (
+      <li key={m.id} className="flex items-center">
+        <button
+          role="option"
+          aria-selected={m.id === value}
+          onClick={() => pick(m.id)}
+          className={cn("flex min-h-11 min-w-0 flex-1 flex-col items-start justify-center rounded-md px-3 py-1 text-start text-sm hover:bg-accent", m.id === value && "bg-accent font-medium")}
+        >
+          <span className="w-full truncate">{m.icon ? `${m.icon} ` : ""}{m.name}</span>
+          {m.price && <span className="text-xs text-muted-foreground">{m.price}</span>}
+        </button>
+        <button
+          aria-label={fav ? "הסר ממועדפים" : "הוסף למועדפים"}
+          onClick={() => toggleFav(m.id)}
+          className="grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent"
+        >
+          <Star className={cn("size-4", fav && "fill-current text-amber-500")} />
+        </button>
+      </li>
+    );
+  };
+
   return (
     <div className="relative">
       <button onClick={() => setOpen(!open)} aria-haspopup="listbox" aria-expanded={open} className="flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 text-sm font-normal hover:bg-accent">
@@ -21,15 +145,42 @@ export function ModelSelector({ value, onChange }: { value: string; onChange: (v
         <ChevronDown className="size-4" />
       </button>
       {open && (
-        <ul role="listbox" className="absolute top-full left-0 z-40 mt-1 w-64 rounded-lg border border-border bg-popover p-1 shadow-lg">
-          {models.map((m) => (
-            <li key={m.id}>
-              <button role="option" aria-selected={m.id === value} onClick={() => { onChange(m.id); setOpen(false); }} className={cn("flex min-h-11 w-full items-center justify-between rounded-md px-3 text-sm hover:bg-accent", m.id === value && "bg-accent font-medium")}>
-                <span>{m.icon ? `${m.icon} ` : ""}{m.name}</span>
+        <>
+          <div className="fixed inset-0 z-30" onClick={() => { setOpen(false); setQuery(""); }} />
+          <div className="absolute top-full left-0 z-40 mt-1 flex max-h-[70vh] w-80 max-w-[90vw] flex-col rounded-lg border border-border bg-popover p-1 shadow-lg">
+            <div className="flex items-center gap-1 p-1">
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="חיפוש מודל…"
+                aria-label="חיפוש מודל"
+                className="min-h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base outline-none"
+              />
+              <button
+                aria-label="עדכן מודלים מ־OpenRouter"
+                title="עדכן מודלים מ־OpenRouter"
+                onClick={() => { void refresh(false); }}
+                disabled={loadingOr}
+                className="grid size-11 shrink-0 place-items-center rounded-md hover:bg-accent disabled:opacity-50"
+              >
+                <RefreshCw className={cn("size-4", loadingOr && "animate-spin")} />
               </button>
-            </li>
-          ))}
-        </ul>
+            </div>
+            <ul role="listbox" className="min-h-0 flex-1 overflow-y-auto">
+              {favList.length > 0 && <><SectionLabel>מועדפים</SectionLabel>{favList.map(row)}</>}
+              {serverList.length > 0 && <><SectionLabel>מודלים קבועים</SectionLabel>{serverList.map(row)}</>}
+              {orList.length > 0 && <><SectionLabel>OpenRouter</SectionLabel>{orList.map(row)}</>}
+              {orModels.length === 0 && !loadingOr && <li className="px-3 py-2 text-xs text-muted-foreground">לחץ על ↻ כדי לטעון את כל המודלים מ־OpenRouter</li>}
+              {loadingOr && orModels.length === 0 && <li className="px-3 py-2 text-xs text-muted-foreground">טוען מודלים…</li>}
+              {nothing && q && <li className="px-3 py-2 text-sm text-muted-foreground">לא נמצאו מודלים</li>}
+            </ul>
+            {orAt > 0 && (
+              <div className="px-3 py-1 text-[11px] text-muted-foreground">
+                עודכן: {new Date(orAt).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" })}
+              </div>
+            )}
+          </div>
+        </>
       )}
     </div>
   );
@@ -84,18 +235,27 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   const storeIdRef = useRef<string | undefined>(localChatId);
   const workspaces = useApi(getWorkspaceList, [], []);
 
+  // Header "⋯" menu (rename / delete) for regular chats
+  const [localId, setLocalId] = useState<string | undefined>(localChatId);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const localChats = useLocalChats();
+  const liveTitle = isLocal && localId ? localChats.find((c) => c.id === localId)?.title : undefined;
+  useEffect(() => { storeIdRef.current = localChatId; setLocalId(localChatId); }, [localChatId]);
+  useEffect(() => { if (storeIdRef.current !== localId) setLocalId(storeIdRef.current); }, [messages, localId]);
+
   // legacy selectModel(): persist choice under "michael-ai-model"
   const setModel = (m: string) => { setModelState(m); setStoredModel(m); };
 
   useEffect(() => { setMessages(initialMessages); }, [initialMessages]);
   useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [messages, thinking]);
   // legacy loadModels(): stored model, falling back to server defaultModel when not in the list
+  // (OpenRouter model ids picked from the full list are kept — the server accepts them)
   useEffect(() => {
     if (!useStoredModel) return;
     const stored = getStoredModel();
     setModelState(stored);
     getModels().then((d) => {
-      if (d.models.length && !d.models.some((m) => m.id === stored)) {
+      if (d.models.length && !d.models.some((m) => m.id === stored) && !OPENROUTER_ID.test(stored)) {
         const next = d.defaultModel || d.models[0]?.id;
         if (next) { setModelState(next); setStoredModel(next); }
       }
@@ -204,7 +364,14 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
 
   return (
     <>
-      <PageHeader title={title}><ModelSelector value={model} onChange={setModel} /></PageHeader>
+      <PageHeader title={liveTitle ?? title}>
+        <div className="flex items-center gap-1">
+          <ModelSelector value={model} onChange={setModel} />
+          {isLocal && localId && (
+            <ChatActions id={localId} title={liveTitle ?? "שיחה"} open={menuOpen} onOpenChange={setMenuOpen} />
+          )}
+        </div>
+      </PageHeader>
       <div className="flex-1 overflow-y-auto overflow-x-hidden">
         <div className="mx-auto flex max-w-3xl flex-col gap-5 px-3 py-6 md:px-6">
           {messages.length === 0 && empty}
