@@ -37,12 +37,18 @@ function priceLabel(p?: { prompt?: string; completion?: string }): string | unde
   if (i === 0 && o === 0) return "חינם";
   return `$${(i * 1e6).toFixed(2)} / $${(o * 1e6).toFixed(2)} ל־1M`;
 }
+/** Hide models that aren't for chat: safety filters, embeddings, speech, rerankers. */
+const NON_CHAT = /(guard|embed|moderat|rerank|tts|whisper|transcri|speech)/i;
+const isChatModel = (m: { id: string; name: string }) => !NON_CHAT.test(m.id) && !NON_CHAT.test(m.name);
+
 async function fetchOpenRouterModels(): Promise<ModelOption[]> {
   const res = await fetch("https://openrouter.ai/api/v1/models", { signal: AbortSignal.timeout(20_000) });
   if (!res.ok) throw new Error(String(res.status));
-  const j = (await res.json()) as { data?: { id: string; name?: string; pricing?: { prompt?: string; completion?: string } }[] };
+  const j = (await res.json()) as { data?: { id: string; name?: string; pricing?: { prompt?: string; completion?: string }; architecture?: { output_modalities?: string[] } }[] };
   const list: ModelOption[] = (j.data ?? [])
     .filter((m) => typeof m.id === "string" && OPENROUTER_ID.test(m.id))
+    .filter((m) => !m.architecture?.output_modalities || m.architecture.output_modalities.includes("text"))
+    .filter((m) => isChatModel({ id: m.id, name: m.name || m.id }))
     .map((m) => ({ id: m.id, name: m.name || m.id, price: priceLabel(m.pricing) }));
   list.sort((a, b) => a.name.localeCompare(b.name));
   writeJson(OR_CACHE_KEY, { at: Date.now(), models: list });
@@ -65,7 +71,7 @@ export function ModelSelector({ value, onChange }: { value: string; onChange: (v
   useEffect(() => {
     getModels().then((d) => setModels(d.models)).catch(() => setModels([]));
     const cached = readJson<{ at: number; models: ModelOption[] } | null>(OR_CACHE_KEY, null);
-    if (cached && Array.isArray(cached.models)) { setOrModels(cached.models); setOrAt(cached.at || 0); }
+    if (cached && Array.isArray(cached.models)) { setOrModels(cached.models.filter(isChatModel)); setOrAt(cached.at || 0); }
     const f = readJson<string[]>(FAV_KEY, []);
     setFavs(Array.isArray(f) ? f : []);
   }, []);
