@@ -21,6 +21,21 @@ type ModelOption = { id: string; name: string; icon?: string | undefined; price?
 
 const AGENT_MODE_KEY = "michael-ai-agent-mode";
 
+// Minimal typings for the browser Speech Recognition API (Chrome/Edge expose it as webkitSpeechRecognition)
+interface SpeechRecResult { isFinal: boolean; 0: { transcript: string } }
+interface SpeechRec {
+  lang: string; continuous: boolean; interimResults: boolean;
+  start(): void; stop(): void;
+  onresult: ((e: { results: ArrayLike<SpeechRecResult> }) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+}
+function getSpeechRecognition(): (new () => SpeechRec) | null {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as { SpeechRecognition?: new () => SpeechRec; webkitSpeechRecognition?: new () => SpeechRec };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
 /** Models that run as an agent with their own cloud browser (Hermes, OpenClaw). */
 export const canBrowse = (id: string) => id === "hermes-agent" || id.startsWith("openclaw:");
 
@@ -379,7 +394,35 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
       setThinking(false); setStreaming(""); abortRef.current = null;
     }
   };
+  // ---------- Voice input (browser speech recognition, Hebrew) ----------
+  const recRef = useRef<SpeechRec | null>(null);
+  const baseTextRef = useRef("");
+  const toggleMic = () => {
+    if (listening) { recRef.current?.stop(); return; }
+    const Ctor = getSpeechRecognition();
+    if (!Ctor) { toast.error("הדפדפן לא תומך בהקלטה קולית. נסה Chrome או Edge."); return; }
+    const rec = new Ctor();
+    rec.lang = "he-IL";
+    rec.continuous = true;
+    rec.interimResults = true;
+    baseTextRef.current = text.trim() ? text.replace(/\s*$/, " ") : "";
+    rec.onresult = (e) => {
+      let spoken = "";
+      for (let i = 0; i < e.results.length; i++) spoken += e.results[i]![0].transcript;
+      setText(baseTextRef.current + spoken.trimStart());
+    };
+    rec.onerror = (e) => {
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") toast.error("אין הרשאה למיקרופון. אשר גישה למיקרופון בדפדפן.");
+      else if (e.error !== "no-speech" && e.error !== "aborted") toast.error("ההקלטה נכשלה. נסה שוב.");
+    };
+    rec.onend = () => { setListening(false); recRef.current = null; };
+    recRef.current = rec;
+    try { rec.start(); setListening(true); } catch { toast.error("לא ניתן להתחיל הקלטה"); }
+  };
+  useEffect(() => () => { recRef.current?.stop(); }, []);
+
   const send = () => {
+    if (listening) recRef.current?.stop();
     const t = text.trim();
     if ((!t && !pending.length) || thinking || uploading) return;
     // legacy displayText: "📄 name" lines followed by the text
@@ -492,7 +535,15 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
                 <Globe className="size-5" />
               </button>
             )}
-            <button aria-label="הקלטה קולית" aria-pressed={listening} onClick={() => setListening(!listening)} className={cn("grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent", listening && "text-destructive")}><Mic className="size-5" /></button>
+            <button
+              aria-label={listening ? "עצור הקלטה" : "הקלטה קולית"}
+              title={listening ? "מקליט… לחץ לעצירה" : "דבר בעברית — הטקסט יופיע בשדה"}
+              aria-pressed={listening}
+              onClick={toggleMic}
+              className={cn("grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent", listening && "animate-pulse bg-red-100 text-red-600 dark:bg-red-950 dark:text-red-400")}
+            >
+              <Mic className="size-5" />
+            </button>
             <textarea
               value={text}
               onChange={(e) => setText(e.target.value)}
