@@ -21,5 +21,5 @@ export const Route = createFileRoute("/chat/$chatId")({
 
 function ChatPage() {
   const chat = Route.useLoaderData();
-  return <ChatView key={chat.id} title={<span className="truncate">{chat.title}</span>} initialMessages={chat.messages} initialModel={chat.model} />;
+  return <ChatView key={chat.id} title={<span className="truncate">{chat.title}</span>} initialMessages={chat.messages} initialModel={chat.model} workspaceId={chat.workspaceId} chatId={chat.workspaceId ? chat.id : undefined} />;
 }

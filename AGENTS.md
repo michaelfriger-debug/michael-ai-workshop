@@ -11,3 +11,4 @@
 
 - All mock data lives in src/mocks/ and is imported only from there — so it can be swapped for real VPS API calls in one place.
 - App shell (right sidebar on desktop, drawer on mobile) wraps <Outlet /> in __root via components/app/AppShell — one layout for every page.
+- src/lib/api.ts is the only module that calls the backend (relative /api/... URLs, shapes copied from legacy/public/index.html); it switches to src/mocks when hostname contains "lovable" or VITE_USE_MOCKS=true.
