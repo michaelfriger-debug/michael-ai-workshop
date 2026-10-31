@@ -446,3 +446,20 @@ export async function getMockChats(): Promise<mock.Chat[]> {
 export function findMockChat(id: string): mock.Chat | undefined {
   return isMockMode() ? mock.findChat(id) : undefined;
 }
+
+// ---------- OpenRouter credits: GET /api/credits (server keeps the API key) ----------
+export interface Credits {
+  totalCredits: number | null;
+  totalUsage: number | null;
+  remaining: number | null;
+  keyLimit: number | null;
+  keyLimitRemaining: number | null;
+  keyUsage: number | null;
+  updatedAt: string;
+}
+export async function getCredits(): Promise<Credits> {
+  if (isMockMode()) {
+    return mockDelay({ totalCredits: 10, totalUsage: 1.67, remaining: 8.33, keyLimit: null, keyLimitRemaining: null, keyUsage: 0.48, updatedAt: new Date().toISOString() }, 50);
+  }
+  return json("/api/credits", { cache: "no-store" }, { retries: 0 });
+}
