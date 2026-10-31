@@ -38,7 +38,7 @@ function LiveThumb({ path, name, onNavigate }: { path: string; name: string; onN
   return (
     <div
       ref={boxRef}
-      className="relative w-[84px] shrink-0 overflow-hidden rounded-md border border-sidebar-border bg-black"
+      className="relative w-[112px] shrink-0 overflow-hidden rounded-md border border-sidebar-border bg-black"
       style={{ aspectRatio: `${SCREEN_W} / ${SCREEN_H}` }}
     >
       <iframe
@@ -129,7 +129,7 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
             <div key={a.id} className="mb-1 flex items-center gap-2">
               <Link to="/agent/$agentId" params={{ agentId: a.id }} onClick={onNavigate} className={cn(item, "min-w-0 flex-1 gap-2 px-2", is(`/agent/${a.id}`) && active)}>
                 {a.id === "hermes" ? <Feather className="size-4 shrink-0" /> : <Bot className="size-4 shrink-0" />}
-                <span className="min-w-0 flex-1 truncate">{a.name}</span>
+                <span className="min-w-0 flex-1 truncate" title={a.name}>{a.short || a.name}</span>
                 <StatusDot status={a.status} />
               </Link>
               {livePath && <LiveThumb path={livePath} name={a.name} onNavigate={onNavigate} />}
