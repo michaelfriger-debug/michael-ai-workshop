@@ -28,7 +28,7 @@ export interface Message {
   content: string;
   author?: string;
   model?: string;
-  attachments?: Attachment[];
+  attachments?: Attachment[] | undefined;
   error?: string;
   createdAt?: number;
 }

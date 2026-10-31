@@ -29,7 +29,7 @@ export function ModelSelector({ value, onChange }: { value: string; onChange: (v
   );
 }
 
-function Bubble({ m, onRetry, onEdit }: { m: Message; onRetry: () => void; onEdit?: () => void }) {
+function Bubble({ m, onRetry, onEdit }: { m: Message; onRetry: () => void; onEdit?: (() => void) | undefined }) {
   if (m.error)
     return (
       <div role="alert" className="flex w-fit max-w-full flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-error-soft px-3 py-1 text-destructive">
@@ -71,7 +71,7 @@ export function ChatView({ title, initialMessages = [], initialModel, placeholde
   const [listening, setListening] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => { setMessages(initialMessages); }, [initialMessages]);
   useEffect(() => endRef.current?.scrollIntoView({ block: "end" }), [messages, thinking]);

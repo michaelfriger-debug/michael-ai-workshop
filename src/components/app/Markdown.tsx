@@ -3,7 +3,7 @@ import remarkGfm from "remark-gfm";
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 
-function CodeBlock({ code, lang }: { code: string; lang?: string }) {
+function CodeBlock({ code, lang }: { code: string; lang?: string | undefined }) {
   const [copied, setCopied] = useState(false);
   return (
     <div dir="ltr" className="relative my-2 rounded-lg border border-border bg-background">

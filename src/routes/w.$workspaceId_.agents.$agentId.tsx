@@ -34,7 +34,7 @@ type View = (typeof views)[number][0];
 const days = ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"];
 const statusTxt: Record<ContentPost["status"], string> = { draft: "טיוטה", scheduled: "מתוזמן", published: "פורסם" };
 
-function PostEditor({ post, onDone }: { post?: ContentPost; onDone: () => void }) {
+function PostEditor({ post, onDone }: { post?: ContentPost | undefined; onDone: () => void }) {
   const [timing, setTiming] = useState(post?.timing ?? "immediate");
   const [images, setImages] = useState<string[]>([]);
   return (
