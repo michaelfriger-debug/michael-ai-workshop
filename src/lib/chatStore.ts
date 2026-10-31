@@ -19,6 +19,8 @@ export interface LegacyMessage {
   cost?: number;
   tokensIn?: number;
   tokensOut?: number;
+  /** Generated image URLs (served by the server under /api/images/file/...). */
+  images?: string[];
 }
 export interface LegacyChat { id: string; title: string; messages: LegacyMessage[]; createdAt: number }
 
