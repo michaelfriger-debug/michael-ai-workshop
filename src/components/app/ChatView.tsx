@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, ArrowUp, ChevronDown, FileText, Mic, Paperclip, RefreshCw, Square, Star, X } from "lucide-react";
+import { AlertCircle, ArrowUp, ChevronDown, FileText, Mic, MonitorPlay, Paperclip, RefreshCw, Square, Star, X } from "lucide-react";
 import type { Attachment, Message } from "@/mocks/data";
 import { toast } from "sonner";
 import { ApiError, CHAT_ACCEPT, MAX_UPLOAD_BYTES, getModels, getWorkspaceList, streamChat, uploadChatAttachment, workspaceReply, type ApiModel } from "@/lib/api";
@@ -17,7 +17,10 @@ const OR_TTL = 24 * 60 * 60 * 1000;
 /** Same rule as the server's getAllowedModel(): "provider/model-name". */
 export const OPENROUTER_ID = /^[a-z0-9][a-z0-9-]*\/[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 
-type ModelOption = { id: string; name: string; icon?: string | undefined; price?: string | undefined };
+type ModelOption = { id: string; name: string; icon?: string | undefined; price?: string | undefined; tools?: boolean | undefined };
+
+/** Models that run as an agent with their own cloud browser (Hermes, OpenClaw). */
+export const canBrowse = (id: string) => id === "hermes-agent" || id.startsWith("openclaw:");
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -44,12 +47,12 @@ const isChatModel = (m: { id: string; name: string }) => !NON_CHAT.test(m.id) &&
 async function fetchOpenRouterModels(): Promise<ModelOption[]> {
   const res = await fetch("https://openrouter.ai/api/v1/models", { signal: AbortSignal.timeout(20_000) });
   if (!res.ok) throw new Error(String(res.status));
-  const j = (await res.json()) as { data?: { id: string; name?: string; pricing?: { prompt?: string; completion?: string }; architecture?: { output_modalities?: string[] } }[] };
+  const j = (await res.json()) as { data?: { id: string; name?: string; pricing?: { prompt?: string; completion?: string }; architecture?: { output_modalities?: string[] }; supported_parameters?: string[] }[] };
   const list: ModelOption[] = (j.data ?? [])
     .filter((m) => typeof m.id === "string" && OPENROUTER_ID.test(m.id))
     .filter((m) => !m.architecture?.output_modalities || m.architecture.output_modalities.includes("text"))
     .filter((m) => isChatModel({ id: m.id, name: m.name || m.id }))
-    .map((m) => ({ id: m.id, name: m.name || m.id, price: priceLabel(m.pricing) }));
+    .map((m) => ({ id: m.id, name: m.name || m.id, price: priceLabel(m.pricing), tools: (m.supported_parameters ?? []).includes("tools") }));
   list.sort((a, b) => a.name.localeCompare(b.name));
   writeJson(OR_CACHE_KEY, { at: Date.now(), models: list });
   return list;
@@ -130,7 +133,12 @@ export function ModelSelector({ value, onChange }: { value: string; onChange: (v
           onClick={() => pick(m.id)}
           className={cn("flex min-h-11 min-w-0 flex-1 flex-col items-start justify-center rounded-md px-3 py-1 text-start text-sm hover:bg-accent", m.id === value && "bg-accent font-medium")}
         >
-          <span className="w-full truncate">{m.icon ? `${m.icon} ` : ""}{m.name}</span>
+          <span className="flex w-full min-w-0 items-center gap-1.5">
+            <span className="truncate">{m.icon ? `${m.icon} ` : ""}{m.name}</span>
+            {canBrowse(m.id) && (
+              <MonitorPlay className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-label="יכול לגלוש בדפדפן" />
+            )}
+          </span>
           {m.price && <span className="text-xs text-muted-foreground">{m.price}</span>}
         </button>
         <button
@@ -180,11 +188,12 @@ export function ModelSelector({ value, onChange }: { value: string; onChange: (v
               {loadingOr && orModels.length === 0 && <li className="px-3 py-2 text-xs text-muted-foreground">טוען מודלים…</li>}
               {nothing && q && <li className="px-3 py-2 text-sm text-muted-foreground">לא נמצאו מודלים</li>}
             </ul>
-            {orAt > 0 && (
-              <div className="px-3 py-1 text-[11px] text-muted-foreground">
-                עודכן: {new Date(orAt).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" })}
-              </div>
-            )}
+            <div className="flex flex-wrap items-center justify-between gap-x-3 border-t border-border px-3 py-1 text-[11px] text-muted-foreground">
+              <span className="flex items-center gap-1">
+                <MonitorPlay className="size-3 text-emerald-600 dark:text-emerald-400" /> = יכול לגלוש בדפדפן
+              </span>
+              {orAt > 0 && <span>עודכן: {new Date(orAt).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" })}</span>}
+            </div>
           </div>
         </>
       )}
