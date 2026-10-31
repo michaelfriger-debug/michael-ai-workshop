@@ -1,3 +1,4 @@
+import { useRef, useState } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Bot, Feather, Folder, Plus, Settings, X } from "lucide-react";
 import { getAgents, getMockChats, getWorkspaceList } from "@/lib/api";
@@ -5,6 +6,8 @@ import { useLocalChats } from "@/lib/chatStore";
 import { useApi } from "@/lib/useApi";
 import { cn } from "@/lib/utils";
 import { StatusDot } from "./StatusDot";
+import { ChatActions } from "./ChatActions";
+import { CreditsBadge } from "./CreditsBadge";
 
 const item =
   "flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-[15px] transition-colors hover:bg-sidebar-accent";
@@ -21,7 +24,25 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
   const workspaces = useApi(getWorkspaceList, [path], []);
   const mockChats = useApi(getMockChats, [], []);
   const localChats = useLocalChats();
+  const localIds = new Set(localChats.map((c) => c.id));
   const chats = [...localChats.map((c) => ({ id: c.id, title: c.title })), ...mockChats];
+
+  // "⋯" menu + long-press on mobile
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressed = useRef(false);
+  const cancelPress = () => {
+    if (pressTimer.current) { clearTimeout(pressTimer.current); pressTimer.current = null; }
+  };
+  const startPress = (id: string) => {
+    longPressed.current = false;
+    cancelPress();
+    pressTimer.current = setTimeout(() => {
+      longPressed.current = true;
+      setMenuFor(id);
+      navigator.vibrate?.(20);
+    }, 500);
+  };
 
   return (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
@@ -60,16 +81,47 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
         </Link>
 
         <Label>שיחות</Label>
-        {chats.map((c) => (
-          <Link key={c.id} to="/chat/$chatId" params={{ chatId: c.id }} onClick={onNavigate} className={cn(item, "truncate", is(`/chat/${c.id}`) && active)}>
-            <span className="truncate">{c.title}</span>
-          </Link>
-        ))}
+        {chats.map((c) => {
+          const editable = localIds.has(c.id);
+          const menuOpen = menuFor === c.id;
+          return (
+            <div
+              key={c.id}
+              className={cn("group flex items-center rounded-lg transition-colors hover:bg-sidebar-accent", is(`/chat/${c.id}`) && active)}
+            >
+              <Link
+                to="/chat/$chatId"
+                params={{ chatId: c.id }}
+                onClick={(e) => {
+                  if (longPressed.current) { e.preventDefault(); longPressed.current = false; return; }
+                  onNavigate?.();
+                }}
+                onTouchStart={() => { if (editable) startPress(c.id); }}
+                onTouchEnd={cancelPress}
+                onTouchMove={cancelPress}
+                onContextMenu={(e) => { if (editable) { e.preventDefault(); setMenuFor(c.id); } }}
+                className="flex min-h-11 min-w-0 flex-1 select-none items-center rounded-lg px-3 text-[15px] [-webkit-touch-callout:none]"
+              >
+                <span className="truncate">{c.title}</span>
+              </Link>
+              {editable && (
+                <ChatActions
+                  id={c.id}
+                  title={c.title}
+                  open={menuOpen}
+                  onOpenChange={(o) => setMenuFor(o ? c.id : null)}
+                  className={cn(!menuOpen && "md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100")}
+                />
+              )}
+            </div>
+          );
+        })}
       </nav>
 
       <div className="border-t border-sidebar-border p-3">
         <Link to="/settings" onClick={onNavigate} className={cn(item, is("/settings") && active)}>
           <Settings className="size-4" /> הגדרות
+          <CreditsBadge className="ms-auto" />
         </Link>
       </div>
     </div>
