@@ -4,6 +4,8 @@
 import * as mock from "@/mocks/data";
 
 export const TIMEOUT_MS = 60_000;
+/** Chat with agents that browse / use tools. */
+export const AGENT_TIMEOUT_MS = 10 * 60_000;
 
 export function isMockMode(): boolean {
   if (import.meta.env['VITE_USE_MOCKS'] === "true") return true;
@@ -19,7 +21,7 @@ export class ApiError extends Error {
 
 function hebrewError(status?: number, serverMsg?: string): string {
   if (status === undefined) return "אין חיבור לשרת. בדוק את החיבור ונסה שוב.";
-  if (status === 408 || status === 504) return "השרת לא הגיב תוך 60 שניות";
+  if (status === 408 || status === 504) return "השרת לא הגיב בזמן. נסה שוב.";
   if (status === 404) return "הפריט לא נמצא בשרת";
   if (status === 413) return "הקובץ גדול מדי";
   if (status === 429) return "יותר מדי בקשות. נסה שוב בעוד רגע.";
@@ -31,11 +33,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const enc = encodeURIComponent;
 
 /** fetch with 60s timeout, Hebrew errors, and retry (GET only, network/5xx). */
-async function request(path: string, init: RequestInit = {}, opts: { retries?: number; signal?: AbortSignal } = {}): Promise<Response> {
+async function request(path: string, init: RequestInit = {}, opts: { retries?: number; signal?: AbortSignal; timeoutMs?: number } = {}): Promise<Response> {
   const method = (init.method ?? "GET").toUpperCase();
   const retries = opts.retries ?? (method === "GET" ? 2 : 0);
   for (let attempt = 0; ; attempt++) {
-    const timeout = AbortSignal.timeout(TIMEOUT_MS);
+    const timeout = AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS);
     const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
     try {
       const res = await fetch(path, { ...init, signal });
@@ -54,7 +56,7 @@ async function request(path: string, init: RequestInit = {}, opts: { retries?: n
   }
 }
 
-async function json<T>(path: string, init?: RequestInit, opts?: { retries?: number; signal?: AbortSignal }): Promise<T> {
+async function json<T>(path: string, init?: RequestInit, opts?: { retries?: number; signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
   const res = await request(path, init, opts);
   return (await res.json()) as T;
 }
@@ -150,27 +152,34 @@ export async function streamChat(
     }
     return acc;
   }
-  const res = await request("/api/chat", postJson(body), { retries: 0, ...(signal ? { signal } : {}) });
+  // Agents (Hermes / OpenClaw) can browse and run tools for minutes — allow 10 minutes.
+  const res = await request("/api/chat", postJson(body), { retries: 0, timeoutMs: AGENT_TIMEOUT_MS, ...(signal ? { signal } : {}) });
   if (!res.body) throw new ApiError("הדפדפן לא תומך בהזרמת תשובות");
   const reader = res.body.getReader();
   const decoder = new TextDecoder("utf-8");
   let buffer = "", answer = "";
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() || "";
-    for (const line of lines) {
-      const t = line.trim();
-      if (!t.startsWith("data:")) continue;
-      const payload = t.slice(5).trim();
-      if (!payload || payload === "[DONE]") continue;
-      try {
-        const delta = JSON.parse(payload)?.choices?.[0]?.delta?.content;
-        if (delta) { answer += delta; onDelta(answer); }
-      } catch { /* incomplete chunk */ }
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+      for (const line of lines) {
+        const t = line.trim();
+        if (!t.startsWith("data:")) continue;
+        const payload = t.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+        try {
+          const delta = JSON.parse(payload)?.choices?.[0]?.delta?.content;
+          if (delta) { answer += delta; onDelta(answer); }
+        } catch { /* incomplete chunk */ }
+      }
     }
+  } catch (e) {
+    if (signal?.aborted) throw new ApiError("הבקשה בוטלה", 0);
+    if (e instanceof DOMException && e.name === "TimeoutError") throw new ApiError(hebrewError(408), 408);
+    throw new ApiError("החיבור לשרת נקטע באמצע התשובה. נסה שוב.");
   }
   if (!answer.trim()) throw new ApiError("לא התקבלה תשובה מהשרת");
   return answer;
@@ -260,7 +269,7 @@ export async function workspaceReply(workspaceId: string, chatId: string, body: 
     await sleep(700);
     return mockAnswer(body.content);
   }
-  const r = await json<{ answer?: string }>(`${chatPath(workspaceId, chatId)}/reply`, postJson({ ...body, content: body.content || "נתח את הקבצים המצורפים." }), { retries: 0, ...(signal ? { signal } : {}) });
+  const r = await json<{ answer?: string }>(`${chatPath(workspaceId, chatId)}/reply`, postJson({ ...body, content: body.content || "נתח את הקבצים המצורפים." }), { retries: 0, timeoutMs: AGENT_TIMEOUT_MS, ...(signal ? { signal } : {}) });
   return r.answer || "";
 }
 export async function editWorkspaceMessage(workspaceId: string, chatId: string, index: number, content: string): Promise<void> {
