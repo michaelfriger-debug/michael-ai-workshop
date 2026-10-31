@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, ArrowUp, ChevronDown, FileText, Mic, Paperclip, RefreshCw, Square, X } from "lucide-react";
-import { mockReply, modelLabel, models, workspaces, type Attachment, type Message } from "@/mocks/data";
+import { workspaces, type Attachment, type Message } from "@/mocks/data";
+import { ApiError, getModels, streamChat, uploadChatAttachment, workspaceReply, type ApiModel } from "@/lib/api";
 import { Markdown } from "./Markdown";
 import { PageHeader } from "./PageHeader";
 import { cn } from "@/lib/utils";
 
 export function ModelSelector({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const [open, setOpen] = useState(false);
+  const [models, setModels] = useState<ApiModel[]>([]);
+  useEffect(() => { getModels().then((d) => setModels(d.models)).catch(() => setModels([])); }, []);
+  const label = models.find((m) => m.id === value)?.name ?? value;
   return (
     <div className="relative">
       <button onClick={() => setOpen(!open)} aria-haspopup="listbox" aria-expanded={open} className="flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 text-sm font-normal hover:bg-accent">
-        <span className="max-w-[45vw] truncate">{modelLabel(value)}</span>
+        <span className="max-w-[45vw] truncate">{label}</span>
         <ChevronDown className="size-4" />
       </button>
       {open && (
@@ -18,8 +22,7 @@ export function ModelSelector({ value, onChange }: { value: string; onChange: (v
           {models.map((m) => (
             <li key={m.id}>
               <button role="option" aria-selected={m.id === value} onClick={() => { onChange(m.id); setOpen(false); }} className={cn("flex min-h-11 w-full items-center justify-between rounded-md px-3 text-sm hover:bg-accent", m.id === value && "bg-accent font-medium")}>
-                <span>{m.label}</span>
-                <span className="text-xs text-muted-foreground">{m.provider}</span>
+                <span>{m.icon ? `${m.icon} ` : ""}{m.name}</span>
               </button>
             </li>
           ))}
@@ -60,18 +63,18 @@ function Bubble({ m, onRetry, onEdit }: { m: Message; onRetry: () => void; onEdi
   );
 }
 
-export function ChatView({ title, initialMessages = [], initialModel, placeholder = "כתוב הודעה...", empty }: {
+export function ChatView({ title, initialMessages = [], initialModel, placeholder = "כתוב הודעה...", empty, workspaceId, chatId }: {
   title: ReactNode; initialMessages?: Message[]; initialModel: string; placeholder?: string; empty?: ReactNode;
+  workspaceId?: string | undefined; chatId?: string | undefined;
 }) {
   const [messages, setMessages] = useState<Message[]>(initialMessages);
   const [model, setModel] = useState(initialModel);
   const [text, setText] = useState("");
-  const [pending, setPending] = useState<Attachment[]>(initialMessages.length ? [{ id: "pa1", name: "logs.txt", size: "4KB" }] : []);
+  const [pending, setPending] = useState<Attachment[]>([]);
   const [thinking, setThinking] = useState(false);
   const [listening, setListening] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => { setMessages(initialMessages); }, [initialMessages]);
   useEffect(() => endRef.current?.scrollIntoView({ block: "end" }), [messages, thinking]);
@@ -79,22 +82,58 @@ export function ChatView({ title, initialMessages = [], initialModel, placeholde
   const mention = text.match(/@(\S*)$/)?.[1];
   const mentionList = mention !== undefined ? workspaces.filter((w) => w.name.toLowerCase().startsWith(mention.toLowerCase())) : [];
 
-  const respond = (prompt: string) => {
-    setThinking(true);
-    timer.current = setTimeout(() => { setThinking(false); setMessages((p) => [...p, mockReply(prompt)]); }, 900);
+  const [streaming, setStreaming] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const respond = async (history: Message[], attachmentIds: string[]) => {
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setThinking(true); setStreaming("");
+    const last = history.at(-1)?.content ?? "";
+    try {
+      const answer = workspaceId && chatId
+        ? await workspaceReply(workspaceId, chatId, { content: last, model, attachmentIds }, ctrl.signal)
+        : await streamChat(
+            { messages: history.filter((m) => !m.error).map((m) => ({ role: m.role, content: m.content })), model, workspaceId: workspaceId ?? null, chatId: chatId ?? null, attachmentIds },
+            setStreaming, ctrl.signal);
+      setMessages((p) => [...p, { role: "assistant", content: answer, model, createdAt: Date.now() }]);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 0)) {
+        setMessages((p) => [...p, { role: "assistant", content: "", error: e instanceof Error ? e.message : "אירעה שגיאה" }]);
+      }
+    } finally {
+      setThinking(false); setStreaming(""); abortRef.current = null;
+    }
   };
   const send = () => {
     const t = text.trim();
-    if (!t || thinking) return;
-    setMessages((p) => [...p, { role: "user", content: t, attachments: pending.length ? pending : undefined }]);
-    setText(""); setPending([]); respond(t);
+    if (!t || thinking || uploading) return;
+    const userMsg: Message = { role: "user", content: t, attachments: pending.length ? pending : undefined, model, createdAt: Date.now() };
+    const next = [...messages, userMsg];
+    setMessages(next);
+    setText(""); setPending([]);
+    void respond(next, pending.map((a) => a.id));
   };
   const retry = (i: number) => {
-    const lastUser = [...messages.slice(0, i)].reverse().find((m) => m.role === "user");
-    setMessages((p) => p.filter((_, j) => j !== i));
-    respond(lastUser?.content.replace("שגיאה", "") ?? "");
+    if (thinking) return;
+    const history = messages.filter((_, j) => j !== i).slice(0, i);
+    setMessages(history);
+    const lastUser = [...history].reverse().find((m) => m.role === "user");
+    void respond(history, lastUser?.attachments?.map((a) => a.id) ?? []);
   };
-  const stop = () => { clearTimeout(timer.current); setThinking(false); };
+  const stop = () => { abortRef.current?.abort(); };
+  const onFiles = async (files: File[]) => {
+    setUploading(true);
+    try {
+      for (const f of files) {
+        const att = await uploadChatAttachment(f);
+        setPending((p) => [...p, { id: att.id, name: att.name || f.name, size: `${Math.ceil((att.size ?? f.size) / 1024)}KB` }]);
+      }
+    } catch (e) {
+      setMessages((p) => [...p, { role: "assistant", content: "", error: e instanceof Error ? e.message : "העלאה נכשלה" }]);
+    } finally { setUploading(false); }
+  };
 
   return (
     <>
@@ -103,10 +142,10 @@ export function ChatView({ title, initialMessages = [], initialModel, placeholde
         <div className="mx-auto flex max-w-3xl flex-col gap-5 px-3 py-6 md:px-6">
           {messages.length === 0 && empty}
           {messages.map((m, i) => (
-            <Bubble key={i} m={m} onRetry={() => retry(i)} onEdit={m.role === "user" ? () => { setText(m.content); setMessages((p) => p.slice(0, i)); } : undefined} />
+            <Bubble key={i} m={m} onRetry={() => retry(i)} onEdit={m.role === "user" && !thinking ? () => { setText(m.content); setMessages((p) => p.slice(0, i)); } : undefined} />
           ))}
           {thinking && (
-            <div className="flex justify-end"><div className="rounded-2xl bg-muted px-4 py-3 text-sm text-muted-foreground animate-pulse">חושב... · מחפש מקורות</div></div>
+            <div className="flex justify-end">{streaming ? <div className="max-w-[92%] rounded-2xl bg-muted px-4 py-3 md:max-w-[75%]"><Markdown>{streaming}</Markdown></div> : <div className="rounded-2xl bg-muted px-4 py-3 text-sm text-muted-foreground animate-pulse">חושב...</div>}</div>
           )}
           <div ref={endRef} />
         </div>
@@ -133,10 +172,10 @@ export function ChatView({ title, initialMessages = [], initialModel, placeholde
             )}
             <input ref={fileRef} type="file" hidden multiple onChange={(e) => {
               const files = Array.from(e.target.files ?? []);
-              setPending((p) => [...p, ...files.map((f) => ({ id: crypto.randomUUID(), name: f.name, size: `${Math.ceil(f.size / 1024)}KB` }))]);
               e.target.value = "";
+              void onFiles(files);
             }} />
-            <button aria-label="צרף קובץ" onClick={() => fileRef.current?.click()} className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent"><Paperclip className="size-5" /></button>
+            <button aria-label="צרף קובץ" disabled={uploading || thinking} onClick={() => fileRef.current?.click()} className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent disabled:opacity-50"><Paperclip className="size-5" /></button>
             <button aria-label="הקלטה קולית" aria-pressed={listening} onClick={() => setListening(!listening)} className={cn("grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent", listening && "text-destructive")}><Mic className="size-5" /></button>
             <textarea
               value={text}
@@ -150,10 +189,10 @@ export function ChatView({ title, initialMessages = [], initialModel, placeholde
             {thinking ? (
               <button aria-label="עצור" onClick={stop} className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground"><Square className="size-4" /></button>
             ) : (
-              <button aria-label="שלח" onClick={send} className="grid size-11 shrink-0 place-items-center rounded-xl bg-send text-send-foreground disabled:opacity-50" disabled={!text.trim()}><ArrowUp className="size-5" /></button>
+              <button aria-label="שלח" onClick={send} className="grid size-11 shrink-0 place-items-center rounded-xl bg-send text-send-foreground disabled:opacity-50" disabled={!text.trim() || uploading}><ArrowUp className="size-5" /></button>
             )}
           </div>
-          <p className="mt-2 text-center text-xs text-muted-foreground">Michael AI יכול לטעות. בדוק מידע חשוב. · נתוני דמו</p>
+          <p className="mt-2 text-center text-xs text-muted-foreground">Michael AI יכול לטעות. בדוק מידע חשוב. {uploading ? "מעלה קובץ..." : ""}</p>
         </div>
       </div>
     </>
