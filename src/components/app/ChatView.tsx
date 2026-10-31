@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, ArrowUp, ChevronDown, FileText, Globe, Mic, MonitorPlay, Paperclip, RefreshCw, Square, Star, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AlertCircle, ArrowUp, ChevronDown, FileText, Globe, Image as ImageIcon, Mic, MonitorPlay, Paperclip, RefreshCw, Square, Star, X } from "lucide-react";
 import type { Attachment, Message } from "@/mocks/data";
 import { toast } from "sonner";
-import { ApiError, CHAT_ACCEPT, MAX_UPLOAD_BYTES, getModels, getWorkspaceList, streamChat, uploadChatAttachment, workspaceReply, type ApiModel, type ChatUsage } from "@/lib/api";
+import { ApiError, CHAT_ACCEPT, MAX_UPLOAD_BYTES, getModels, generateImage, getWorkspaceList, streamChat, uploadChatAttachment, workspaceReply, type ApiModel, type ChatUsage } from "@/lib/api";
 import { autoTitle, createLocalChat, getLocalChat, getStoredModel, saveLocalChat, setStoredModel, useLocalChats, type LegacyMessage } from "@/lib/chatStore";
 import { useApi } from "@/lib/useApi";
 import { Markdown } from "./Markdown";
@@ -17,7 +17,13 @@ const OR_TTL = 24 * 60 * 60 * 1000;
 /** Same rule as the server's getAllowedModel(): "provider/model-name". */
 export const OPENROUTER_ID = /^[a-z0-9][a-z0-9-]*\/[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 
-type ModelOption = { id: string; name: string; icon?: string | undefined; price?: string | undefined; tools?: boolean | undefined };
+type ModelOption = { id: string; name: string; icon?: string | undefined; price?: string | undefined; tools?: boolean | undefined; image?: boolean | undefined };
+
+/** True when the cached OpenRouter list says this model outputs images. */
+function isImageModelId(id: string): boolean {
+  const cached = readJson<{ models?: ModelOption[] } | null>(OR_CACHE_KEY, null);
+  return !!cached?.models?.find((m) => m.id === id)?.image;
+}
 
 const AGENT_MODE_KEY = "michael-ai-agent-mode";
 
@@ -67,9 +73,9 @@ async function fetchOpenRouterModels(): Promise<ModelOption[]> {
   const j = (await res.json()) as { data?: { id: string; name?: string; pricing?: { prompt?: string; completion?: string }; architecture?: { output_modalities?: string[] }; supported_parameters?: string[] }[] };
   const list: ModelOption[] = (j.data ?? [])
     .filter((m) => typeof m.id === "string" && OPENROUTER_ID.test(m.id))
-    .filter((m) => !m.architecture?.output_modalities || m.architecture.output_modalities.includes("text"))
+    .filter((m) => !m.architecture?.output_modalities || m.architecture.output_modalities.includes("text") || m.architecture.output_modalities.includes("image"))
     .filter((m) => isChatModel({ id: m.id, name: m.name || m.id }))
-    .map((m) => ({ id: m.id, name: m.name || m.id, price: priceLabel(m.pricing), tools: (m.supported_parameters ?? []).includes("tools") }));
+    .map((m) => ({ id: m.id, name: m.name || m.id, price: priceLabel(m.pricing), tools: (m.supported_parameters ?? []).includes("tools"), image: !!m.architecture?.output_modalities?.includes("image") }));
   list.sort((a, b) => a.name.localeCompare(b.name));
   writeJson(OR_CACHE_KEY, { at: Date.now(), models: list });
   return list;
@@ -154,6 +160,8 @@ export function ModelSelector({ value, onChange }: { value: string; onChange: (v
             <span className="truncate">{m.icon ? `${m.icon} ` : ""}{m.name}</span>
             {canBrowse(m.id) ? (
               <MonitorPlay className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-label="יכול לגלוש בדפדפן" />
+            ) : (m.image ?? byId.get(m.id)?.image) ? (
+              <ImageIcon className="size-3.5 shrink-0 text-fuchsia-600 dark:text-fuchsia-400" aria-label="יוצר תמונות" />
             ) : (m.tools ?? byId.get(m.id)?.tools) ? (
               <Globe className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" aria-label="יכול לגלוש במצב סוכן" />
             ) : null}
@@ -214,6 +222,9 @@ export function ModelSelector({ value, onChange }: { value: string; onChange: (v
               <span className="flex items-center gap-1">
                 <Globe className="size-3 text-sky-600 dark:text-sky-400" /> גולש במצב סוכן
               </span>
+              <span className="flex items-center gap-1">
+                <ImageIcon className="size-3 text-fuchsia-600 dark:text-fuchsia-400" /> יוצר תמונות
+              </span>
               {orAt > 0 && <span>עודכן: {new Date(orAt).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" })}</span>}
             </div>
           </div>
@@ -224,7 +235,7 @@ export function ModelSelector({ value, onChange }: { value: string; onChange: (v
 }
 
 /** UI message + optional OpenRouter usage (kept in the same localStorage structure). */
-type CostedMessage = Message & { cost?: number | undefined; tokensIn?: number | undefined; tokensOut?: number | undefined };
+type CostedMessage = Message & { cost?: number | undefined; tokensIn?: number | undefined; tokensOut?: number | undefined; images?: string[] | undefined };
 
 /** $0.0004 for tiny amounts, $0.012 / $1.23 for bigger ones. */
 function fmtCost(c: number): string {
@@ -259,7 +270,16 @@ function Bubble({ m, onRetry, onEdit }: { m: CostedMessage; onRetry: () => void;
     <div className="flex flex-col items-end gap-1">
       <div className="max-w-[92%] rounded-2xl bg-muted px-4 py-3 md:max-w-[75%]">
         {m.author && <div className="mb-1 text-sm text-muted-foreground">{m.author}</div>}
-        <Markdown>{m.content}</Markdown>
+        {m.content && <Markdown>{m.content}</Markdown>}
+        {m.images && m.images.length > 0 && (
+          <div className={cn("grid gap-2", m.images.length > 1 && "sm:grid-cols-2", m.content && "mt-2")}>
+            {m.images.map((src) => (
+              <a key={src} href={src} target="_blank" rel="noopener" className="block overflow-hidden rounded-xl">
+                <img src={src} alt="תמונה שנוצרה" loading="lazy" className="max-h-[480px] w-full rounded-xl object-contain" />
+              </a>
+            ))}
+          </div>
+        )}
       </div>
       {(m.cost != null || m.tokensOut != null) && (
         <div className="px-2 text-[11px] text-muted-foreground" title={`טוקנים: ${(m.tokensIn ?? 0).toLocaleString()} נכנסו · ${(m.tokensOut ?? 0).toLocaleString()} יצאו`}>
@@ -334,6 +354,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
       ...(m.cost != null ? { cost: m.cost } : {}),
       ...(m.tokensIn != null ? { tokensIn: m.tokensIn } : {}),
       ...(m.tokensOut != null ? { tokensOut: m.tokensOut } : {}),
+      ...(m.images?.length ? { images: m.images } : {}),
     }));
 
   const persist = (list: CostedMessage[]) => {
@@ -360,6 +381,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
       return !v;
     });
   };
+  const imageModel = useMemo(() => isLocal && isImageModelId(model), [isLocal, model]);
   const totalCost = messages.reduce((s, m) => s + (typeof m.cost === "number" ? m.cost : 0), 0);
   const agentCapable = isLocal && OPENROUTER_ID.test(model);
   const effectiveModel = agentCapable && agentMode ? `openclaw:openrouter/${model}` : model;
@@ -371,6 +393,20 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
     const last = history.at(-1)?.content ?? "";
     let usage: ChatUsage | null = null;
     try {
+      // Image models: generate pictures instead of streaming text
+      if (imageModel) {
+        const r = await generateImage({ model, prompt: last.split("\n").filter((l) => !l.startsWith("📄 ")).join("\n").trim() }, ctrl.signal);
+        if (!r.images.length) throw new ApiError(r.text ? `לא נוצרה תמונה: ${r.text}` : "המודל לא החזיר תמונה. נסה תיאור אחר או מודל אחר.");
+        setMessages((p) => {
+          const next: CostedMessage[] = [...p, {
+            role: "assistant", content: r.text, images: r.images, createdAt: Date.now(), model,
+            ...(r.cost != null ? { cost: r.cost } : {}),
+          }];
+          persist(next);
+          return next;
+        });
+        return;
+      }
       // Same body as legacy sendMessage(): { messages: chat.messages, model, workspaceId, chatId, attachmentIds }
       const answer = !isLocal
         ? await workspaceReply(workspaceId!, chatId!, { content: last, model, attachmentIds }, ctrl.signal)
