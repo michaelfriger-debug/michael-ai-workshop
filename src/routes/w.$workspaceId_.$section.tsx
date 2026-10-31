@@ -6,6 +6,7 @@ import { Btn, Card, Empty, Row, Toggle, inputCls } from "@/components/app/ui";
 import { sections, WorkspaceNav, type SectionId } from "@/components/app/WorkspaceNav";
 import { findWorkspace } from "@/mocks/data";
 import { toast } from "sonner";
+import { setTaskEnabled } from "@/lib/api";
 
 export const Route = createFileRoute("/w/$workspaceId_/$section")({
   loader: ({ params }) => {
@@ -56,7 +57,7 @@ function SectionPage() {
               </Link>
             )) : <Empty>אין סוכנים</Empty>)}
             {id === "tasks" && (tasks.length ? tasks.map((t) => (
-              <Row key={t.id} meta={<div className="flex items-center gap-1"><Toggle label="הפעלה" checked={t.enabled} onChange={(v) => setTasks((p) => p.map((x) => x.id === t.id ? { ...x, enabled: v } : x))} /><button aria-label="הרץ עכשיו" onClick={() => toast("המשימה נשלחה להרצה (דמו)")} className="grid size-11 place-items-center rounded-lg hover:bg-accent"><Play className="size-4" /></button></div>}>
+              <Row key={t.id} meta={<div className="flex items-center gap-1"><Toggle label="הפעלה" checked={t.enabled} onChange={async (v) => { setTasks((p) => p.map((x) => x.id === t.id ? { ...x, enabled: v } : x)); try { await setTaskEnabled(ws.id, t.id, v); } catch (e) { setTasks((p) => p.map((x) => x.id === t.id ? { ...x, enabled: !v } : x)); toast.error(e instanceof Error ? e.message : "הפעולה נכשלה"); } }} /><button aria-label="הרץ עכשיו" onClick={() => toast("המשימה נשלחה להרצה (דמו)")} className="grid size-11 place-items-center rounded-lg hover:bg-accent"><Play className="size-4" /></button></div>}>
                 <div className="font-medium">{t.name}</div><div className="truncate text-sm text-muted-foreground">{t.schedule} · הבא: {t.nextRunAt}</div>
               </Row>
             )) : <Empty>אין משימות מתוזמנות</Empty>)}

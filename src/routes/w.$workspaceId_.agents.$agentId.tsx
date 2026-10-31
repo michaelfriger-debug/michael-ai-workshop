@@ -7,6 +7,7 @@ import { ModelSelector } from "@/components/app/ChatView";
 import { Btn, Card, Empty, Row, Toggle, inputCls } from "@/components/app/ui";
 import { findWorkspace, modelLabel, type ContentPost, type DiscoveredGroup } from "@/mocks/data";
 import { cn } from "@/lib/utils";
+import { discoveredGroupAction, runAgent, updateAgent, type AgentPatch } from "@/lib/api";
 
 export const Route = createFileRoute("/w/$workspaceId_/agents/$agentId")({
   loader: ({ params }) => {
@@ -71,12 +72,21 @@ function AgentPage() {
   const [groups, setGroups] = useState<DiscoveredGroup[]>(agent.discoveredGroups);
   const [editing, setEditing] = useState<ContentPost | "new" | null>(null);
   const [newConn, setNewConn] = useState("");
+  const [busy, setBusy] = useState(false);
+  const act = async (fn: () => Promise<unknown>, ok: string) => {
+    if (busy) return;
+    setBusy(true);
+    try { await fn(); toast.success(ok); } catch (e) { toast.error(e instanceof Error ? e.message : "הפעולה נכשלה", { action: { label: "נסה שוב", onClick: () => void act(fn, ok) } }); } finally { setBusy(false); }
+  };
+  const save = (patch: AgentPatch) => act(() => updateAgent(ws.id, agent.id, patch), "נשמר");
+  const groupAct = (g: DiscoveredGroup, action: "approve" | "reject") =>
+    act(async () => { await discoveredGroupAction(ws.id, agent.id, g.id, action); setGroups((p) => p.map((x) => x.id === g.id ? { ...x, status: action === "approve" ? "approved" : "rejected" } : x)); }, action === "approve" ? "הקבוצה אושרה" : "הקבוצה נדחתה");
 
   return (
     <>
       <PageHeader
         title={<><Link to="/w/$workspaceId/$section" params={{ workspaceId: ws.id, section: "agents" }} aria-label="חזרה" className="grid size-11 place-items-center rounded-lg hover:bg-accent"><ArrowRight className="size-5" /></Link><span className="truncate">{agent.name}</span></>}
-        actions={<Btn variant="primary" onClick={() => toast("הסוכן הופעל (דמו)")}><Play className="size-4" /><span className="max-sm:hidden">הרץ עכשיו</span></Btn>}
+        actions={<Btn variant="primary" disabled={busy} onClick={() => act(() => runAgent(ws.id, agent.id), "הסוכן הופעל")}><Play className="size-4" /><span className="max-sm:hidden">הרץ עכשיו</span></Btn>}
       />
       <div className="flex-1 overflow-y-auto overflow-x-hidden">
         <div className="mx-auto max-w-4xl space-y-4 p-4 md:p-8">
@@ -98,7 +108,7 @@ function AgentPage() {
           {view === "instructions" && (
             <Card title="הוראות">
               <textarea className={inputCls + " min-h-40"} value={instructions} onChange={(e) => setInstructions(e.target.value)} aria-label="הוראות הסוכן" />
-              <Btn variant="primary" className="mt-3" onClick={() => toast.success("נשמר (דמו)")}>שמור</Btn>
+              <Btn variant="primary" className="mt-3" disabled={busy} onClick={() => save({ instructions: instructions.trim() })}>שמור</Btn>
             </Card>
           )}
           {view === "connections" && (
@@ -135,17 +145,17 @@ function AgentPage() {
           )}
           {view === "tools" && (
             <Card title="כלים">
-              {tools.map((t) => <Row key={t.id} meta={<Toggle label={t.name} checked={t.enabled} onChange={(v) => setTools((p) => p.map((x) => x.id === t.id ? { ...x, enabled: v } : x))} />}>{t.name}</Row>)}
+              {tools.map((t) => <Row key={t.id} meta={<Toggle label={t.name} checked={t.enabled} onChange={(v) => { const next = tools.map((x) => x.id === t.id ? { ...x, enabled: v } : x); setTools(next); void save({ tools: next }); }} />}>{t.name}</Row>)}
             </Card>
           )}
-          {view === "model" && <Card title="מודל"><ModelSelector value={model} onChange={setModel} /></Card>}
+          {view === "model" && <Card title="מודל"><ModelSelector value={model} onChange={(m) => { setModel(m); void save({ model: m }); }} /></Card>}
           {view === "groups" && (
             <Card title="קבוצות פייסבוק שנמצאו">
               {groups.map((g) => (
                 <Row key={g.id} meta={g.status === "pending" ? (
                   <div className="flex gap-1">
-                    <button aria-label="אשר" onClick={() => setGroups((p) => p.map((x) => x.id === g.id ? { ...x, status: "approved" } : x))} className="grid size-11 place-items-center rounded-lg text-success hover:bg-accent"><Check className="size-5" /></button>
-                    <button aria-label="דחה" onClick={() => setGroups((p) => p.map((x) => x.id === g.id ? { ...x, status: "rejected" } : x))} className="grid size-11 place-items-center rounded-lg text-destructive hover:bg-accent"><X className="size-5" /></button>
+                    <button aria-label="אשר" disabled={busy} onClick={() => groupAct(g, "approve")} className="grid size-11 place-items-center rounded-lg text-success hover:bg-accent"><Check className="size-5" /></button>
+                    <button aria-label="דחה" disabled={busy} onClick={() => groupAct(g, "reject")} className="grid size-11 place-items-center rounded-lg text-destructive hover:bg-accent"><X className="size-5" /></button>
                   </div>
                 ) : g.status === "approved" ? <Btn variant="outline" onClick={() => { setView("content"); setEditing("new"); }}>צור פוסט</Btn> : <span>נדחתה</span>}>
                   <div className="truncate">{g.name}</div><div className="text-sm text-muted-foreground">{g.members} חברים</div>

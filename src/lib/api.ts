@@ -77,6 +77,12 @@ const rawFile = (file: File, withName = true): RequestInit => ({
   headers: { "Content-Type": file.type || "application/octet-stream", ...(withName ? { "X-File-Name": enc(file.name) } : {}) },
   body: file,
 });
+const mockFailedOnce = new Set<string>();
+function mockAnswer(text: string) {
+  const r = mock.mockReply(text);
+  if (r.error && !mockFailedOnce.has(text)) { mockFailedOnce.add(text); throw new ApiError(r.error); }
+  return r.error ? "עכשיו זה עבד (דמו)." : r.content;
+}
 const mockDelay = <T,>(v: T, ms = 400) => sleep(ms).then(() => v);
 
 // ---------- Types (as used by legacy client) ----------
@@ -102,10 +108,9 @@ export async function streamChat(
     const last = body.messages.at(-1)?.content ?? "";
     await sleep(700);
     if (signal?.aborted) throw new ApiError("הבקשה בוטלה", 0);
-    const reply = mock.mockReply(last);
-    if (reply.error) throw new ApiError(reply.error);
+    const content = mockAnswer(last);
     let acc = "";
-    for (const word of reply.content.split(/(\s+)/)) {
+    for (const word of content.split(/(\s+)/)) {
       if (signal?.aborted) throw new ApiError("הבקשה בוטלה", 0);
       acc += word; onDelta(acc); await sleep(15);
     }
@@ -217,9 +222,7 @@ const chatPath = (w: string, c: string) => `/api/workspaces/${enc(w)}/chats/${en
 export async function workspaceReply(workspaceId: string, chatId: string, body: { content: string; model: string; attachmentIds: string[] }, signal?: AbortSignal): Promise<string> {
   if (isMockMode()) {
     await sleep(700);
-    const r = mock.mockReply(body.content);
-    if (r.error) throw new ApiError(r.error);
-    return r.content;
+    return mockAnswer(body.content);
   }
   const r = await json<{ answer?: string }>(`${chatPath(workspaceId, chatId)}/reply`, postJson({ ...body, content: body.content || "נתח את הקבצים המצורפים." }), { retries: 0, ...(signal ? { signal } : {}) });
   return r.answer || "";
