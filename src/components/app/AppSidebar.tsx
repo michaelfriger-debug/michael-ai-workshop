@@ -38,7 +38,7 @@ function LiveThumb({ path, name, onNavigate }: { path: string; name: string; onN
   return (
     <div
       ref={boxRef}
-      className="relative mt-1 mb-2 w-full overflow-hidden rounded-lg border border-sidebar-border bg-black"
+      className="relative w-[84px] shrink-0 overflow-hidden rounded-md border border-sidebar-border bg-black"
       style={{ aspectRatio: `${SCREEN_W} / ${SCREEN_H}` }}
     >
       <iframe
@@ -64,9 +64,8 @@ function LiveThumb({ path, name, onNavigate }: { path: string; name: string; onN
         title={`הדפדפן של ${name} — לחץ לצפייה מלאה`}
         className="absolute inset-0"
       />
-      <span className="pointer-events-none absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white">
-        <span className="size-1.5 animate-pulse rounded-full bg-red-500" /> LIVE
-      </span>
+      <span className="pointer-events-none absolute bottom-0.5 left-0.5 size-1.5 animate-pulse rounded-full bg-red-500" aria-hidden />
+
     </div>
   );
 }
@@ -127,10 +126,10 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
         {agents.map((a) => {
           const livePath = LIVE_PATHS[a.id];
           return (
-            <div key={a.id}>
-              <Link to="/agent/$agentId" params={{ agentId: a.id }} onClick={onNavigate} className={cn(item, is(`/agent/${a.id}`) && active)}>
-                {a.id === "hermes" ? <Feather className="size-4" /> : <Bot className="size-4" />}
-                <span className="flex-1">{a.name}</span>
+            <div key={a.id} className="mb-1 flex items-center gap-2">
+              <Link to="/agent/$agentId" params={{ agentId: a.id }} onClick={onNavigate} className={cn(item, "min-w-0 flex-1 gap-2 px-2", is(`/agent/${a.id}`) && active)}>
+                {a.id === "hermes" ? <Feather className="size-4 shrink-0" /> : <Bot className="size-4 shrink-0" />}
+                <span className="min-w-0 flex-1 truncate">{a.name}</span>
                 <StatusDot status={a.status} />
               </Link>
               {livePath && <LiveThumb path={livePath} name={a.name} onNavigate={onNavigate} />}
