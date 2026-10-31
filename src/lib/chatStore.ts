@@ -67,6 +67,23 @@ export function saveLocalChat(chat: LegacyChat) {
   write(list.some((c) => c.id === chat.id) ? list.map((c) => (c.id === chat.id ? chat : c)) : [chat, ...list]);
 }
 
+/** Rename a chat (same structure, only `title` changes). */
+export function renameLocalChat(id: string, title: string) {
+  const t = title.replace(/\s+/g, " ").trim();
+  if (!t) return;
+  write(read().map((c) => (c.id === id ? { ...c, title: t } : c)));
+}
+
+/** Delete one chat. */
+export function deleteLocalChat(id: string) {
+  write(read().filter((c) => c.id !== id));
+}
+
+/** Delete every regular chat. */
+export function deleteAllLocalChats() {
+  write([]);
+}
+
 export function useLocalChats(): LegacyChat[] {
   return useSyncExternalStore(
     (l) => { listeners.add(l); return () => listeners.delete(l); },
