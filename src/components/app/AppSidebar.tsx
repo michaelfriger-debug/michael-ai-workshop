@@ -1,6 +1,9 @@
 import { useRef, useState } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Bot, Feather, Folder, Plus, Settings, X } from "lucide-react";
+import { Bot, ExternalLink, Feather, Folder, MonitorPlay, Plus, Settings, X } from "lucide-react";
+
+/** Live view of the agents' browser (noVNC behind Caddy basic auth, same origin). */
+const LIVE_BROWSER_URL = "/live-browser/vnc.html?autoconnect=1&resize=scale&path=live-browser/websockify";
 import { getAgents, getMockChats, getWorkspaceList } from "@/lib/api";
 import { useLocalChats } from "@/lib/chatStore";
 import { useApi } from "@/lib/useApi";
@@ -69,6 +72,11 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
             <StatusDot status={a.status} />
           </Link>
         ))}
+        <a href={LIVE_BROWSER_URL} target="_blank" rel="noopener" onClick={onNavigate} className={item}>
+          <MonitorPlay className="size-4" />
+          <span className="flex-1">דפדפן חי</span>
+          <ExternalLink className="size-3.5 text-muted-foreground" />
+        </a>
 
         <Label>סביבות עבודה</Label>
         {workspaces.map((w) => (
