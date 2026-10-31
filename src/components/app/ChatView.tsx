@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, ArrowUp, ChevronDown, ExternalLink, FileText, Mic, MonitorPlay, Paperclip, RefreshCw, Square, Star, X } from "lucide-react";
+import { AlertCircle, ArrowUp, ChevronDown, FileText, Mic, Paperclip, RefreshCw, Square, Star, X } from "lucide-react";
 import type { Attachment, Message } from "@/mocks/data";
 import { toast } from "sonner";
 import { ApiError, CHAT_ACCEPT, MAX_UPLOAD_BYTES, getModels, getWorkspaceList, streamChat, uploadChatAttachment, workspaceReply, type ApiModel } from "@/lib/api";
@@ -223,34 +223,6 @@ function Bubble({ m, onRetry, onEdit }: { m: Message; onRetry: () => void; onEdi
   );
 }
 
-// ---------- Live view of the agents' cloud browser (noVNC behind Caddy basic auth, same origin) ----------
-const LIVE_BROWSER_URL = "/live-browser/vnc.html?autoconnect=1&resize=scale&reconnect=1&path=live-browser/websockify";
-const LIVE_PANEL_KEY = "michael-ai-live-browser-open";
-const isAgentModel = (m: string) => m === "hermes-agent" || m.startsWith("openclaw:");
-
-function useIsDesktop() {
-  const [desktop, setDesktop] = useState(false);
-  useEffect(() => {
-    const mq = window.matchMedia("(min-width: 1024px)");
-    const update = () => setDesktop(mq.matches);
-    update();
-    mq.addEventListener("change", update);
-    return () => mq.removeEventListener("change", update);
-  }, []);
-  return desktop;
-}
-
-function LiveBrowserFrame({ className = "" }: { className?: string }) {
-  return (
-    <iframe
-      src={LIVE_BROWSER_URL}
-      title="דפדפן ענן — צפייה חיה"
-      className={cn("w-full border-0 bg-black", className)}
-      allow="clipboard-read; clipboard-write"
-    />
-  );
-}
-
 export function ChatView({ title, initialMessages = [], initialModel, useStoredModel, placeholder = "כתוב הודעה...", empty, workspaceId, chatId, localChatId }: {
   title: ReactNode; initialMessages?: Message[]; initialModel: string; useStoredModel?: boolean; placeholder?: string; empty?: ReactNode;
   workspaceId?: string | undefined; chatId?: string | undefined;
@@ -276,20 +248,6 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   const liveTitle = isLocal && localId ? localChats.find((c) => c.id === localId)?.title : undefined;
   useEffect(() => { storeIdRef.current = localChatId; setLocalId(localChatId); }, [localChatId]);
   useEffect(() => { if (storeIdRef.current !== localId) setLocalId(storeIdRef.current); }, [messages, localId]);
-
-  // Live browser panel: shown automatically while talking to Hermes / OpenClaw
-  const isDesktop = useIsDesktop();
-  const [liveOpen, setLiveOpen] = useState(true);
-  useEffect(() => {
-    try { if (localStorage.getItem(LIVE_PANEL_KEY) === "0") setLiveOpen(false); } catch { /* ignore */ }
-  }, []);
-  const toggleLive = () => {
-    setLiveOpen((v) => {
-      try { localStorage.setItem(LIVE_PANEL_KEY, v ? "0" : "1"); } catch { /* ignore */ }
-      return !v;
-    });
-  };
-  const showLive = isAgentModel(model) && liveOpen;
 
   // legacy selectModel(): persist choice under "michael-ai-model"
   const setModel = (m: string) => { setModelState(m); setStoredModel(m); };
@@ -415,29 +373,11 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
       <PageHeader title={liveTitle ?? title}>
         <div className="flex items-center gap-1">
           <ModelSelector value={model} onChange={setModel} />
-          {isAgentModel(model) && (
-            <button
-              onClick={toggleLive}
-              aria-pressed={liveOpen}
-              aria-label={liveOpen ? "הסתר דפדפן ענן" : "הצג דפדפן ענן"}
-              title={liveOpen ? "הסתר דפדפן ענן" : "הצג דפדפן ענן"}
-              className={cn("grid size-11 place-items-center rounded-lg text-muted-foreground hover:bg-accent", liveOpen && "bg-accent text-foreground")}
-            >
-              <MonitorPlay className="size-4" />
-            </button>
-          )}
           {isLocal && localId && (
             <ChatActions id={localId} title={liveTitle ?? "שיחה"} open={menuOpen} onOpenChange={setMenuOpen} />
           )}
         </div>
       </PageHeader>
-      <div className="flex min-h-0 flex-1">
-      <div className="flex min-w-0 flex-1 flex-col">
-      {showLive && !isDesktop && (
-        <div className="shrink-0 border-b border-border">
-          <LiveBrowserFrame className="h-56" />
-        </div>
-      )}
       <div className="flex-1 overflow-y-auto overflow-x-hidden">
         <div className="mx-auto flex max-w-3xl flex-col gap-5 px-3 py-6 md:px-6">
           {messages.length === 0 && empty}
@@ -501,23 +441,6 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
           </div>
           <p className="mt-2 text-center text-xs text-muted-foreground">Michael AI יכול לטעות. בדוק מידע חשוב. {uploading ? "מעלה קובץ..." : ""}</p>
         </div>
-      </div>
-      </div>
-      {showLive && isDesktop && (
-        <aside className="flex w-[48%] max-w-[900px] shrink-0 flex-col border-r border-border bg-muted/30">
-          <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1 text-sm text-muted-foreground">
-            <MonitorPlay className="size-4" />
-            <span className="flex-1">דפדפן ענן — צפייה חיה</span>
-            <a href={LIVE_BROWSER_URL} target="_blank" rel="noopener" aria-label="פתח בלשונית חדשה" title="פתח בלשונית חדשה" className="grid size-11 place-items-center rounded-lg hover:bg-accent">
-              <ExternalLink className="size-4" />
-            </a>
-            <button onClick={toggleLive} aria-label="הסתר דפדפן ענן" className="grid size-11 place-items-center rounded-lg hover:bg-accent">
-              <X className="size-4" />
-            </button>
-          </div>
-          <LiveBrowserFrame className="min-h-0 flex-1" />
-        </aside>
-      )}
       </div>
     </>
   );
