@@ -1,9 +1,38 @@
 import { useRef, useState } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Bot, Feather, Folder, MonitorPlay, Plus, Settings, X } from "lucide-react";
+import { Bot, Feather, Folder, Plus, Settings, X } from "lucide-react";
 
 /** Live view of the agents' browser (noVNC behind Caddy basic auth, same origin). */
 const LIVE_BROWSER_URL = "/live-browser/vnc.html?autoconnect=1&resize=scale&path=live-browser/websockify";
+/** Small, view-only, scaled stream for the sidebar thumbnail (noVNC "lite" page, no control bar). */
+const LIVE_THUMB_URL = "/live-browser/vnc_lite.html?path=live-browser/websockify&view_only=true&scale=true";
+
+/** Tiny live preview of the cloud browser. Click opens the full live view in a new tab. */
+function LiveThumb({ onNavigate }: { onNavigate?: (() => void) | undefined }) {
+  return (
+    <div className="relative h-[88px] w-[104px] shrink-0 overflow-hidden rounded-lg border border-sidebar-border bg-black">
+      {/* vnc_lite shows a ~26px status bar on top — shift it out of view */}
+      <iframe
+        src={LIVE_THUMB_URL}
+        title="דפדפן ענן — תצוגה מקדימה"
+        tabIndex={-1}
+        className="pointer-events-none absolute left-0 top-[-26px] h-[calc(100%+26px)] w-full border-0"
+      />
+      <a
+        href={LIVE_BROWSER_URL}
+        target="_blank"
+        rel="noopener"
+        onClick={onNavigate}
+        aria-label="פתח את דפדפן הענן בצפייה מלאה"
+        title="דפדפן ענן — לחץ לצפייה מלאה"
+        className="absolute inset-0"
+      />
+      <span className="pointer-events-none absolute bottom-1 left-1 flex items-center gap-1 rounded bg-black/60 px-1 text-[10px] text-white">
+        <span className="size-1.5 animate-pulse rounded-full bg-red-500" /> LIVE
+      </span>
+    </div>
+  );
+}
 import { getAgents, getMockChats, getWorkspaceList } from "@/lib/api";
 import { useLocalChats } from "@/lib/chatStore";
 import { useApi } from "@/lib/useApi";
@@ -65,26 +94,18 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
         </Link>
 
         <Label>סוכנים</Label>
-        {agents.map((a) => (
-          <div key={a.id} className={cn("flex items-center rounded-lg transition-colors hover:bg-sidebar-accent", is(`/agent/${a.id}`) && active)}>
-            <Link to="/agent/$agentId" params={{ agentId: a.id }} onClick={onNavigate} className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-lg px-3 text-[15px]">
-              {a.id === "hermes" ? <Feather className="size-4" /> : <Bot className="size-4" />}
-              <span className="flex-1 truncate">{a.name}</span>
-              <StatusDot status={a.status} />
-            </Link>
-            <a
-              href={LIVE_BROWSER_URL}
-              target="_blank"
-              rel="noopener"
-              onClick={onNavigate}
-              aria-label={`צפה בדפדפן של ${a.name}`}
-              title="דפדפן ענן — צפייה חיה"
-              className="grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
-            >
-              <MonitorPlay className="size-4" />
-            </a>
+        <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            {agents.map((a) => (
+              <Link key={a.id} to="/agent/$agentId" params={{ agentId: a.id }} onClick={onNavigate} className={cn(item, "gap-2 px-2", is(`/agent/${a.id}`) && active)}>
+                {a.id === "hermes" ? <Feather className="size-4 shrink-0" /> : <Bot className="size-4 shrink-0" />}
+                <span className="min-w-0 flex-1 truncate">{a.name}</span>
+                <StatusDot status={a.status} />
+              </Link>
+            ))}
           </div>
-        ))}
+          {agents.length > 0 && <LiveThumb onNavigate={onNavigate} />}
+        </div>
 
         <Label>סביבות עבודה</Label>
         {workspaces.map((w) => (
