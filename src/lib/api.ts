@@ -402,3 +402,11 @@ export async function getSettings(): Promise<SettingsData> {
   // The legacy client never calls /api/facebook/browser-health or /session-check, so no status is shown in real mode.
   return { defaultModel: m.defaultModel ?? m.models[0]?.id ?? "", browserHealth: null, facebookSession: null };
 }
+
+/** Demo conversations shown only in mock mode (real mode uses localStorage "michael-ai-chats-v2" only). */
+export async function getMockChats(): Promise<mock.Chat[]> {
+  return isMockMode() ? mock.chats.filter((c) => !c.workspaceId) : [];
+}
+export function findMockChat(id: string): mock.Chat | undefined {
+  return isMockMode() ? mock.findChat(id) : undefined;
+}
