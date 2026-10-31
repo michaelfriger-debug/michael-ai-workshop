@@ -10,14 +10,22 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as AgentAgentIdRouteImport } from './routes/agent.$agentId'
 import { Route as ChatChatIdRouteImport } from './routes/chat.$chatId'
 import { Route as WWorkspaceIdRouteImport } from './routes/w.$workspaceId'
 import { Route as WNewRouteImport } from './routes/w.new'
+import { Route as WWorkspaceIdSectionRouteImport } from './routes/w.$workspaceId_.$section'
+import { Route as WWorkspaceIdAgentsAgentIdRouteImport } from './routes/w.$workspaceId_.agents.$agentId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsRoute = SettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AgentAgentIdRoute = AgentAgentIdRouteImport.update({
@@ -40,50 +48,91 @@ const WNewRoute = WNewRouteImport.update({
   path: '/w/new',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WWorkspaceIdSectionRoute = WWorkspaceIdSectionRouteImport.update({
+  id: '/w/$workspaceId_/$section',
+  path: '/w/$workspaceId/$section',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WWorkspaceIdAgentsAgentIdRoute =
+  WWorkspaceIdAgentsAgentIdRouteImport.update({
+    id: '/w/$workspaceId_/agents/$agentId',
+    path: '/w/$workspaceId/agents/$agentId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/settings': typeof SettingsRoute
   '/agent/$agentId': typeof AgentAgentIdRoute
   '/chat/$chatId': typeof ChatChatIdRoute
   '/w/$workspaceId': typeof WWorkspaceIdRoute
   '/w/new': typeof WNewRoute
+  '/w/$workspaceId/$section': typeof WWorkspaceIdSectionRoute
+  '/w/$workspaceId/agents/$agentId': typeof WWorkspaceIdAgentsAgentIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/settings': typeof SettingsRoute
   '/agent/$agentId': typeof AgentAgentIdRoute
   '/chat/$chatId': typeof ChatChatIdRoute
   '/w/$workspaceId': typeof WWorkspaceIdRoute
   '/w/new': typeof WNewRoute
+  '/w/$workspaceId/$section': typeof WWorkspaceIdSectionRoute
+  '/w/$workspaceId/agents/$agentId': typeof WWorkspaceIdAgentsAgentIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/settings': typeof SettingsRoute
   '/agent/$agentId': typeof AgentAgentIdRoute
   '/chat/$chatId': typeof ChatChatIdRoute
   '/w/$workspaceId': typeof WWorkspaceIdRoute
   '/w/new': typeof WNewRoute
+  '/w/$workspaceId_/$section': typeof WWorkspaceIdSectionRoute
+  '/w/$workspaceId_/agents/$agentId': typeof WWorkspaceIdAgentsAgentIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/agent/$agentId' | '/chat/$chatId' | '/w/$workspaceId' | '/w/new'
-  fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/agent/$agentId' | '/chat/$chatId' | '/w/$workspaceId' | '/w/new'
-  id:
-    | '__root__'
     | '/'
+    | '/settings'
     | '/agent/$agentId'
     | '/chat/$chatId'
     | '/w/$workspaceId'
     | '/w/new'
+    | '/w/$workspaceId/$section'
+    | '/w/$workspaceId/agents/$agentId'
+  fileRoutesByTo: FileRoutesByTo
+  to:
+    | '/'
+    | '/settings'
+    | '/agent/$agentId'
+    | '/chat/$chatId'
+    | '/w/$workspaceId'
+    | '/w/new'
+    | '/w/$workspaceId/$section'
+    | '/w/$workspaceId/agents/$agentId'
+  id:
+    | '__root__'
+    | '/'
+    | '/settings'
+    | '/agent/$agentId'
+    | '/chat/$chatId'
+    | '/w/$workspaceId'
+    | '/w/new'
+    | '/w/$workspaceId_/$section'
+    | '/w/$workspaceId_/agents/$agentId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  SettingsRoute: typeof SettingsRoute
   AgentAgentIdRoute: typeof AgentAgentIdRoute
   ChatChatIdRoute: typeof ChatChatIdRoute
   WWorkspaceIdRoute: typeof WWorkspaceIdRoute
   WNewRoute: typeof WNewRoute
+  WWorkspaceIdSectionRoute: typeof WWorkspaceIdSectionRoute
+  WWorkspaceIdAgentsAgentIdRoute: typeof WWorkspaceIdAgentsAgentIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -93,6 +142,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings': {
+      id: '/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/agent/$agentId': {
@@ -123,15 +179,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WNewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/w/$workspaceId_/$section': {
+      id: '/w/$workspaceId_/$section'
+      path: '/w/$workspaceId/$section'
+      fullPath: '/w/$workspaceId/$section'
+      preLoaderRoute: typeof WWorkspaceIdSectionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/w/$workspaceId_/agents/$agentId': {
+      id: '/w/$workspaceId_/agents/$agentId'
+      path: '/w/$workspaceId/agents/$agentId'
+      fullPath: '/w/$workspaceId/agents/$agentId'
+      preLoaderRoute: typeof WWorkspaceIdAgentsAgentIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  SettingsRoute: SettingsRoute,
   AgentAgentIdRoute: AgentAgentIdRoute,
   ChatChatIdRoute: ChatChatIdRoute,
   WWorkspaceIdRoute: WWorkspaceIdRoute,
   WNewRoute: WNewRoute,
+  WWorkspaceIdSectionRoute: WWorkspaceIdSectionRoute,
+  WWorkspaceIdAgentsAgentIdRoute: WWorkspaceIdAgentsAgentIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
