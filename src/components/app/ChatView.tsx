@@ -20,7 +20,10 @@ export const OPENROUTER_ID = /^[a-z0-9][a-z0-9-]*\/[A-Za-z0-9][A-Za-z0-9._:-]*$/
 type ModelOption = { id: string; name: string; icon?: string | undefined; price?: string | undefined; tools?: boolean | undefined; image?: boolean | undefined };
 
 /** True when the cached OpenRouter list says this model outputs images. */
+/** Default model for the 🎨 image button. */
+const DEFAULT_IMAGE_MODEL = "google/gemini-2.5-flash-image";
 function isImageModelId(id: string): boolean {
+  if (id === DEFAULT_IMAGE_MODEL) return true;
   const cached = readJson<{ models?: ModelOption[] } | null>(OR_CACHE_KEY, null);
   return !!cached?.models?.find((m) => m.id === id)?.image;
 }
@@ -140,8 +143,9 @@ export function ModelSelector({ value, onChange }: { value: string; onChange: (v
   const match = (m: ModelOption) => !q || m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q);
   const favList = favs.map((id) => byId.get(id) ?? { id, name: id }).filter(match);
   const serverList: ModelOption[] = models.filter((m) => !favs.includes(m.id)).map((m) => ({ id: m.id, name: m.name, icon: m.icon })).filter(match);
-  const orList = orModels.filter((m) => !serverIds.has(m.id) && !favs.includes(m.id) && match(m)).slice(0, 80);
-  const nothing = favList.length + serverList.length + orList.length === 0;
+  const imageList = orModels.filter((m) => m.image && !serverIds.has(m.id) && !favs.includes(m.id) && match(m));
+  const orList = orModels.filter((m) => !m.image && !serverIds.has(m.id) && !favs.includes(m.id) && match(m)).slice(0, 80);
+  const nothing = favList.length + serverList.length + imageList.length + orList.length === 0;
 
   const label = byId.get(value)?.name ?? value;
 
@@ -161,7 +165,9 @@ export function ModelSelector({ value, onChange }: { value: string; onChange: (v
             {canBrowse(m.id) ? (
               <MonitorPlay className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-label="יכול לגלוש בדפדפן" />
             ) : (m.image ?? byId.get(m.id)?.image) ? (
-              <ImageIcon className="size-3.5 shrink-0 text-fuchsia-600 dark:text-fuchsia-400" aria-label="יוצר תמונות" />
+              <span className="flex shrink-0 items-center gap-1 rounded-md bg-fuchsia-100 px-1.5 py-0.5 text-[10px] font-medium text-fuchsia-700 dark:bg-fuchsia-950 dark:text-fuchsia-300">
+                <ImageIcon className="size-3" aria-hidden /> תמונה
+              </span>
             ) : (m.tools ?? byId.get(m.id)?.tools) ? (
               <Globe className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" aria-label="יכול לגלוש במצב סוכן" />
             ) : null}
@@ -210,6 +216,7 @@ export function ModelSelector({ value, onChange }: { value: string; onChange: (v
             <ul role="listbox" className="min-h-0 flex-1 overflow-y-auto">
               {favList.length > 0 && <><SectionLabel>מועדפים</SectionLabel>{favList.map(row)}</>}
               {serverList.length > 0 && <><SectionLabel>מודלים קבועים</SectionLabel>{serverList.map(row)}</>}
+              {imageList.length > 0 && <><SectionLabel>🎨 יצירת תמונות</SectionLabel>{imageList.map(row)}</>}
               {orList.length > 0 && <><SectionLabel>OpenRouter</SectionLabel>{orList.map(row)}</>}
               {orModels.length === 0 && !loadingOr && <li className="px-3 py-2 text-xs text-muted-foreground">לחץ על ↻ כדי לטעון את כל המודלים מ־OpenRouter</li>}
               {loadingOr && orModels.length === 0 && <li className="px-3 py-2 text-xs text-muted-foreground">טוען מודלים…</li>}
@@ -320,6 +327,19 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
 
   // legacy selectModel(): persist choice under "michael-ai-model"
   const setModel = (m: string) => { setModelState(m); setStoredModel(m); };
+
+  // 🎨 button: one click switches to the image model, another click switches back
+  const prevModelRef = useRef<string | null>(null);
+  const toggleImageMode = () => {
+    if (isImageModelId(model)) {
+      const back = prevModelRef.current && !isImageModelId(prevModelRef.current) ? prevModelRef.current : initialModel;
+      setModel(back);
+    } else {
+      prevModelRef.current = model;
+      setModel(DEFAULT_IMAGE_MODEL);
+      toast("🎨 מצב תמונה — תאר מה לצייר");
+    }
+  };
 
   useEffect(() => { setMessages(initialMessages); }, [initialMessages]);
   useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [messages, thinking]);
@@ -560,7 +580,24 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
               void onFiles(files);
             }} />
             <button aria-label="צרף קובץ" disabled={uploading || thinking} onClick={() => fileRef.current?.click()} className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent disabled:opacity-50"><Paperclip className="size-5" /></button>
-            {agentCapable && (
+            {isLocal && (
+              <button
+                onClick={toggleImageMode}
+                aria-pressed={imageModel}
+                aria-label={imageModel ? "חזרה לצ'אט רגיל" : "צור תמונה"}
+                title={imageModel ? "מצב תמונה פעיל — לחץ לחזרה לצ'אט" : "צור תמונה"}
+                className={cn(
+                  "flex h-11 shrink-0 items-center gap-1 rounded-xl px-2.5 text-sm font-medium",
+                  imageModel
+                    ? "bg-fuchsia-600 text-white hover:bg-fuchsia-700"
+                    : "bg-fuchsia-50 text-fuchsia-700 hover:bg-fuchsia-100 dark:bg-fuchsia-950 dark:text-fuchsia-300",
+                )}
+              >
+                <ImageIcon className="size-5" />
+                <span className="max-sm:hidden">תמונה</span>
+              </button>
+            )}
+            {agentCapable && !imageModel && (
               <button
                 aria-label={agentMode ? "כבה מצב סוכן" : "הפעל מצב סוכן (דפדפן וכלים)"}
                 title={agentMode ? "מצב סוכן פעיל — דרך OpenClaw, עם דפדפן" : "הפעל מצב סוכן: המודל יוכל לגלוש בדפדפן ולהשתמש בכלים"}
@@ -585,7 +622,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
               rows={1}
-              placeholder={agentCapable && agentMode ? "מצב סוכן: בקש לגלוש, לחפש או לבצע משימה…" : placeholder}
+              placeholder={imageModel ? "🎨 תאר את התמונה… (למשל: חתול כתום על אדן חלון בשקיעה)" : agentCapable && agentMode ? "מצב סוכן: בקש לגלוש, לחפש או לבצע משימה…" : placeholder}
               aria-label="הודעה"
               className="max-h-40 min-h-11 min-w-0 flex-1 resize-none bg-transparent px-2 py-2.5 text-base outline-none field-sizing-content"
             />
