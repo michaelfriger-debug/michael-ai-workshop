@@ -583,3 +583,35 @@ export function videoPricePerSecond(m: VideoModel, resolution?: string, audio?: 
   else if (!audio && noAudio.length) pool = noAudio;
   return Math.min(...pool.map(([, v]) => v)) / 100;
 }
+
+// ---------- Image generation: POST /api/images (server calls OpenRouter with modalities image+text) ----------
+export interface ImageResult { images: string[]; text: string; cost: number | null }
+export async function generateImage(body: { model: string; prompt: string; aspect_ratio?: string }, signal?: AbortSignal): Promise<ImageResult> {
+  if (isMockMode()) {
+    await sleep(1200);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><rect width="100%" height="100%" fill="#f59e0b"/><text x="50%" y="50%" font-size="28" text-anchor="middle" fill="#fff">דמו: ${body.prompt.slice(0, 20).replace(/[<&>]/g, "")}</text></svg>`;
+    return { images: [`data:image/svg+xml;utf8,${encodeURIComponent(svg)}`], text: "", cost: 0.039 };
+  }
+  let res: Response;
+  try {
+    const timeout = AbortSignal.timeout(3 * 60_000);
+    res = await fetch("/api/images", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+  } catch (e) {
+    if (signal?.aborted) throw new ApiError("הבקשה בוטלה", 0);
+    if (e instanceof DOMException && e.name === "TimeoutError") throw new ApiError(hebrewError(408), 408);
+    throw new ApiError(hebrewError(undefined));
+  }
+  const text = await res.text();
+  let j: unknown = null;
+  try { j = JSON.parse(text); } catch { /* not json */ }
+  if (!res.ok) {
+    const err = (j as { error?: unknown } | null)?.error;
+    const msg = typeof err === "string" ? err : (err as { message?: string } | undefined)?.message;
+    throw new ApiError(msg ? `יצירת התמונה נכשלה: ${msg}` : hebrewError(res.status), res.status);
+  }
+  const r = (j ?? {}) as Partial<ImageResult>;
+  return { images: Array.isArray(r.images) ? r.images : [], text: typeof r.text === "string" ? r.text : "", cost: typeof r.cost === "number" ? r.cost : null };
+}
