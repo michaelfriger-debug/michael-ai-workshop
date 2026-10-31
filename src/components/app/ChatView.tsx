@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, ArrowUp, ChevronDown, FileText, Mic, MonitorPlay, Paperclip, RefreshCw, Square, Star, X } from "lucide-react";
+import { AlertCircle, ArrowUp, ChevronDown, FileText, Globe, Mic, MonitorPlay, Paperclip, RefreshCw, Square, Star, X } from "lucide-react";
 import type { Attachment, Message } from "@/mocks/data";
 import { toast } from "sonner";
 import { ApiError, CHAT_ACCEPT, MAX_UPLOAD_BYTES, getModels, getWorkspaceList, streamChat, uploadChatAttachment, workspaceReply, type ApiModel } from "@/lib/api";
@@ -18,6 +18,8 @@ const OR_TTL = 24 * 60 * 60 * 1000;
 export const OPENROUTER_ID = /^[a-z0-9][a-z0-9-]*\/[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 
 type ModelOption = { id: string; name: string; icon?: string | undefined; price?: string | undefined; tools?: boolean | undefined };
+
+const AGENT_MODE_KEY = "michael-ai-agent-mode";
 
 /** Models that run as an agent with their own cloud browser (Hermes, OpenClaw). */
 export const canBrowse = (id: string) => id === "hermes-agent" || id.startsWith("openclaw:");
@@ -135,9 +137,11 @@ export function ModelSelector({ value, onChange }: { value: string; onChange: (v
         >
           <span className="flex w-full min-w-0 items-center gap-1.5">
             <span className="truncate">{m.icon ? `${m.icon} ` : ""}{m.name}</span>
-            {canBrowse(m.id) && (
+            {canBrowse(m.id) ? (
               <MonitorPlay className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-label="יכול לגלוש בדפדפן" />
-            )}
+            ) : (m.tools ?? byId.get(m.id)?.tools) ? (
+              <Globe className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" aria-label="יכול לגלוש במצב סוכן" />
+            ) : null}
           </span>
           {m.price && <span className="text-xs text-muted-foreground">{m.price}</span>}
         </button>
@@ -190,7 +194,10 @@ export function ModelSelector({ value, onChange }: { value: string; onChange: (v
             </ul>
             <div className="flex flex-wrap items-center justify-between gap-x-3 border-t border-border px-3 py-1 text-[11px] text-muted-foreground">
               <span className="flex items-center gap-1">
-                <MonitorPlay className="size-3 text-emerald-600 dark:text-emerald-400" /> = יכול לגלוש בדפדפן
+                <MonitorPlay className="size-3 text-emerald-600 dark:text-emerald-400" /> סוכן עם דפדפן
+              </span>
+              <span className="flex items-center gap-1">
+                <Globe className="size-3 text-sky-600 dark:text-sky-400" /> גולש במצב סוכן
               </span>
               {orAt > 0 && <span>עודכן: {new Date(orAt).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" })}</span>}
             </div>
@@ -305,6 +312,21 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
     saveLocalChat({ ...chat, title: firstUser ? autoTitle(chat.title, titleText) : chat.title, messages: toLegacy(list) });
   };
 
+  // Agent mode: any regular OpenRouter model runs through OpenClaw and gets its tools + cloud browser.
+  const [agentMode, setAgentMode] = useState(false);
+  useEffect(() => {
+    try { setAgentMode(localStorage.getItem(AGENT_MODE_KEY) === "1"); } catch { /* ignore */ }
+  }, []);
+  const toggleAgentMode = () => {
+    setAgentMode((v) => {
+      try { localStorage.setItem(AGENT_MODE_KEY, v ? "0" : "1"); } catch { /* ignore */ }
+      if (!v) toast("מצב סוכן פעיל — המודל יעבוד דרך OpenClaw עם דפדפן");
+      return !v;
+    });
+  };
+  const agentCapable = isLocal && OPENROUTER_ID.test(model);
+  const effectiveModel = agentCapable && agentMode ? `openclaw:openrouter/${model}` : model;
+
   const respond = async (history: Message[], attachmentIds: string[]) => {
     const ctrl = new AbortController();
     abortRef.current = ctrl;
@@ -315,10 +337,10 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
       const answer = !isLocal
         ? await workspaceReply(workspaceId!, chatId!, { content: last, model, attachmentIds }, ctrl.signal)
         : await streamChat(
-            { messages: toLegacy(history), model, workspaceId: null, chatId: storeIdRef.current ?? null, attachmentIds },
+            { messages: toLegacy(history), model: effectiveModel, workspaceId: null, chatId: storeIdRef.current ?? null, attachmentIds },
             setStreaming, ctrl.signal);
       setMessages((p) => {
-        const next: Message[] = [...p, { role: "assistant", content: answer, createdAt: Date.now(), model }];
+        const next: Message[] = [...p, { role: "assistant", content: answer, createdAt: Date.now(), model: effectiveModel }];
         if (answer.trim()) persist(next);
         return next;
       });
@@ -335,7 +357,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
     if ((!t && !pending.length) || thinking || uploading) return;
     // legacy displayText: "📄 name" lines followed by the text
     const content = [...pending.map((a) => "📄 " + a.name), t].filter(Boolean).join("\n");
-    const userMsg: Message = { role: "user", content, attachments: pending, createdAt: Date.now(), model };
+    const userMsg: Message = { role: "user", content, attachments: pending, createdAt: Date.now(), model: effectiveModel };
     const next = [...messages, userMsg];
     setMessages(next);
     persist(next);
@@ -432,13 +454,24 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
               void onFiles(files);
             }} />
             <button aria-label="צרף קובץ" disabled={uploading || thinking} onClick={() => fileRef.current?.click()} className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent disabled:opacity-50"><Paperclip className="size-5" /></button>
+            {agentCapable && (
+              <button
+                aria-label={agentMode ? "כבה מצב סוכן" : "הפעל מצב סוכן (דפדפן וכלים)"}
+                title={agentMode ? "מצב סוכן פעיל — דרך OpenClaw, עם דפדפן" : "הפעל מצב סוכן: המודל יוכל לגלוש בדפדפן ולהשתמש בכלים"}
+                aria-pressed={agentMode}
+                onClick={toggleAgentMode}
+                className={cn("grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent", agentMode && "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300")}
+              >
+                <Globe className="size-5" />
+              </button>
+            )}
             <button aria-label="הקלטה קולית" aria-pressed={listening} onClick={() => setListening(!listening)} className={cn("grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent", listening && "text-destructive")}><Mic className="size-5" /></button>
             <textarea
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
               rows={1}
-              placeholder={placeholder}
+              placeholder={agentCapable && agentMode ? "מצב סוכן: בקש לגלוש, לחפש או לבצע משימה…" : placeholder}
               aria-label="הודעה"
               className="max-h-40 min-h-11 min-w-0 flex-1 resize-none bg-transparent px-2 py-2.5 text-base outline-none field-sizing-content"
             />
