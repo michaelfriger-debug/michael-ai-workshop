@@ -88,7 +88,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   const setModel = (m: string) => { setModelState(m); setStoredModel(m); };
 
   useEffect(() => { setMessages(initialMessages); }, [initialMessages]);
-  useEffect(() => endRef.current?.scrollIntoView({ block: "end" }), [messages, thinking]);
+  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [messages, thinking]);
   // legacy loadModels(): stored model, falling back to server defaultModel when not in the list
   useEffect(() => {
     if (!useStoredModel) return;
