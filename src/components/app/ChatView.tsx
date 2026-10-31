@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, ArrowUp, ChevronDown, FileText, Mic, Paperclip, RefreshCw, Square, X } from "lucide-react";
-import { workspaces, type Attachment, type Message } from "@/mocks/data";
-import { ApiError, getModels, streamChat, uploadChatAttachment, workspaceReply, type ApiModel } from "@/lib/api";
+import type { Attachment, Message } from "@/mocks/data";
+import { ApiError, getModels, getWorkspaceList, streamChat, uploadChatAttachment, workspaceReply, type ApiModel } from "@/lib/api";
+import { autoTitle, createLocalChat, getLocalChat, getStoredModel, saveLocalChat, setStoredModel, type LegacyMessage } from "@/lib/chatStore";
+import { useApi } from "@/lib/useApi";
 import { Markdown } from "./Markdown";
 import { PageHeader } from "./PageHeader";
 import { cn } from "@/lib/utils";
@@ -63,21 +65,41 @@ function Bubble({ m, onRetry, onEdit }: { m: Message; onRetry: () => void; onEdi
   );
 }
 
-export function ChatView({ title, initialMessages = [], initialModel, placeholder = "כתוב הודעה...", empty, workspaceId, chatId }: {
-  title: ReactNode; initialMessages?: Message[]; initialModel: string; placeholder?: string; empty?: ReactNode;
+export function ChatView({ title, initialMessages = [], initialModel, useStoredModel, placeholder = "כתוב הודעה...", empty, workspaceId, chatId, localChatId }: {
+  title: ReactNode; initialMessages?: Message[]; initialModel: string; useStoredModel?: boolean; placeholder?: string; empty?: ReactNode;
   workspaceId?: string | undefined; chatId?: string | undefined;
+  /** Regular chat id in localStorage "michael-ai-chats-v2". Omit to create a new chat on first send. */
+  localChatId?: string | undefined;
 }) {
   const [messages, setMessages] = useState<Message[]>(initialMessages);
-  const [model, setModel] = useState(initialModel);
+  const [model, setModelState] = useState(initialModel);
   const [text, setText] = useState("");
   const [pending, setPending] = useState<Attachment[]>([]);
   const [thinking, setThinking] = useState(false);
   const [listening, setListening] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const isLocal = !(workspaceId && chatId);
+  const storeIdRef = useRef<string | undefined>(localChatId);
+  const workspaces = useApi(getWorkspaceList, [], []);
+
+  // legacy selectModel(): persist choice under "michael-ai-model"
+  const setModel = (m: string) => { setModelState(m); setStoredModel(m); };
 
   useEffect(() => { setMessages(initialMessages); }, [initialMessages]);
   useEffect(() => endRef.current?.scrollIntoView({ block: "end" }), [messages, thinking]);
+  // legacy loadModels(): stored model, falling back to server defaultModel when not in the list
+  useEffect(() => {
+    if (!useStoredModel) return;
+    const stored = getStoredModel();
+    setModelState(stored);
+    getModels().then((d) => {
+      if (d.models.length && !d.models.some((m) => m.id === stored)) {
+        const next = d.defaultModel || d.models[0]?.id;
+        if (next) { setModelState(next); setStoredModel(next); }
+      }
+    }).catch(() => {});
+  }, [useStoredModel]);
 
   const mention = text.match(/@(\S*)$/)?.[1];
   const mentionList = mention !== undefined ? workspaces.filter((w) => w.name.toLowerCase().startsWith(mention.toLowerCase())) : [];
@@ -86,18 +108,44 @@ export function ChatView({ title, initialMessages = [], initialModel, placeholde
   const [uploading, setUploading] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
+  /** Legacy message objects (no UI-only fields, no error boxes). */
+  const toLegacy = (list: Message[]): LegacyMessage[] =>
+    list.filter((m) => !m.error).map((m) => ({
+      role: m.role, content: m.content,
+      ...(m.attachments ? { attachments: m.attachments as LegacyMessage["attachments"] } : {}),
+      ...(m.createdAt ? { createdAt: m.createdAt } : {}),
+      ...(m.model ? { model: m.model } : {}),
+    }));
+
+  const persist = (list: Message[]) => {
+    if (!isLocal) return;
+    const id = storeIdRef.current;
+    const existing = id ? getLocalChat(id) : undefined;
+    const chat = existing ?? createLocalChat();
+    storeIdRef.current = chat.id;
+    const firstUser = list.find((m) => m.role === "user");
+    const names = firstUser?.attachments?.map((a) => a.name).join(", ") ?? "";
+    const titleText = firstUser ? firstUser.content.split("\n").filter((l) => !l.startsWith("📄 ")).join(" ") || names : "";
+    saveLocalChat({ ...chat, title: firstUser ? autoTitle(chat.title, titleText) : chat.title, messages: toLegacy(list) });
+  };
+
   const respond = async (history: Message[], attachmentIds: string[]) => {
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     setThinking(true); setStreaming("");
     const last = history.at(-1)?.content ?? "";
     try {
-      const answer = workspaceId && chatId
-        ? await workspaceReply(workspaceId, chatId, { content: last, model, attachmentIds }, ctrl.signal)
+      // Same body as legacy sendMessage(): { messages: chat.messages, model, workspaceId, chatId, attachmentIds }
+      const answer = !isLocal
+        ? await workspaceReply(workspaceId!, chatId!, { content: last, model, attachmentIds }, ctrl.signal)
         : await streamChat(
-            { messages: history.filter((m) => !m.error).map((m) => ({ role: m.role, content: m.content })), model, workspaceId: workspaceId ?? null, chatId: chatId ?? null, attachmentIds },
+            { messages: toLegacy(history), model, workspaceId: null, chatId: storeIdRef.current ?? null, attachmentIds },
             setStreaming, ctrl.signal);
-      setMessages((p) => [...p, { role: "assistant", content: answer, model, createdAt: Date.now() }]);
+      setMessages((p) => {
+        const next: Message[] = [...p, { role: "assistant", content: answer, createdAt: Date.now(), model }];
+        if (answer.trim()) persist(next);
+        return next;
+      });
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 0)) {
         setMessages((p) => [...p, { role: "assistant", content: "", error: e instanceof Error ? e.message : "אירעה שגיאה" }]);
@@ -108,10 +156,13 @@ export function ChatView({ title, initialMessages = [], initialModel, placeholde
   };
   const send = () => {
     const t = text.trim();
-    if (!t || thinking || uploading) return;
-    const userMsg: Message = { role: "user", content: t, attachments: pending.length ? pending : undefined, model, createdAt: Date.now() };
+    if ((!t && !pending.length) || thinking || uploading) return;
+    // legacy displayText: "📄 name" lines followed by the text
+    const content = [...pending.map((a) => "📄 " + a.name), t].filter(Boolean).join("\n");
+    const userMsg: Message = { role: "user", content, attachments: pending, createdAt: Date.now(), model };
     const next = [...messages, userMsg];
     setMessages(next);
+    persist(next);
     setText(""); setPending([]);
     void respond(next, pending.map((a) => a.id));
   };
@@ -128,7 +179,8 @@ export function ChatView({ title, initialMessages = [], initialModel, placeholde
     try {
       for (const f of files) {
         const att = await uploadChatAttachment(f);
-        setPending((p) => [...p, { id: att.id, name: att.name || f.name, size: `${Math.ceil((att.size ?? f.size) / 1024)}KB` }]);
+        // keep the server attachment object as-is (legacy stores result.attachment)
+        setPending((p) => [...p, { ...att, name: att.name || f.name }]);
       }
     } catch (e) {
       setMessages((p) => [...p, { role: "assistant", content: "", error: e instanceof Error ? e.message : "העלאה נכשלה" }]);
@@ -189,7 +241,7 @@ export function ChatView({ title, initialMessages = [], initialModel, placeholde
             {thinking ? (
               <button aria-label="עצור" onClick={stop} className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground"><Square className="size-4" /></button>
             ) : (
-              <button aria-label="שלח" onClick={send} className="grid size-11 shrink-0 place-items-center rounded-xl bg-send text-send-foreground disabled:opacity-50" disabled={!text.trim() || uploading}><ArrowUp className="size-5" /></button>
+              <button aria-label="שלח" onClick={send} className="grid size-11 shrink-0 place-items-center rounded-xl bg-send text-send-foreground disabled:opacity-50" disabled={(!text.trim() && !pending.length) || uploading}><ArrowUp className="size-5" /></button>
             )}
           </div>
           <p className="mt-2 text-center text-xs text-muted-foreground">Michael AI יכול לטעות. בדוק מידע חשוב. {uploading ? "מעלה קובץ..." : ""}</p>
