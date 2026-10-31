@@ -63,7 +63,8 @@ export function createLocalChat(): LegacyChat {
 /** legacy autoTitle() */
 export function autoTitle(current: string, text: string) {
   if (current !== "שיחה חדשה") return current;
-  let title = text.replace(/\s+/g, " ").trim();
+  // strip markdown symbols (###, **, >, -) so titles stay clean
+  let title = text.replace(/[#*_`>]+/g, " ").replace(/^\s*[-•]\s+/, "").replace(/\s+/g, " ").trim();
   if (title.length > 34) title = title.slice(0, 34) + "...";
   return title || "שיחה חדשה";
 }
