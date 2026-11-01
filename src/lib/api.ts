@@ -615,3 +615,43 @@ export async function generateImage(body: { model: string; prompt: string; aspec
   const r = (j ?? {}) as Partial<ImageResult>;
   return { images: Array.isArray(r.images) ? r.images : [], text: typeof r.text === "string" ? r.text : "", cost: typeof r.cost === "number" ? r.cost : null };
 }
+
+// ---------- Push notifications (work even when the app is closed) ----------
+function urlBase64ToUint8Array(base64: string): Uint8Array {
+  const pad = "=".repeat((4 - (base64.length % 4)) % 4);
+  const b64 = (base64 + pad).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(b64);
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+export function pushSupported(): boolean {
+  return typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+}
+/** Ask permission, subscribe this device and register it on the server. */
+export async function enablePush(): Promise<void> {
+  if (!pushSupported()) throw new ApiError("הדפדפן לא תומך בהתראות. באייפון: קודם להתקין את האפליקציה למסך הבית.");
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") throw new ApiError("לא ניתנה הרשאה להתראות. אפשר לאשר בהגדרות האתר בדפדפן.");
+  if (isMockMode()) return;
+  const reg = await navigator.serviceWorker.register("/sw.js");
+  await navigator.serviceWorker.ready;
+  const { publicKey } = await json<{ publicKey: string }>("/api/push/key", { cache: "no-store" });
+  const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) as BufferSource }));
+  await request("/api/push/subscribe", postJson({ subscription: sub.toJSON() }));
+}
+export async function disablePush(): Promise<void> {
+  if (!pushSupported()) return;
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = await reg?.pushManager.getSubscription();
+  if (!sub) return;
+  if (!isMockMode()) await request("/api/push/unsubscribe", postJson({ endpoint: sub.endpoint })).catch(() => {});
+  await sub.unsubscribe();
+}
+export async function isPushEnabled(): Promise<boolean> {
+  if (!pushSupported() || Notification.permission !== "granted") return false;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return !!(await reg?.pushManager.getSubscription());
+}
+export async function sendTestPush(): Promise<void> {
+  if (isMockMode()) { new Notification("🔔 Michael AI", { body: "ההתראות עובדות! (דמו)" }); return; }
+  await request("/api/push/test", postJson({}));
+}
