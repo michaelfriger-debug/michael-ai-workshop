@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
-import { AlertCircle, ArrowUp, ChevronDown, FileText, Globe, Image as ImageIcon, Mic, MonitorPlay, Paperclip, RefreshCw, Square, Star, X } from "lucide-react";
+import { AlertCircle, ArrowUp, ChevronDown, FileText, Globe, Image as ImageIcon, Mic, MonitorPlay, Paperclip, RefreshCw, Square, Star, X, Zap } from "lucide-react";
 import type { Attachment, Message } from "@/mocks/data";
 import { toast } from "sonner";
 import { useNavigate } from "@tanstack/react-router";
 import { ApiError, CHAT_ACCEPT, MAX_UPLOAD_BYTES, getModels, generateImage, getWorkspaceList, streamChat, uploadChatAttachment, workspaceReply, type ApiModel, type ChatUsage } from "@/lib/api";
 import { autoTitle, createLocalChat, getLocalChat, getStoredModel, saveLocalChat, setStoredModel, useLocalChats, type LegacyMessage } from "@/lib/chatStore";
+import { usePrompts, type PromptTemplate } from "@/lib/promptStore";
 import { useApi } from "@/lib/useApi";
 import { Markdown } from "./Markdown";
 import { PageHeader } from "./PageHeader";
@@ -341,6 +342,10 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   const [pending, setPending] = useState<Attachment[]>([]);
   const [previews, setPreviews] = useState<Record<string, string>>({});
   const [dragging, setDragging] = useState(false);
+  // "/" prompt templates: typing "/" (alone, or "/word") opens the list
+  const prompts = usePrompts();
+  const taRef = useRef<HTMLTextAreaElement>(null);
+  const [slashIdx, setSlashIdx] = useState(0);
   const dragDepth = useRef(0);
   const [thinking, setThinking] = useState(false);
   const [listening, setListening] = useState(false);
@@ -577,6 +582,13 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
     } finally { setUploading(false); }
   };
 
+  const slashQuery = /^\/(\S*)$/.exec(text)?.[1];
+  const slashList: PromptTemplate[] = slashQuery === undefined ? [] : prompts.filter((p) => p.name.toLowerCase().includes(slashQuery.toLowerCase())).slice(0, 8);
+  useEffect(() => { setSlashIdx(0); }, [slashQuery]);
+  const applyPrompt = (p: PromptTemplate) => {
+    setText(p.text);
+    setTimeout(() => { const el = taRef.current; if (el) { el.focus(); el.setSelectionRange(p.text.length, p.text.length); } }, 0);
+  };
   // Paste (Ctrl+V) screenshots/files into the message box
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const files = Array.from(e.clipboardData?.files ?? []);
@@ -651,6 +663,19 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
             </div>
           )}
           <div className="relative flex flex-col rounded-2xl border border-input bg-background p-1.5">
+            {slashList.length > 0 && (
+              <ul role="listbox" aria-label="תבניות פרומפט" className="absolute bottom-full right-0 z-20 mb-2 max-h-64 w-72 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
+                {slashList.map((p, i) => (
+                  <li key={p.id} role="option" aria-selected={i === slashIdx}>
+                    <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => applyPrompt(p)}
+                      className={cn("flex min-h-11 w-full flex-col items-start justify-center rounded-md px-3 text-start hover:bg-accent", i === slashIdx && "bg-accent")}>
+                      <span className="text-sm font-medium">/{p.name}</span>
+                      <span className="w-full truncate text-xs text-muted-foreground">{p.text.trim()}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
             {mentionList.length > 0 && (
               <ul className="absolute bottom-full right-0 mb-2 w-56 rounded-lg border border-border bg-popover p-1 shadow-lg">
                 {mentionList.map((w) => (
@@ -667,7 +692,16 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
             <textarea
               value={text}
               onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
+              ref={taRef}
+              onKeyDown={(e) => {
+                if (slashList.length > 0) {
+                  if (e.key === "ArrowDown") { e.preventDefault(); setSlashIdx((i) => (i + 1) % slashList.length); return; }
+                  if (e.key === "ArrowUp") { e.preventDefault(); setSlashIdx((i) => (i - 1 + slashList.length) % slashList.length); return; }
+                  if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); applyPrompt(slashList[slashIdx] ?? slashList[0]!); return; }
+                  if (e.key === "Escape") { e.preventDefault(); setText(""); return; }
+                }
+                if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+              }}
               onPaste={onPaste}
               rows={1}
               placeholder={imageModel ? "🎨 תאר את התמונה… (למשל: חתול כתום על אדן חלון בשקיעה)" : agentCapable && agentMode ? "מצב סוכן: בקש לגלוש, לחפש או לבצע משימה…" : placeholder}
@@ -677,6 +711,10 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
             {/* Tools row under the text */}
             <div className="flex items-center gap-1">
               <button aria-label="צרף קובץ" disabled={uploading || thinking} onClick={() => fileRef.current?.click()} className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent disabled:opacity-50"><Paperclip className="size-5" /></button>
+              {!text.trim() && (
+                <button aria-label="תבניות פרומפט" title="תבניות פרומפט (או הקלד / בתיבה)" onClick={() => { setText("/"); taRef.current?.focus(); }}
+                  className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent"><Zap className="size-5" /></button>
+              )}
               {isLocal && (
                 <button
                   onClick={toggleImageMode}
