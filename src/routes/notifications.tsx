@@ -1,9 +1,9 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Bell, CheckCheck, Trash2 } from "lucide-react";
+import { Bell, CheckCheck, Check, Mail, Pencil, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/app/PageHeader";
-import { clearNotifications, getNotifications, markNotificationsRead, type AppNotification } from "@/lib/api";
+import { clearNotifications, getNotifications, markNotificationsRead, updateNotifications, type AppNotification } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/notifications")({
@@ -26,11 +26,15 @@ function timeAgo(at: number): string {
   return new Date(at).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" });
 }
 
+const ping = () => window.dispatchEvent(new Event("michael-ai-notifications"));
+
 function NotificationsPage() {
   const navigate = useNavigate();
   const [items, setItems] = useState<AppNotification[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<"all" | AppNotification["source"]>("all");
+  const [editing, setEditing] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const load = async () => {
     try { setItems((await getNotifications()).items); }
@@ -45,23 +49,46 @@ function NotificationsPage() {
 
   const open = async (n: AppNotification) => {
     if (!n.read) { setItems((p) => p.map((x) => (x.id === n.id ? { ...x, read: true } : x))); void markNotificationsRead(n.id).catch(() => {}); }
-    window.dispatchEvent(new Event("michael-ai-notifications"));
+    ping();
     void navigate({ to: n.url || "/" });
   };
   const readAll = async () => {
     await markNotificationsRead().catch(() => {});
     setItems((p) => p.map((x) => ({ ...x, read: true })));
-    window.dispatchEvent(new Event("michael-ai-notifications"));
+    ping();
   };
   const clearAll = async () => {
     if (!window.confirm("למחוק את כל ההתראות?")) return;
     await clearNotifications().catch(() => {});
     setItems([]);
-    window.dispatchEvent(new Event("michael-ai-notifications"));
+    setSelected(new Set());
+    ping();
   };
 
   const shown = filter === "all" ? items : items.filter((n) => n.source === filter);
   const unread = items.filter((n) => !n.read).length;
+  const selIds = shown.filter((n) => selected.has(n.id)).map((n) => n.id);
+  const allSelected = shown.length > 0 && selIds.length === shown.length;
+
+  const toggle = (id: string) => setSelected((p) => { const s = new Set(p); if (s.has(id)) s.delete(id); else s.add(id); return s; });
+  const stopEditing = () => { setEditing(false); setSelected(new Set()); };
+
+  const apply = async (action: "read" | "unread" | "delete") => {
+    if (selIds.length === 0) return;
+    if (action === "delete" && !window.confirm(`למחוק ${selIds.length} התראות?`)) return;
+    const ids = new Set(selIds);
+    try {
+      await updateNotifications(selIds, action);
+      setItems((p) => action === "delete" ? p.filter((n) => !ids.has(n.id)) : p.map((n) => (ids.has(n.id) ? { ...n, read: action === "read" } : n)));
+      setSelected(new Set());
+      ping();
+      if (action === "delete") toast.success("ההתראות נמחקו");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "הפעולה נכשלה");
+    }
+  };
+
+  const barBtn = "flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm hover:bg-accent disabled:opacity-40 disabled:hover:bg-transparent";
 
   return (
     <>
@@ -76,17 +103,31 @@ function NotificationsPage() {
               </button>
             ))}
             <div className="flex-1" />
-            {unread > 0 && (
-              <button type="button" onClick={() => { void readAll(); }} className="flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm text-muted-foreground hover:bg-accent">
+            {!editing && unread > 0 && (
+              <button type="button" onClick={() => { void readAll(); }} className={cn(barBtn, "text-muted-foreground")}>
                 <CheckCheck className="size-4" /> סמן הכול כנקרא
               </button>
             )}
             {items.length > 0 && (
-              <button type="button" onClick={() => { void clearAll(); }} aria-label="מחק את כל ההתראות" className="grid size-11 place-items-center rounded-lg text-muted-foreground hover:bg-accent">
-                <Trash2 className="size-4" />
+              <button type="button" onClick={() => (editing ? stopEditing() : setEditing(true))} className={cn(barBtn, editing && "bg-accent font-medium")}>
+                {editing ? <><Check className="size-4" /> סיום</> : <><Pencil className="size-4" /> עריכה</>}
               </button>
             )}
           </div>
+
+          {editing && (
+            <div className="mb-3 flex flex-wrap items-center gap-1 rounded-xl border border-border bg-card p-1">
+              <button type="button" onClick={() => setSelected(allSelected ? new Set() : new Set(shown.map((n) => n.id)))} className={barBtn}>
+                <input type="checkbox" readOnly checked={allSelected} className="size-4 accent-primary" tabIndex={-1} /> בחר הכול
+              </button>
+              <span className="text-xs text-muted-foreground">{selIds.length} נבחרו</span>
+              <div className="flex-1" />
+              <button type="button" disabled={!selIds.length} onClick={() => { void apply("read"); }} className={barBtn}><CheckCheck className="size-4" /> נקרא</button>
+              <button type="button" disabled={!selIds.length} onClick={() => { void apply("unread"); }} className={barBtn}><Mail className="size-4" /> לא נקרא</button>
+              <button type="button" disabled={!selIds.length} onClick={() => { void apply("delete"); }} className={cn(barBtn, "text-destructive")}><Trash2 className="size-4" /> מחק</button>
+              <button type="button" onClick={() => { void clearAll(); }} className={cn(barBtn, "text-muted-foreground")}>מחק את כולן</button>
+            </div>
+          )}
 
           {loading && <p className="text-sm text-muted-foreground">טוען…</p>}
           {!loading && shown.length === 0 && (
@@ -99,7 +140,9 @@ function NotificationsPage() {
           <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
             {shown.map((n) => (
               <li key={n.id}>
-                <button type="button" onClick={() => { void open(n); }} className={cn("flex w-full items-start gap-3 px-4 py-3 text-start hover:bg-accent", !n.read && "bg-accent/40")}>
+                <button type="button" onClick={() => { if (editing) toggle(n.id); else void open(n); }}
+                  className={cn("flex w-full items-start gap-3 px-4 py-3 text-start hover:bg-accent", !n.read && "bg-accent/40", editing && selected.has(n.id) && "bg-accent")}>
+                  {editing && <input type="checkbox" readOnly checked={selected.has(n.id)} tabIndex={-1} aria-label="בחר התראה" className="mt-1 size-4 shrink-0 accent-primary" />}
                   <span className="mt-0.5 text-lg" aria-hidden>{SOURCE[n.source]?.icon ?? "🔔"}</span>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-2">
