@@ -731,3 +731,13 @@ export async function syncPull(known: Record<string, number>, deleted: Record<st
 export async function syncPushChat(chat: { id: string }): Promise<void> {
   await request(`/api/sync/chats/${enc(chat.id)}`, { ...postJson(chat), method: "PUT" }, { retries: 0, timeoutMs: 120_000 });
 }
+
+// ---------- Prompt templates sync (via /api/sync/prompts) ----------
+export interface SyncPromptsState { updatedAt: number; prompts: { id: string; name: string; text: string }[] | null }
+export async function getSyncPrompts(): Promise<SyncPromptsState> {
+  return json("/api/sync/prompts", { cache: "no-store" }, { retries: 0 });
+}
+/** Sends our list; the server answers with whichever version is newer. */
+export async function putSyncPrompts(state: { updatedAt: number; prompts: { id: string; name: string; text: string }[] }): Promise<SyncPromptsState> {
+  return json("/api/sync/prompts", { ...postJson(state), method: "PUT" }, { retries: 0 });
+}
