@@ -1,9 +1,9 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Bell, CheckCheck, Check, Mail, Pencil, Trash2 } from "lucide-react";
+import { Bell, CheckCheck, Check, Mail, Pencil, Plus, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/app/PageHeader";
-import { clearNotifications, getNotifications, markNotificationsRead, updateNotifications, type AppNotification } from "@/lib/api";
+import { addNotification, clearNotifications, editNotification, getNotifications, markNotificationsRead, updateNotifications, type AppNotification } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/notifications")({
@@ -73,6 +73,32 @@ function NotificationsPage() {
   const toggle = (id: string) => setSelected((p) => { const s = new Set(p); if (s.has(id)) s.delete(id); else s.add(id); return s; });
   const stopEditing = () => { setEditing(false); setSelected(new Set()); };
 
+  // add / edit form (id set = editing an existing notification)
+  const [form, setForm] = useState<{ id?: string; title: string; body: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    if (!form) return;
+    const title = form.title.trim();
+    const body = form.body.trim();
+    if (!title && !body) { toast.error("אין מה לשמור"); return; }
+    setSaving(true);
+    try {
+      if (form.id) {
+        await editNotification(form.id, { title: title || "הערה", body });
+        setItems((p) => p.map((n) => (n.id === form.id ? { ...n, title: title || "הערה", body } : n)));
+        toast.success("ההתראה עודכנה");
+      } else {
+        const item = await addNotification({ title: title || "הערה", body });
+        setItems((p) => [item, ...p]);
+        toast.success("ההתראה נוספה");
+      }
+      setForm(null);
+      ping();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "השמירה נכשלה");
+    } finally { setSaving(false); }
+  };
+
   const apply = async (action: "read" | "unread" | "delete") => {
     if (selIds.length === 0) return;
     if (action === "delete" && !window.confirm(`למחוק ${selIds.length} התראות?`)) return;
@@ -108,12 +134,31 @@ function NotificationsPage() {
                 <CheckCheck className="size-4" /> סמן הכול כנקרא
               </button>
             )}
+            <button type="button" onClick={() => setForm({ title: "", body: "" })} className={barBtn}>
+              <Plus className="size-4" /> הוספה
+            </button>
             {items.length > 0 && (
               <button type="button" onClick={() => (editing ? stopEditing() : setEditing(true))} className={cn(barBtn, editing && "bg-accent font-medium")}>
                 {editing ? <><Check className="size-4" /> סיום</> : <><Pencil className="size-4" /> עריכה</>}
               </button>
             )}
           </div>
+
+          {form && (
+            <div className="mb-3 space-y-2 rounded-xl border border-border bg-card p-3">
+              <div className="text-sm font-medium">{form.id ? "עריכת התראה" : "התראה / הערה חדשה"}</div>
+              <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="כותרת" aria-label="כותרת"
+                className="min-h-11 w-full rounded-lg border border-border bg-background px-3 text-base outline-none focus:ring-1 focus:ring-ring" />
+              <textarea value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} placeholder="תוכן" aria-label="תוכן" rows={4}
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-base outline-none focus:ring-1 focus:ring-ring" />
+              <div className="flex gap-2">
+                <button type="button" disabled={saving} onClick={() => { void save(); }} className="min-h-11 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">
+                  {saving ? "שומר…" : "שמור"}
+                </button>
+                <button type="button" onClick={() => setForm(null)} className="min-h-11 rounded-lg px-4 text-sm hover:bg-accent">ביטול</button>
+              </div>
+            </div>
+          )}
 
           {editing && (
             <div className="mb-3 flex flex-wrap items-center gap-1 rounded-xl border border-border bg-card p-1">
@@ -139,9 +184,9 @@ function NotificationsPage() {
           )}
           <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
             {shown.map((n) => (
-              <li key={n.id}>
+              <li key={n.id} className="flex items-stretch">
                 <button type="button" onClick={() => { if (editing) toggle(n.id); else void open(n); }}
-                  className={cn("flex w-full items-start gap-3 px-4 py-3 text-start hover:bg-accent", !n.read && "bg-accent/40", editing && selected.has(n.id) && "bg-accent")}>
+                  className={cn("flex min-w-0 flex-1 items-start gap-3 px-4 py-3 text-start hover:bg-accent", !n.read && "bg-accent/40", editing && selected.has(n.id) && "bg-accent")}>
                   {editing && <input type="checkbox" readOnly checked={selected.has(n.id)} tabIndex={-1} aria-label="בחר התראה" className="mt-1 size-4 shrink-0 accent-primary" />}
                   <span className="mt-0.5 text-lg" aria-hidden>{SOURCE[n.source]?.icon ?? "🔔"}</span>
                   <span className="min-w-0 flex-1">
@@ -153,6 +198,12 @@ function NotificationsPage() {
                   </span>
                   {!n.read && <span className="mt-2 size-2 shrink-0 rounded-full bg-sky-500" aria-label="לא נקרא" />}
                 </button>
+                {editing && (
+                  <button type="button" aria-label="ערוך התראה" onClick={() => setForm({ id: n.id, title: n.title, body: n.body })}
+                    className="grid w-12 shrink-0 place-items-center text-muted-foreground hover:bg-accent hover:text-foreground">
+                    <Pencil className="size-4" />
+                  </button>
+                )}
               </li>
             ))}
           </ul>
