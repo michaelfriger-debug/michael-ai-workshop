@@ -694,3 +694,30 @@ export async function clearNotifications(): Promise<void> {
   if (isMockMode()) return;
   await request("/api/notifications/clear", postJson({}));
 }
+
+// ---------- Manager: Hermes scheduled jobs (via /api/manager/*) ----------
+export interface ManagerJob {
+  id: string; name: string; prompt: string; schedule: string; enabled: boolean; state: string;
+  nextRunAt: string | null; lastRunAt: string | null; lastStatus: string | null; lastError: string | null;
+}
+export async function getManagerJobs(): Promise<{ jobs: ManagerJob[] }> {
+  if (isMockMode()) {
+    return mockDelay({ jobs: [
+      { id: "bce6f3de79db", name: "חדשות נדל״ן בפתח תקווה", prompt: "חפש חדשות נדל״ן…", schedule: "0 8 * * *", enabled: true, state: "scheduled", nextRunAt: new Date(Date.now() + 20 * 3600_000).toISOString(), lastRunAt: new Date(Date.now() - 4 * 3600_000).toISOString(), lastStatus: "ok", lastError: null },
+    ] }, 50);
+  }
+  return json("/api/manager/jobs", { cache: "no-store" }, { retries: 0 });
+}
+export async function createManagerJob(b: { name: string; schedule: string; prompt: string }): Promise<void> {
+  if (isMockMode()) return;
+  await request("/api/manager/jobs", postJson(b));
+}
+export async function managerJobAction(id: string, action: "pause" | "resume" | "run" | "delete"): Promise<void> {
+  if (isMockMode()) return;
+  if (action === "delete") await request(`/api/manager/jobs/${enc(id)}`, { method: "DELETE" });
+  else await request(`/api/manager/jobs/${enc(id)}/${action}`, postJson({}));
+}
+export async function getManagerRuns(id?: string): Promise<{ text: string }> {
+  if (isMockMode()) return mockDelay({ text: "דמו: אין היסטוריית הרצות במצב Lovable" }, 50);
+  return json(`/api/manager/runs${id ? `?id=${enc(id)}` : ""}`, { cache: "no-store" }, { retries: 0 });
+}
