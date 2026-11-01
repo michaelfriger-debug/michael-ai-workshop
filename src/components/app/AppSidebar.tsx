@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Bell, Bot, Clapperboard, Feather, Folder, Lock, Network, Plus, Search, Settings, X } from "lucide-react";
+import { Bell, Bot, Clapperboard, Feather, Film, Folder, Lock, Network, Plus, Search, Settings, X } from "lucide-react";
 import { getAgents, getMockChats, getNotifications, getWorkspaceList } from "@/lib/api";
 import { useActiveChats } from "@/lib/activeChats";
 import { useLocalChats } from "@/lib/chatStore";
@@ -182,6 +182,9 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
         </Link>
         <Link to="/video" onClick={onNavigate} className={cn(item, "mt-1", is("/video") && active)}>
           <Clapperboard className="size-4" /> סרטונים
+        </Link>
+        <Link to="/story" onClick={onNavigate} className={cn(item, "mt-1", is("/story") && active)}>
+          <Film className="size-4" /> סיפור לסרט
         </Link>
         <Link to="/manager" onClick={onNavigate} className={cn(item, "mt-1", is("/manager") && active)}>
           <Network className="size-4" /> מנהל
