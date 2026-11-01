@@ -932,3 +932,4 @@ export interface TIssue { id: string; at: number; bot: string; gid: string; titl
 export async function getIssues(): Promise<TIssue[]> { const r = await json<{ issues: TIssue[] }>(`${TM}/issues`, { cache: "no-store" }, { retries: 0 }); return r.issues; }
 export async function setIssueStatus(id: string, st: TIssue["st"]): Promise<void> { await request(`${TM}/issues/${enc(id)}`, jsonBody("PATCH", { st })); }
 export async function deleteIssue(id: string): Promise<void> { await request(`${TM}/issues/${enc(id)}`, { method: "DELETE" }); }
+export async function startUserTest(id: string, p: { url: string; goal?: string; personas: { name: string; desc: string }[] }): Promise<{ ok: boolean; started: number }> { return json(`${TM}/groups/${enc(id)}/usertest`, jsonBody("POST", p)); }
