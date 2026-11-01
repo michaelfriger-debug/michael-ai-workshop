@@ -187,7 +187,7 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
           <Users className="size-4" /> צוות בוטים
         </Link>
         <Link to="/groups" onClick={onNavigate} className={cn(item, "mt-1", is("/groups") && active)}>
-          <Building2 className="size-4" /> חברות בוטים
+          <Building2 className="size-4" /> הצוות שלי
         </Link>
         <Link to="/memory" onClick={onNavigate} className={cn(item, "mt-1", is("/memory") && active)}>
           <Brain className="size-4" /> זיכרון סוכנים
