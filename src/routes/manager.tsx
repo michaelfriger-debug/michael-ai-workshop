@@ -1,9 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Network, Pause, Play, Plus, RefreshCw, Trash2, Zap } from "lucide-react";
+import { Network, Pause, Pencil, Play, Plus, RefreshCw, Sun, Trash2, Zap } from "lucide-react";
 import { PageHeader } from "@/components/app/PageHeader";
-import { createManagerJob, getManagerJobs, getManagerRuns, managerJobAction, type ManagerJob } from "@/lib/api";
+import { createManagerJob, editManagerJob, getManagerJobs, getManagerRuns, managerJobAction, type ManagerJob } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/manager")({
@@ -12,6 +12,7 @@ export const Route = createFileRoute("/manager")({
 });
 
 const PRESETS: { label: string; value: string }[] = [
+  { label: "כל יום ב-07:30", value: "30 7 * * *" },
   { label: "כל יום ב-08:00", value: "0 8 * * *" },
   { label: "ימי חול ב-08:30", value: "30 8 * * 1-5" },
   { label: "כל 3 שעות", value: "every 3h" },
@@ -24,6 +25,10 @@ function describe(schedule: string): string {
   const p = PRESETS.find((x) => x.value === schedule);
   return p ? p.label : schedule;
 }
+const MORNING_PROMPT =
+  "הכן סיכום בוקר בעברית, קצר וברור, בלי הקדמות: 1) חמש כותרות חדשות מרכזיות בישראל ובעולם, 2) תחזית מזג אוויר להיום בפתח תקווה, 3) משפט אחד של עידוד או רעיון ליום.";
+type Form = { id?: string; name: string; preset: string; custom: string; prompt: string; deliver: string };
+const newForm = (): Form => ({ name: "", preset: PRESETS[0]!.value, custom: "", prompt: "", deliver: "local" });
 function when(iso: string | null): string {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -35,7 +40,7 @@ function ManagerPage() {
   const [jobs, setJobs] = useState<ManagerJob[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
-  const [form, setForm] = useState<{ name: string; preset: string; custom: string; prompt: string } | null>(null);
+  const [form, setForm] = useState<Form | null>(null);
   const [histId, setHistId] = useState("");
   const [runs, setRuns] = useState("");
   const [runsLoading, setRunsLoading] = useState(false);
@@ -76,13 +81,28 @@ function ManagerPage() {
     if (!prompt) return toast.error("חסר תיאור של המשימה");
     setBusy("new");
     try {
-      await createManagerJob({ name, schedule, prompt });
-      toast.success("המשימה נוצרה. התוצאה תגיע להתראות");
+      if (form.id) await editManagerJob(form.id, { name, schedule, prompt, deliver: form.deliver });
+      else await createManagerJob({ name, schedule, prompt, deliver: form.deliver });
+      toast.success(form.id ? "המשימה עודכנה" : form.deliver === "local" ? "המשימה נוצרה. התוצאה תגיע להתראות" : "המשימה נוצרה");
       setForm(null);
       await load();
     } catch (e) { toast.error(e instanceof Error ? e.message : "יצירת המשימה נכשלה"); }
     finally { setBusy(null); }
   };
+
+  const edit = (j: ManagerJob) => {
+    const known = PRESETS.some((p) => p.value === j.schedule && p.value !== "custom");
+    setForm({ id: j.id, name: j.name, preset: known ? j.schedule : "custom", custom: known ? "" : j.schedule, prompt: j.prompt, deliver: "local" });
+    window.scrollTo?.({ top: document.body.scrollHeight, behavior: "smooth" });
+  };
+
+  // "hermes cron runs" prints: <run id> <status> job=<id> source=<builtin|direct> <time>
+  const jobName = (id: string) => jobs.find((x) => x.id.startsWith(id) || id.startsWith(x.id))?.name ?? id;
+  const runRows = runs.split("\n").filter((l) => l.trim()).map((l) => {
+    const m = /^(\S+)\s+(\S+)\s+job=(\S+)\s+source=(\S+)\s+(\S+)/.exec(l.trim());
+    return m ? { ok: m[2] === "completed", status: m[2]!, job: jobName(m[3]!), source: m[4] === "builtin" ? "מתוזמן" : "הרצה ידנית", at: m[5]! } : null;
+  });
+  const parsedRuns = runRows.every((r) => r) && runRows.length > 0 && runs.trim() ? (runRows as NonNullable<(typeof runRows)[number]>[]) : null;
 
   const tabBtn = (id: "sched" | "hist", label: string) => (
     <button type="button" onClick={() => setTab(id)} aria-pressed={tab === id}
@@ -128,6 +148,7 @@ function ManagerPage() {
                       <button type="button" disabled={busy === j.id} onClick={() => { void act(j, j.enabled ? "pause" : "resume"); }} className={small}>
                         {j.enabled ? <><Pause className="size-4" /> השהה</> : <><Play className="size-4" /> הפעל</>}
                       </button>
+                      <button type="button" disabled={busy === j.id} onClick={() => edit(j)} className={small}><Pencil className="size-4" /> ערוך</button>
                       <button type="button" disabled={busy === j.id} onClick={() => { void act(j, "delete"); }} className={cn(small, "text-destructive hover:text-destructive")}><Trash2 className="size-4" /> מחק</button>
                     </div>
                   </li>
@@ -136,7 +157,7 @@ function ManagerPage() {
 
               {form ? (
                 <div className="space-y-2 rounded-xl border border-border bg-card p-3">
-                  <div className="text-sm font-medium">משימה מתוזמנת חדשה</div>
+                  <div className="text-sm font-medium">{form.id ? "עריכת משימה" : "משימה מתוזמנת חדשה"}</div>
                   <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="שם המשימה" aria-label="שם המשימה" className={field} />
                   <select value={form.preset} onChange={(e) => setForm({ ...form, preset: e.target.value })} aria-label="מתי להריץ" className={field}>
                     {PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
@@ -146,15 +167,27 @@ function ManagerPage() {
                   )}
                   <textarea value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })} rows={4} placeholder="מה Hermes צריך לעשות בכל הרצה?" aria-label="תיאור המשימה"
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-base outline-none focus:ring-1 focus:ring-ring" />
+                  <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                    לאן לשלוח את התוצאה
+                    <select value={form.deliver} onChange={(e) => setForm({ ...form, deliver: e.target.value })} aria-label="יעד שליחה" className={field}>
+                      <option value="local">התראות באפליקציה</option>
+                      <option value="telegram">טלגרם</option>
+                    </select>
+                  </label>
                   <div className="flex gap-2">
-                    <button type="button" disabled={busy === "new"} onClick={() => { void save(); }} className="min-h-11 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">{busy === "new" ? "יוצר…" : "צור משימה"}</button>
+                    <button type="button" disabled={busy === "new"} onClick={() => { void save(); }} className="min-h-11 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50">{busy === "new" ? "שומר…" : form.id ? "שמור שינויים" : "צור משימה"}</button>
                     <button type="button" onClick={() => setForm(null)} className="min-h-11 rounded-lg px-4 text-sm hover:bg-accent">ביטול</button>
                   </div>
                 </div>
               ) : (
-                <button type="button" onClick={() => setForm({ name: "", preset: PRESETS[0]!.value, custom: "", prompt: "" })} className="flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-4 text-sm hover:bg-accent">
-                  <Plus className="size-4" /> משימה מתוזמנת חדשה
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => setForm(newForm())} className="flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-4 text-sm hover:bg-accent">
+                    <Plus className="size-4" /> משימה מתוזמנת חדשה
+                  </button>
+                  <button type="button" onClick={() => setForm({ ...newForm(), name: "סיכום בוקר", preset: "30 7 * * *", prompt: MORNING_PROMPT })} className="flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-4 text-sm hover:bg-accent">
+                    <Sun className="size-4" /> סיכום בוקר
+                  </button>
+                </div>
               )}
             </>
           )}
@@ -170,9 +203,25 @@ function ManagerPage() {
                   <RefreshCw className={cn("size-4", runsLoading && "animate-spin")} />
                 </button>
               </div>
-              <pre dir="auto" className="max-h-[60vh] overflow-auto whitespace-pre-wrap rounded-xl border border-border bg-card p-3 text-xs leading-relaxed">
-                {runsLoading ? "טוען…" : runs.trim() || "אין הרצות להצגה"}
-              </pre>
+              {parsedRuns && !runsLoading ? (
+                <ul className="space-y-2">
+                  {parsedRuns.map((r, i) => (
+                    <li key={i} className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-3">
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium">{r.job}</div>
+                        <div className="text-xs text-muted-foreground">{r.source} · {when(r.at)}</div>
+                      </div>
+                      <span className={cn("shrink-0 rounded-md px-2 py-0.5 text-xs", r.ok ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-100" : "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-100")}>
+                        {r.ok ? "הצליחה" : r.status}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <pre dir="auto" className="max-h-[60vh] overflow-auto whitespace-pre-wrap rounded-xl border border-border bg-card p-3 text-xs leading-relaxed">
+                  {runsLoading ? "טוען…" : runs.trim() || "אין הרצות להצגה"}
+                </pre>
+              )}
             </>
           )}
         </div>
