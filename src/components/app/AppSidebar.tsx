@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Bell, Bot, Clapperboard, Feather, Folder, Lock, Network, Plus, Search, Settings, X } from "lucide-react";
 import { getAgents, getMockChats, getNotifications, getWorkspaceList } from "@/lib/api";
+import { useActiveChats } from "@/lib/activeChats";
 import { useLocalChats } from "@/lib/chatStore";
 import { useApi } from "@/lib/useApi";
 import { cn } from "@/lib/utils";
@@ -88,6 +89,7 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
   const workspaces = useApi(getWorkspaceList, [path, wsTick], []);
   const mockChats = useApi(getMockChats, [], []);
   const localChats = useLocalChats();
+  const activeChats = useActiveChats();
   const localIds = new Set(localChats.map((c) => c.id));
   // ---------- Unread notifications badge (refreshes every minute and when the list changes) ----------
   const [unread, setUnread] = useState(0);
@@ -270,6 +272,9 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
                   </span>
                   {c.snippet && <span className="block truncate text-xs text-muted-foreground">{mark(c.snippet)}</span>}
                 </span>
+                {activeChats.has(c.id) && (
+                  <span role="status" aria-label="הצ'אט עובד עכשיו" title="עובד עכשיו…" className="ms-2 size-2.5 shrink-0 animate-pulse rounded-full bg-sky-500" />
+                )}
               </Link>
               {editable && (
                 <ChatActions
