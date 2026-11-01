@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
-import { AlertCircle, ArrowUp, ChevronDown, FileText, Globe, Image as ImageIcon, Mic, MonitorPlay, Paperclip, RefreshCw, Square, Star, X, Zap } from "lucide-react";
+import { AlertCircle, ArrowUp, Check, ChevronDown, Copy, FileText, Globe, Image as ImageIcon, Mic, MonitorPlay, Paperclip, RefreshCw, Square, Star, X, Zap } from "lucide-react";
 import type { Attachment, Message } from "@/mocks/data";
 import { toast } from "sonner";
 import { useNavigate } from "@tanstack/react-router";
 import { ApiError, CHAT_ACCEPT, MAX_UPLOAD_BYTES, getModels, generateImage, getWorkspaceList, streamChat, uploadChatAttachment, workspaceReply, type ApiModel, type ChatUsage } from "@/lib/api";
 import { autoTitle, createLocalChat, getLocalChat, getStoredModel, saveLocalChat, setStoredModel, useLocalChats, type LegacyMessage } from "@/lib/chatStore";
+import { setChatActive } from "@/lib/activeChats";
 import { usePrompts, type PromptTemplate } from "@/lib/promptStore";
 import { useApi } from "@/lib/useApi";
 import { Markdown } from "./Markdown";
@@ -283,6 +284,29 @@ function fmtCost(c: number): string {
   return `$${c.toFixed(2)}`;
 }
 
+/** Small "two squares" copy button for a message. */
+function CopyButton({ text, className }: { text: string; className?: string }) {
+  const [done, setDone] = useState(false);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text); }
+    catch {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); } catch { /* ignore */ }
+      ta.remove();
+    }
+    setDone(true);
+    setTimeout(() => setDone(false), 1500);
+  };
+  return (
+    <button type="button" onClick={() => { void copy(); }} aria-label={done ? "הועתק" : "העתק הודעה"} title={done ? "הועתק" : "העתק"}
+      className={cn("grid size-7 place-items-center rounded-md hover:bg-black/10 dark:hover:bg-white/10", className)}>
+      {done ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+    </button>
+  );
+}
+
 function Bubble({ m, onRetry, onEdit }: { m: CostedMessage; onRetry: () => void; onEdit?: (() => void) | undefined }) {
   if (m.error)
     return (
@@ -297,7 +321,14 @@ function Bubble({ m, onRetry, onEdit }: { m: CostedMessage; onRetry: () => void;
   if (m.role === "user")
     return (
       <div className="flex flex-col items-start gap-1">
-        <div className="max-w-[85%] rounded-2xl bg-user-bubble px-4 py-3 text-user-bubble-foreground md:max-w-[70%]">{m.content}</div>
+        <div className="max-w-[85%] rounded-2xl bg-user-bubble px-4 py-3 text-user-bubble-foreground md:max-w-[70%]">
+          {m.content}
+          {m.content.trim() && (
+            <div className="-mb-1 mt-1 flex">
+              <CopyButton text={m.content.split("\n").filter((l) => !l.startsWith("📄 ")).join("\n").trim() || m.content} className="opacity-60 hover:opacity-100" />
+            </div>
+          )}
+        </div>
         {m.attachments?.map((a) => (
           <span key={a.id} className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground"><FileText className="size-3" />{a.name}</span>
         ))}
@@ -316,6 +347,11 @@ function Bubble({ m, onRetry, onEdit }: { m: CostedMessage; onRetry: () => void;
                 <img src={src} alt="תמונה שנוצרה" loading="lazy" className="max-h-[480px] w-full rounded-xl object-contain" />
               </a>
             ))}
+          </div>
+        )}
+        {m.content.trim() && (
+          <div className="-mb-1 mt-1 flex">
+            <CopyButton text={m.content} className="text-muted-foreground hover:text-foreground" />
           </div>
         )}
       </div>
@@ -463,6 +499,8 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   const respond = async (history: CostedMessage[], attachmentIds: string[]) => {
     const ctrl = new AbortController();
     abortRef.current = ctrl;
+    const activeId = isLocal ? storeIdRef.current : undefined;
+    if (activeId) setChatActive(activeId, true);
     setThinking(true); setStreaming("");
     const last = history.at(-1)?.content ?? "";
     let usage: ChatUsage | null = null;
@@ -502,6 +540,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
       }
     } finally {
       setThinking(false); setStreaming(""); abortRef.current = null;
+      if (activeId) setChatActive(activeId, false);
     }
   };
   // ---------- Voice input (browser speech recognition, Hebrew) ----------
