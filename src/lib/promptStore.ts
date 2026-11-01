@@ -31,10 +31,32 @@ function read(): PromptTemplate[] {
   }
   return cache;
 }
-function write(list: PromptTemplate[]) {
+const UPDATED_KEY = "michael-ai-prompts-updated"; // when the list was last changed on this device (0 = never)
+const SYNCED_KEY = "michael-ai-prompts-synced";   // the version both this device and the server agreed on
+const getNum = (k: string) => { try { return Number(localStorage.getItem(k)) || 0; } catch { return 0; } };
+const setNum = (k: string, v: number) => { try { localStorage.setItem(k, String(v)); } catch { /* ignore */ } };
+
+function write(list: PromptTemplate[], bump = true) {
   cache = list;
   try { localStorage.setItem(PROMPTS_KEY, JSON.stringify(list)); } catch { /* storage full or blocked */ }
+  if (bump) setNum(UPDATED_KEY, Date.now());
   listeners.forEach((l) => l());
+}
+
+// ---------- Cross-device sync support (used by chatSync) ----------
+export const getPrompts = read;
+export function getPromptsMeta() { return { updatedAt: getNum(UPDATED_KEY), syncedAt: getNum(SYNCED_KEY) }; }
+export function markPromptsSynced(version: number) { setNum(SYNCED_KEY, version); }
+/** Adopts the server's list (does not count as a local change). */
+export function applyRemotePrompts(list: PromptTemplate[], version: number) {
+  const clean = (list || []).filter((p) => p && typeof p.id === "string" && p.name && p.text);
+  write(clean, false);
+  setNum(UPDATED_KEY, version);
+  setNum(SYNCED_KEY, version);
+}
+export function subscribePrompts(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => { listeners.delete(fn); };
 }
 
 /** Command names have no spaces and no leading "/". */
