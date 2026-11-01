@@ -22,7 +22,7 @@ export interface LegacyMessage {
   /** Generated image URLs (served by the server under /api/images/file/...). */
   images?: string[];
 }
-export interface LegacyChat { id: string; title: string; messages: LegacyMessage[]; createdAt: number; /** Locked chats can't be deleted (by mistake). */ locked?: boolean }
+export interface LegacyChat { id: string; title: string; messages: LegacyMessage[]; createdAt: number; /** Locked chats can't be deleted (by mistake). */ locked?: boolean; /** Last change time (ms) — used to sync chats between devices. */ updatedAt?: number }
 
 const listeners = new Set<() => void>();
 let cache: LegacyChat[] | null = null;
@@ -69,7 +69,8 @@ export function autoTitle(current: string, text: string) {
   return title || "שיחה חדשה";
 }
 
-export function saveLocalChat(chat: LegacyChat) {
+export function saveLocalChat(input: LegacyChat) {
+  const chat = { ...input, updatedAt: Date.now() };
   const list = read();
   write(list.some((c) => c.id === chat.id) ? list.map((c) => (c.id === chat.id ? chat : c)) : [chat, ...list]);
 }
@@ -78,7 +79,58 @@ export function saveLocalChat(chat: LegacyChat) {
 export function renameLocalChat(id: string, title: string) {
   const t = title.replace(/\s+/g, " ").trim();
   if (!t) return;
-  write(read().map((c) => (c.id === id ? { ...c, title: t } : c)));
+  write(read().map((c) => (c.id === id ? { ...c, title: t, updatedAt: Date.now() } : c)));
+}
+
+// ---------- Cross-device sync support ----------
+const TOMB_KEY = "michael-ai-chats-deleted";
+/** Deleted chat ids -> deletion time, so a deletion also reaches the other devices. */
+export function getTombstones(): Record<string, number> {
+  if (typeof window === "undefined") return {};
+  try {
+    const v = JSON.parse(localStorage.getItem(TOMB_KEY) || "{}");
+    return v && typeof v === "object" ? v : {};
+  } catch { return {}; }
+}
+function setTombstones(t: Record<string, number>) {
+  try { localStorage.setItem(TOMB_KEY, JSON.stringify(t)); } catch { /* storage full or blocked */ }
+}
+function addTombstones(ids: string[]) {
+  if (!ids.length) return;
+  const t = getTombstones();
+  const now = Date.now();
+  ids.forEach((id) => { t[id] = now; });
+  setTombstones(t);
+}
+/** Called by the sync: calls `fn` after every local change. Returns an unsubscribe function. */
+export function subscribeChats(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => { listeners.delete(fn); };
+}
+/** Applies what the server sent: adds/updates newer chats, removes deleted ones. Does not bump updatedAt. */
+export function applyRemoteChats(upsert: LegacyChat[], deleted: Record<string, number>) {
+  let list = [...read()];
+  let changed = false;
+  const tomb = getTombstones();
+  for (const [id, ts] of Object.entries(deleted || {})) {
+    if (ts > (tomb[id] || 0)) tomb[id] = ts;
+    const before = list.length;
+    list = list.filter((c) => c.id !== id || c.locked || (c.updatedAt ?? c.createdAt) > ts);
+    if (list.length !== before) changed = true;
+  }
+  setTombstones(tomb);
+  const fresh: LegacyChat[] = [];
+  for (const r of upsert || []) {
+    if (!r || typeof r.id !== "string" || !Array.isArray(r.messages)) continue;
+    if ((tomb[r.id] || 0) >= (r.updatedAt ?? r.createdAt)) continue;
+    const i = list.findIndex((c) => c.id === r.id);
+    if (i >= 0) {
+      if ((r.updatedAt ?? 0) > (list[i]!.updatedAt ?? list[i]!.createdAt)) { list[i] = r; changed = true; }
+    } else { fresh.push(r); changed = true; }
+  }
+  if (!changed) return;
+  fresh.sort((a, b) => b.createdAt - a.createdAt);
+  write([...fresh, ...list]);
 }
 
 /** Move a chat within the list (order in the array = order in the sidebar). */
@@ -99,7 +151,7 @@ export function toggleLockLocalChat(id: string): boolean {
   write(read().map((c) => {
     if (c.id !== id) return c;
     next = !c.locked;
-    return { ...c, locked: next };
+    return { ...c, locked: next, updatedAt: Date.now() };
   }));
   return next;
 }
@@ -108,6 +160,7 @@ export function toggleLockLocalChat(id: string): boolean {
 export function deleteLocalChat(id: string): boolean {
   const chat = read().find((c) => c.id === id);
   if (chat?.locked) return false;
+  addTombstones([id]);
   write(read().filter((c) => c.id !== id));
   return true;
 }
@@ -116,6 +169,7 @@ export function deleteLocalChat(id: string): boolean {
 export function deleteAllLocalChats(): number {
   const before = read();
   const kept = before.filter((c) => c.locked);
+  addTombstones(before.filter((c) => !c.locked).map((c) => c.id));
   write(kept);
   return before.length - kept.length;
 }
