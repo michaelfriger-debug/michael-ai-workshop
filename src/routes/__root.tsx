@@ -14,6 +14,7 @@ import { AppShell } from "@/components/app/AppShell";
 import { Toaster } from "@/components/ui/sonner";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
+import { startChatSync } from "@/lib/chatSync";
 
 function NotFoundComponent() {
   return (
@@ -141,6 +142,9 @@ function RootComponent() {
     if (!("serviceWorker" in navigator) || window.location.hostname.includes("lovable")) return;
     navigator.serviceWorker.register("/sw.js").catch(() => { /* install just won't be offered */ });
   }, []);
+
+  // Keep chats in sync between devices (computer <-> phone).
+  useEffect(() => startChatSync(), []);
 
   return (
     <QueryClientProvider client={queryClient}>
