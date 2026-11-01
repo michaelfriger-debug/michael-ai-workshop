@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Bell, Bot, Clapperboard, Feather, Folder, Network, Plus, Search, Settings, X } from "lucide-react";
+import { Bell, Bot, Clapperboard, Feather, Folder, Lock, Network, Plus, Search, Settings, X } from "lucide-react";
 import { getAgents, getMockChats, getNotifications, getWorkspaceList } from "@/lib/api";
 import { useLocalChats } from "@/lib/chatStore";
 import { useApi } from "@/lib/useApi";
@@ -104,16 +104,16 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const qn = query.trim().toLowerCase();
-  type ChatRow = { id: string; title: string; snippet?: string | undefined };
+  type ChatRow = { id: string; title: string; snippet?: string | undefined; locked?: boolean | undefined };
   const allChats: ChatRow[] = [
     ...localChats.map((c) => {
-      if (!qn || c.title.toLowerCase().includes(qn)) return { id: c.id, title: c.title };
+      if (!qn || c.title.toLowerCase().includes(qn)) return { id: c.id, title: c.title, locked: c.locked };
       const hit = c.messages.find((m) => m.content?.toLowerCase().includes(qn));
       if (!hit) return null;
       const i = hit.content.toLowerCase().indexOf(qn);
       const from = Math.max(0, i - 25);
       const snippet = (from > 0 ? "…" : "") + hit.content.slice(from, i + qn.length + 35).replace(/\s+/g, " ") + "…";
-      return { id: c.id, title: c.title, snippet };
+      return { id: c.id, title: c.title, snippet, locked: c.locked };
     }).filter((x): x is ChatRow => x !== null),
     ...mockChats.filter((c) => !qn || c.title.toLowerCase().includes(qn)).map((c) => ({ id: c.id, title: c.title })),
   ];
@@ -264,7 +264,10 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
                 className="flex min-h-11 min-w-0 flex-1 select-none items-center rounded-lg px-3 text-[15px] [-webkit-touch-callout:none]"
               >
                 <span className="min-w-0 py-1">
-                  <span className="block truncate">{mark(c.title)}</span>
+                  <span className="flex items-center gap-1.5">
+                    {c.locked && <Lock className="size-3.5 shrink-0 text-muted-foreground" aria-label="שיחה נעולה" />}
+                    <span className="block truncate">{mark(c.title)}</span>
+                  </span>
                   {c.snippet && <span className="block truncate text-xs text-muted-foreground">{mark(c.snippet)}</span>}
                 </span>
               </Link>
