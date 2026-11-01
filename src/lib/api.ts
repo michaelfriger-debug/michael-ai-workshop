@@ -871,34 +871,31 @@ export async function stopBotTeam(id: string): Promise<void> { await request(`/a
 export async function messageBotTeam(id: string, text: string): Promise<void> { await request(`/api/bot-teams/${enc(id)}/message`, postJson({ text })); }
 export async function deleteBotTeam(id: string): Promise<void> { await request(`/api/bot-teams/${enc(id)}`, { method: "DELETE" }); }
 
-// ---------- Bot groups: persistent companies of bots with memory (via /api/bot-groups) ----------
-export interface BotStep { bot: string; task: string; from?: string }
-export interface GroupBot { id: string; name: string; role: string; web: boolean; dept: string; boss: string; memory: string; history: { role: "user" | "assistant"; content: string; at: number; steps?: BotStep[] }[]; cost: number }
-export interface BotGroupChatMsg { role: "user" | "assistant"; content: string; at: number; steps?: { bot: string; task: string }[] }
-export interface BotGroup { id: string; name: string; context: string; bots: GroupBot[]; chat: BotGroupChatMsg[]; cost: number; createdAt: number; updatedAt: number }
-export interface BotGroupSummary { id: string; name: string; bots: number; cost: number; updatedAt: number }
-export interface NewGroupBot { name: string; role: string; web?: boolean; dept?: string; boss?: number }
-export interface AddGroupBot { name: string; role: string; web?: boolean; dept?: string; boss?: string }
-const BG = "/api/bot-groups";
-export async function listBotGroups(): Promise<BotGroupSummary[]> {
-  if (isMockMode()) return [];
-  return (await json<{ groups: BotGroupSummary[] }>(BG, { cache: "no-store" }, { retries: 0 })).groups;
+// ---------- Team room: bots with memory + groups (via /api/team) ----------
+export type TeamStatus = "idle" | "work" | "think" | "done";
+export interface TBot {
+  id: string; name: string; role: string; web: boolean; look: number; status: TeamStatus; cost: number; lastAt: number;
+  last: { w: "me" | "bot" | "ev"; t: string; at: number } | null; task: string; findings: string;
 }
-export async function createBotGroup(g: { name: string; context: string; bots: NewGroupBot[] }): Promise<{ id: string }> {
-  if (isMockMode()) throw new ApiError("חברות בוטים עובדות רק באתר האמיתי");
-  return json(BG, postJson(g), { retries: 0 });
+export interface TGroup { id: string; name: string; context: string; members: string[] }
+export interface TChatMsg { w: "me" | "bot" | "ev"; t: string; at: number }
+export interface TBotFull { id: string; name: string; role: string; web: boolean; look: number; status: TeamStatus; memory: string; chat: TChatMsg[]; cost: number; task?: string; findings?: string }
+const TM = "/api/team";
+const jsonBody = (method: string, body: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+export async function getTeam(): Promise<{ bots: TBot[]; groups: TGroup[] }> {
+  if (isMockMode()) return { bots: [], groups: [] };
+  return json(TM, { cache: "no-store" }, { retries: 0 });
 }
-export async function getBotGroup(id: string): Promise<BotGroup> { return json(`${BG}/${enc(id)}`, { cache: "no-store" }, { retries: 0 }); }
-export async function patchBotGroup(id: string, p: { name?: string; context?: string }): Promise<void> {
-  await request(`${BG}/${enc(id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(p) });
+export async function getTeamBot(id: string): Promise<TBotFull> { return json(`${TM}/bots/${enc(id)}`, { cache: "no-store" }, { retries: 0 }); }
+export async function createTeamBot(b: { name: string; role: string; web: boolean; look: number }): Promise<{ id: string }> {
+  if (isMockMode()) throw new ApiError("הצוות עובד רק באתר האמיתי");
+  return json(`${TM}/bots`, postJson(b), { retries: 0 });
 }
-export async function deleteBotGroup(id: string): Promise<void> { await request(`${BG}/${enc(id)}`, { method: "DELETE" }); }
-export async function addGroupBot(id: string, b: AddGroupBot): Promise<void> { await request(`${BG}/${enc(id)}/bots`, postJson(b)); }
-export async function patchGroupBot(id: string, botId: string, p: Partial<Pick<GroupBot, "name" | "role" | "web" | "memory" | "dept" | "boss">>): Promise<void> {
-  await request(`${BG}/${enc(id)}/bots/${enc(botId)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(p) });
-}
-export async function deleteGroupBot(id: string, botId: string): Promise<void> { await request(`${BG}/${enc(id)}/bots/${enc(botId)}`, { method: "DELETE" }); }
-export async function chatBotGroup(id: string, text: string, botId?: string): Promise<{ reply: string; steps?: BotStep[]; cost: number }> {
-  return json(`${BG}/${enc(id)}/chat`, postJson({ text, botId }), { retries: 0, timeoutMs: 240000 });
-}
-export async function clearBotGroup(id: string, botId?: string): Promise<void> { await request(`${BG}/${enc(id)}/clear`, postJson({ botId })); }
+export async function patchTeamBot(id: string, p: Partial<{ name: string; role: string; web: boolean; look: number; memory: string }>): Promise<void> { await request(`${TM}/bots/${enc(id)}`, jsonBody("PATCH", p)); }
+export async function deleteTeamBot(id: string): Promise<void> { await request(`${TM}/bots/${enc(id)}`, { method: "DELETE" }); }
+export async function clearTeamBot(id: string): Promise<void> { await request(`${TM}/bots/${enc(id)}/clear`, postJson({})); }
+/** Starts the work in the background; follow it by polling getTeam / getTeamBot. */
+export async function chatTeamBot(id: string, text: string, groupId?: string): Promise<void> { await request(`${TM}/bots/${enc(id)}/chat`, postJson({ text, groupId })); }
+export async function createTeamGroup(g: { name: string; context: string; members: string[] }): Promise<{ id: string }> { return json(`${TM}/groups`, postJson(g), { retries: 0 }); }
+export async function patchTeamGroup(id: string, p: Partial<{ name: string; context: string; members: string[] }>): Promise<void> { await request(`${TM}/groups/${enc(id)}`, jsonBody("PATCH", p)); }
+export async function deleteTeamGroup(id: string): Promise<void> { await request(`${TM}/groups/${enc(id)}`, { method: "DELETE" }); }
