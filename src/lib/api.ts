@@ -783,3 +783,39 @@ export async function planStoryScenes(story: string, count: number, seconds: num
   if (!out.length) throw new ApiError("לא הצלחתי לפרק את הסיפור לסצנות. נסה שוב.");
   return out.slice(0, 12);
 }
+
+// ---------- Story: narration + music ----------
+export const STORY_VOICES = [
+  { id: "he-IL-AvriNeural", label: "אברי (גבר)" },
+  { id: "he-IL-HilaNeural", label: "הילה (אישה)" },
+] as const;
+
+/** One short Hebrew narration sentence per scene (about 2 words per second of the scene). */
+export async function planStoryNarration(story: string, prompts: string[], seconds: number | null, signal?: AbortSignal): Promise<string[]> {
+  const maxWords = Math.max(4, Math.round((seconds ?? 5) * 2));
+  const sys =
+    "You write Hebrew voice-over for a short animated story. For each scene below write ONE short narration sentence in Hebrew, at most " + maxWords + " words, " +
+    "warm storyteller tone, no scene numbers, no quotes. Answer with ONLY a JSON array of " + prompts.length + " strings, in the same order.";
+  const user = "Story: " + story + "\n\nScenes:\n" + prompts.map((p, i) => (i + 1) + ". " + p).join("\n");
+  const raw = await streamChat({ messages: [{ role: "system", content: sys }, { role: "user", content: user }], model: "google/gemini-2.5-flash" }, () => {}, signal);
+  const m = /\[[\s\S]*\]/.exec(raw);
+  if (!m) throw new ApiError("יצירת טקסט הקריינות נכשלה");
+  try {
+    const arr = JSON.parse(m[0]) as unknown;
+    if (!Array.isArray(arr)) throw new Error("x");
+    return prompts.map((_, i) => String(arr[i] ?? "").trim());
+  } catch { throw new ApiError("יצירת טקסט הקריינות נכשלה"); }
+}
+
+export async function uploadStoryMusic(file: File): Promise<{ id: string }> {
+  if (isMockMode()) throw new ApiError("העלאת מוזיקה עובדת רק באתר האמיתי");
+  return json("/api/story-music", rawFile(file, false), { retries: 0, timeoutMs: 120_000 });
+}
+
+/** Joins the clips, lays Hebrew narration over each scene and mixes background music. Poll with getVideoMerge, download with videoMergeFileUrl. */
+export async function startStoryRender(body: {
+  clips: { id: string; text: string }[]; voice: string; musicId?: string; musicVolume: number; clipVolume: number;
+}): Promise<{ id: string }> {
+  if (isMockMode()) throw new ApiError("הפקת סרט עם קריינות עובדת רק באתר האמיתי");
+  return json("/api/story-render", postJson(body), { retries: 0 });
+}
