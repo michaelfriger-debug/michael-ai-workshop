@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
-import { AlertCircle, ArrowUp, Check, ChevronDown, Copy, FileText, Globe, Image as ImageIcon, Mic, MonitorPlay, Paperclip, Pencil, RefreshCw, Square, Star, X, Zap } from "lucide-react";
+import { AlertCircle, ArrowUp, Check, ChevronDown, Copy, FileText, Globe, Image as ImageIcon, Mic, MonitorPlay, Languages, Paperclip, Pencil, RefreshCw, Square, Star, X, Zap } from "lucide-react";
 import type { Attachment, Message } from "@/mocks/data";
 import { toast } from "sonner";
 import { useNavigate } from "@tanstack/react-router";
@@ -284,6 +284,101 @@ function fmtCost(c: number): string {
   return `$${c.toFixed(2)}`;
 }
 
+/** "Today, 14:32" / "Yesterday, 09:10" / "31.10.2026, 14:32" */
+function fmtWhen(ts: number | undefined): string {
+  if (!ts) return "";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
+  const time = d.toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
+  const today = new Date();
+  const yest = new Date(today);
+  yest.setDate(today.getDate() - 1);
+  const date = d.toDateString() === today.toDateString() ? "היום"
+    : d.toDateString() === yest.toDateString() ? "אתמול"
+    : d.toLocaleDateString("he-IL", { day: "2-digit", month: "2-digit", year: "numeric" });
+  return `${date}, ${time}`;
+}
+
+// ---------- Translate a message in place ----------
+const TRANSLATE_MODEL = "google/gemini-2.5-flash";
+const LANGS = [
+  { label: "עברית", en: "Hebrew" },
+  { label: "English", en: "English" },
+  { label: "Русский", en: "Russian" },
+  { label: "العربية", en: "Arabic" },
+  { label: "Español", en: "Spanish" },
+];
+type TranslateState = { lang: string; text: string; loading: boolean; error?: string } | null;
+
+function useTranslation(source: string) {
+  const [state, setState] = useState<TranslateState>(null);
+  const [menu, setMenu] = useState(false);
+  const ctrlRef = useRef<AbortController | null>(null);
+  useEffect(() => () => { ctrlRef.current?.abort(); }, []);
+  const run = async (lang: { label: string; en: string }) => {
+    setMenu(false);
+    ctrlRef.current?.abort();
+    const ctrl = new AbortController();
+    ctrlRef.current = ctrl;
+    setState({ lang: lang.label, text: "", loading: true });
+    try {
+      const out = await streamChat(
+        {
+          messages: [{ role: "user", content: `Translate the following text to ${lang.en}. Return only the translation, with no explanations and no quotes. Keep the formatting (lists, line breaks, markdown) as in the original.\n\n${source}` }],
+          model: TRANSLATE_MODEL, workspaceId: null, chatId: null, attachmentIds: [],
+        },
+        (t) => setState((cur) => (cur ? { ...cur, text: t } : cur)),
+        ctrl.signal,
+      );
+      setState({ lang: lang.label, text: out.trim(), loading: false });
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 0) return;
+      setState({ lang: lang.label, text: "", loading: false, error: e instanceof Error ? e.message : "התרגום נכשל" });
+    }
+  };
+  const close = () => { ctrlRef.current?.abort(); setState(null); };
+  return { state, menu, setMenu, run, close };
+}
+type Tr = ReturnType<typeof useTranslation>;
+
+function TranslateButton({ tr, className }: { tr: Tr; className?: string }) {
+  return (
+    <div className="relative">
+      <button type="button" onClick={() => tr.setMenu(!tr.menu)} aria-label="תרגם" aria-haspopup="menu" aria-expanded={tr.menu} title="תרגם"
+        className={cn("grid size-7 place-items-center rounded-md hover:bg-black/10 dark:hover:bg-white/10", className)}>
+        <Languages className="size-3.5" />
+      </button>
+      {tr.menu && (
+        <>
+          <div className="fixed inset-0 z-20" onClick={() => tr.setMenu(false)} />
+          <div role="menu" className="absolute bottom-full start-0 z-30 mb-1 w-36 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">
+            <div className="px-2 py-1 text-[11px] text-muted-foreground">תרגם ל…</div>
+            {LANGS.map((l) => (
+              <button key={l.en} role="menuitem" type="button" onClick={() => { void tr.run(l); }} className="flex min-h-9 w-full items-center rounded-md px-2 text-sm hover:bg-accent">{l.label}</button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function TranslationView({ tr, markdown }: { tr: Tr; markdown: boolean }) {
+  const t = tr.state;
+  if (!t) return null;
+  return (
+    <div className="mt-2 border-t border-current/20 pt-2" dir="auto">
+      <div className="mb-1 flex items-center gap-2 text-[11px] opacity-70">
+        <Languages className="size-3" /> תרגום ל{t.lang}{t.loading ? "…" : ""}
+        <button type="button" onClick={tr.close} className="ms-auto underline">הסתר</button>
+      </div>
+      {t.error ? <span className="text-sm text-destructive">{t.error}</span>
+        : t.text ? (markdown ? <Markdown>{t.text}</Markdown> : <div className="whitespace-pre-wrap">{t.text}</div>)
+        : <span className="animate-pulse text-sm opacity-70">מתרגם…</span>}
+    </div>
+  );
+}
+
 /** Small "two squares" copy button for a message. */
 function CopyButton({ text, className }: { text: string; className?: string }) {
   const [done, setDone] = useState(false);
@@ -349,6 +444,7 @@ function InlineEdit({ role, initial, canResend, onCancel, onSave }: {
 }
 
 function Bubble({ m, onRetry, onEdit }: { m: CostedMessage; onRetry: () => void; onEdit?: (() => void) | undefined }) {
+  const tr = useTranslation(m.role === "user" ? m.content.split("\n").filter((l) => !l.startsWith("📄 ")).join("\n").trim() || m.content : m.content);
   if (m.error)
     return (
       <div role="alert" className="flex w-fit max-w-full flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-error-soft px-3 py-1 text-destructive">
@@ -364,12 +460,15 @@ function Bubble({ m, onRetry, onEdit }: { m: CostedMessage; onRetry: () => void;
       <div className="flex flex-col items-start gap-1">
         <div className="max-w-[85%] rounded-2xl bg-user-bubble px-4 py-3 text-user-bubble-foreground md:max-w-[70%]">
           {m.content}
+          <TranslationView tr={tr} markdown={false} />
           {m.content.trim() && (
             <div className="-mb-1 mt-1 flex">
               <CopyButton text={m.content.split("\n").filter((l) => !l.startsWith("📄 ")).join("\n").trim() || m.content} className="opacity-60 hover:opacity-100" />
+              <TranslateButton tr={tr} className="opacity-60 hover:opacity-100" />
             </div>
           )}
         </div>
+        {m.createdAt != null && <div className="px-2 text-[11px] text-muted-foreground" title={new Date(m.createdAt).toLocaleString("he-IL")}>{fmtWhen(m.createdAt)}</div>}
         {m.attachments?.map((a) => (
           <span key={a.id} className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground"><FileText className="size-3" />{a.name}</span>
         ))}
@@ -381,6 +480,7 @@ function Bubble({ m, onRetry, onEdit }: { m: CostedMessage; onRetry: () => void;
       <div className="max-w-[92%] rounded-2xl bg-muted px-4 py-3 md:max-w-[75%]">
         {m.author && <div className="mb-1 text-sm text-muted-foreground">{m.author}</div>}
         {m.content && <Markdown>{m.content}</Markdown>}
+        <TranslationView tr={tr} markdown />
         {m.images && m.images.length > 0 && (
           <div className={cn("grid gap-2", m.images.length > 1 && "sm:grid-cols-2", m.content && "mt-2")}>
             {m.images.map((src) => (
@@ -393,6 +493,7 @@ function Bubble({ m, onRetry, onEdit }: { m: CostedMessage; onRetry: () => void;
         {m.content.trim() && (
           <div className="-mb-1 mt-1 flex">
             <CopyButton text={m.content} className="text-muted-foreground hover:text-foreground" />
+            <TranslateButton tr={tr} className="text-muted-foreground hover:text-foreground" />
             {onEdit && (
               <button type="button" onClick={onEdit} aria-label="ערוך תשובה" title="ערוך" className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-black/10 hover:text-foreground dark:hover:bg-white/10">
                 <Pencil className="size-3.5" />
@@ -401,8 +502,10 @@ function Bubble({ m, onRetry, onEdit }: { m: CostedMessage; onRetry: () => void;
           </div>
         )}
       </div>
-      {(m.cost != null || m.tokensOut != null) && (
-        <div className="px-2 text-[11px] text-muted-foreground" title={`טוקנים: ${(m.tokensIn ?? 0).toLocaleString()} נכנסו · ${(m.tokensOut ?? 0).toLocaleString()} יצאו`}>
+      {(m.createdAt != null || m.cost != null || m.tokensOut != null) && (
+        <div className="px-2 text-[11px] text-muted-foreground" title={m.tokensOut != null ? `טוקנים: ${(m.tokensIn ?? 0).toLocaleString()} נכנסו · ${(m.tokensOut ?? 0).toLocaleString()} יצאו` : (m.createdAt != null ? new Date(m.createdAt).toLocaleString("he-IL") : undefined)}>
+          {m.createdAt != null && <span>{fmtWhen(m.createdAt)}</span>}
+          {m.createdAt != null && (m.cost != null || m.tokensOut != null) && " · "}
           {m.cost != null && <bdi dir="ltr">{fmtCost(m.cost)}</bdi>}
           {m.cost != null && m.tokensOut != null && " · "}
           {m.tokensOut != null && <>{((m.tokensIn ?? 0) + m.tokensOut).toLocaleString()} טוקנים</>}
