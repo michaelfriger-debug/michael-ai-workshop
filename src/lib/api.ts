@@ -655,3 +655,26 @@ export async function sendTestPush(): Promise<void> {
   if (isMockMode()) { new Notification("🔔 Michael AI", { body: "ההתראות עובדות! (דמו)" }); return; }
   await request("/api/push/test", postJson({}));
 }
+
+// ---------- Notification center: GET /api/notifications ----------
+export type NotificationSource = "hermes" | "openclaw" | "video" | "system";
+export interface AppNotification { id: string; title: string; body: string; url: string; source: NotificationSource; at: number; read: boolean }
+export async function getNotifications(): Promise<{ items: AppNotification[]; unread: number }> {
+  if (isMockMode()) {
+    const now = Date.now();
+    const items: AppNotification[] = [
+      { id: "1", title: "⏰ Hermes", body: "לשים את מברשת השיניים לטעינה", url: "/agent/hermes", source: "hermes", at: now - 5 * 60_000, read: false },
+      { id: "2", title: "🎬 הסרטון מוכן", body: "חתול כתום על אדן חלון", url: "/video", source: "video", at: now - 3 * 3600_000, read: true },
+    ];
+    return mockDelay({ items, unread: items.filter((n) => !n.read).length }, 50);
+  }
+  return json("/api/notifications", { cache: "no-store" }, { retries: 0 });
+}
+export async function markNotificationsRead(id?: string): Promise<void> {
+  if (isMockMode()) return;
+  await request("/api/notifications/read", postJson(id ? { id } : {}));
+}
+export async function clearNotifications(): Promise<void> {
+  if (isMockMode()) return;
+  await request("/api/notifications/clear", postJson({}));
+}
