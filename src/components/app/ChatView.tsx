@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
-import { AlertCircle, ArrowUp, Check, ChevronDown, Copy, FileText, Globe, Image as ImageIcon, Mic, MonitorPlay, Paperclip, RefreshCw, Square, Star, X, Zap } from "lucide-react";
+import { AlertCircle, ArrowUp, Check, ChevronDown, Copy, FileText, Globe, Image as ImageIcon, Mic, MonitorPlay, Paperclip, Pencil, RefreshCw, Square, Star, X, Zap } from "lucide-react";
 import type { Attachment, Message } from "@/mocks/data";
 import { toast } from "sonner";
 import { useNavigate } from "@tanstack/react-router";
@@ -307,6 +307,47 @@ function CopyButton({ text, className }: { text: string; className?: string }) {
   );
 }
 
+/** In-place editor for a message (replaces the bubble while editing). */
+function InlineEdit({ role, initial, canResend, onCancel, onSave }: {
+  role: "user" | "assistant" | "system";
+  initial: string;
+  canResend: boolean;
+  onCancel: () => void;
+  onSave: (text: string, resend: boolean) => void;
+}) {
+  const [v, setV] = useState(initial);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { const el = ref.current; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, []);
+  const btn = "min-h-11 rounded-lg px-4 text-sm hover:bg-accent";
+  return (
+    <div className={cn("flex w-full max-w-[95%] flex-col gap-2 rounded-2xl border border-primary bg-card p-2 md:max-w-[80%]", role === "user" ? "items-start" : "items-end self-end")}>
+      <textarea
+        ref={ref}
+        value={v}
+        onChange={(e) => setV(e.target.value)}
+        rows={Math.min(14, Math.max(3, v.split("\n").length + 1))}
+        dir="auto"
+        aria-label="עריכת ההודעה"
+        onKeyDown={(e) => {
+          if (e.key === "Escape") { e.preventDefault(); onCancel(); }
+          if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); onSave(v, canResend); }
+        }}
+        className="w-full resize-y rounded-lg bg-background px-3 py-2 text-base outline-none focus:ring-1 focus:ring-ring"
+      />
+      <div className="flex flex-wrap gap-1">
+        {canResend && <button type="button" onClick={() => onSave(v, true)} className={cn(btn, "bg-primary font-medium text-primary-foreground hover:bg-primary/90")}>שמור ושלח מחדש</button>}
+        <button type="button" onClick={() => onSave(v, false)} className={cn(btn, "border border-border")}>שמור</button>
+        <button type="button" onClick={onCancel} className={btn}>ביטול</button>
+      </div>
+      <p className="px-1 text-xs text-muted-foreground">
+        {canResend
+          ? "\"שמור ושלח מחדש\" מוחק את התשובות שאחרי ההודעה הזו ושולח אותה שוב, וכך חוסך טוקנים. \"שמור\" משנה רק את הטקסט."
+          : "השינוי נשמר בשיחה. גם תשובות קצרות יותר חוסכות טוקנים בהמשך השיחה."}
+      </p>
+    </div>
+  );
+}
+
 function Bubble({ m, onRetry, onEdit }: { m: CostedMessage; onRetry: () => void; onEdit?: (() => void) | undefined }) {
   if (m.error)
     return (
@@ -352,6 +393,11 @@ function Bubble({ m, onRetry, onEdit }: { m: CostedMessage; onRetry: () => void;
         {m.content.trim() && (
           <div className="-mb-1 mt-1 flex">
             <CopyButton text={m.content} className="text-muted-foreground hover:text-foreground" />
+            {onEdit && (
+              <button type="button" onClick={onEdit} aria-label="ערוך תשובה" title="ערוך" className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-black/10 hover:text-foreground dark:hover:bg-white/10">
+                <Pencil className="size-3.5" />
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -628,6 +674,28 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
     setText(p.text);
     setTimeout(() => { const el = taRef.current; if (el) { el.focus(); el.setSelectionRange(p.text.length, p.text.length); } }, 0);
   };
+  // In-place message editing (regular chats)
+  const [editIdx, setEditIdx] = useState<number | null>(null);
+  const saveEdit = (i: number, newText: string, resend: boolean) => {
+    const old = messages[i];
+    if (!old) { setEditIdx(null); return; }
+    const keepLines = old.role === "user" ? old.content.split("\n").filter((l) => l.startsWith("📄 ")) : [];
+    const body = newText.trim();
+    if (!body && !keepLines.length) { toast.error("ההודעה ריקה"); return; }
+    const content = [...keepLines, body].filter(Boolean).join("\n");
+    setEditIdx(null);
+    if (resend && old.role === "user" && !thinking) {
+      const history: CostedMessage[] = [...messages.slice(0, i), { ...old, content, createdAt: Date.now() }];
+      setMessages(history);
+      persist(history);
+      void respond(history, old.attachments?.map((a) => a.id) ?? []);
+    } else {
+      const next = messages.map((m, j) => (j === i ? { ...m, content } : m));
+      setMessages(next);
+      persist(next);
+      toast("ההודעה עודכנה");
+    }
+  };
   // Paste (Ctrl+V) screenshots/files into the message box
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const files = Array.from(e.clipboardData?.files ?? []);
@@ -673,8 +741,24 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
         )}
         <div className="mx-auto flex max-w-3xl flex-col gap-5 px-3 py-6 md:px-6">
           {messages.length === 0 && empty}
-          {messages.map((m, i) => (
-            <Bubble key={i} m={m} onRetry={() => retry(i)} onEdit={m.role === "user" && !thinking ? () => { setText(m.content); setMessages((p) => p.slice(0, i)); } : undefined} />
+          {messages.map((m, i) => editIdx === i ? (
+            <InlineEdit
+              key={i}
+              role={m.role}
+              initial={m.role === "user" ? m.content.split("\n").filter((l) => !l.startsWith("📄 ")).join("\n") : m.content}
+              canResend={m.role === "user" && !thinking}
+              onCancel={() => setEditIdx(null)}
+              onSave={(t, resend) => saveEdit(i, t, resend)}
+            />
+          ) : (
+            <Bubble
+              key={i}
+              m={m}
+              onRetry={() => retry(i)}
+              onEdit={!thinking && !m.error && (isLocal || m.role === "user")
+                ? () => { if (isLocal) setEditIdx(i); else { setText(m.content); setMessages((p) => p.slice(0, i)); } }
+                : undefined}
+            />
           ))}
           {thinking && (
             <div className="flex justify-end">{streaming ? <div className="max-w-[92%] rounded-2xl bg-muted px-4 py-3 md:max-w-[75%]"><Markdown>{streaming}</Markdown></div> : <div className="rounded-2xl bg-muted px-4 py-3 text-sm text-muted-foreground animate-pulse">חושב...</div>}</div>
