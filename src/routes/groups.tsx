@@ -1,10 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type MouseEvent as RMouseEvent } from "react";
 import { toast } from "sonner";
-import { ArrowRight, Crown, Globe, Loader2, MessagesSquare, Plus, Send, Settings, Trash2, UsersRound, X } from "lucide-react";
+import { Activity, ArrowRight, Crown, Globe, Loader2, MessagesSquare, Plus, Send, Settings, Trash2, UsersRound, X } from "lucide-react";
 import {
-  chatTeamBot, chatTeamGroup, getLiveInfo, liveClose, liveFrameUrl, liveInput, teamShotUrl, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup,
-  type TBot, type TBotFull, type TGroup, type TGroupFull, type TeamStatus,
+  chatTeamBot, chatTeamGroup, getActivity, getLiveInfo, liveClose, liveFrameUrl, liveInput, teamShotUrl, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup,
+  type TActBot, type TActEntry, type TBot, type TBotFull, type TGroup, type TGroupFull, type TeamStatus,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -79,7 +79,7 @@ const busy = (s: TeamStatus) => s === "work" || s === "think";
 const field = "min-h-11 w-full rounded-lg border border-border bg-background px-3 text-base outline-none focus:ring-1 focus:ring-ring";
 const area = "w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-base outline-none focus:ring-1 focus:ring-ring";
 
-type View = { k: "list" } | { k: "bot"; id: string; gid?: string } | { k: "group"; id: string } | { k: "gchat"; id: string };
+type View = { k: "list" } | { k: "bot"; id: string; gid?: string } | { k: "group"; id: string } | { k: "gchat"; id: string } | { k: "activity" };
 
 // ---------- page ----------
 function TeamPage() {
@@ -119,6 +119,7 @@ function TeamPage() {
     if (!g) return <div className="p-6 text-sm text-muted-foreground">הקבוצה לא נמצאה. <button className="underline" onClick={() => setView({ k: "list" })}>חזרה</button></div>;
     return <GroupScreen g={g} bots={bots} onBack={() => setView({ k: "list" })} onOpen={(id) => setView({ k: "bot", id, gid: g.id })} onChat={() => setView({ k: "gchat", id: g.id })} onChanged={refresh} />;
   }
+  if (view.k === "activity") return <ActivityScreen onBack={() => setView({ k: "list" })} onOpenBot={(id) => setView({ k: "bot", id })} />;
   if (view.k === "gchat") {
     const g = groups.find((x) => x.id === view.id);
     if (!g) return <div className="p-6 text-sm text-muted-foreground">הקבוצה לא נמצאה. <button className="underline" onClick={() => setView({ k: "list" })}>חזרה</button></div>;
@@ -129,9 +130,14 @@ function TeamPage() {
     <div className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col">
       <div className="flex items-center justify-between px-4 py-3">
         <h1 className="text-lg font-semibold">הצוות שלי</h1>
-        <button onClick={() => setAdding(true)} aria-label="הוספה" className="grid size-11 place-items-center rounded-full bg-primary text-primary-foreground">
-          <Plus className="size-5" />
-        </button>
+        <div className="flex items-center gap-2">
+          <button onClick={() => setView({ k: "activity" })} aria-label="פעילות" className="flex min-h-11 items-center gap-1.5 rounded-full border border-border px-3 text-sm">
+            <Activity className="size-4" /> פעילות{anyBusy ? <span className="size-2 animate-pulse rounded-full bg-amber-400" /> : null}
+          </button>
+          <button onClick={() => setAdding(true)} aria-label="הוספה" className="grid size-11 place-items-center rounded-full bg-primary text-primary-foreground">
+            <Plus className="size-5" />
+          </button>
+        </div>
       </div>
       <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain pb-24">
         {!loaded && <div className="flex justify-center p-8"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>}
@@ -404,6 +410,7 @@ function GroupScreen({ g, bots, onBack, onOpen, onChat, onChanged }: { g: TGroup
   const [name, setName] = useState(g.name);
   const [context, setContext] = useState(g.context);
   const [confirmDel, setConfirmDel] = useState(false);
+  const [edit, setEdit] = useState(false);
   const members = g.members.map((id) => bots.find((b) => b.id === id)).filter(Boolean) as TBot[];
   const others = bots.filter((b) => !g.members.includes(b.id));
 
@@ -423,7 +430,25 @@ function GroupScreen({ g, bots, onBack, onOpen, onChat, onChanged }: { g: TGroup
       <div className="flex items-center gap-3 border-b border-border px-3 py-2">
         <button onClick={onBack} aria-label="חזרה" className="grid size-10 place-items-center rounded-full"><ArrowRight className="size-5" /></button>
         <div className="min-w-0 flex-1"><div className="truncate font-medium">{g.name}</div><div className="text-xs text-muted-foreground">{members.length} בוטים</div></div>
+        <button onClick={() => setEdit((v) => !v)} aria-label="הגדרות" className="grid size-10 place-items-center rounded-full"><Settings className="size-5" /></button>
       </div>
+      {edit && (
+        <div className="max-h-[60dvh] touch-pan-y overflow-y-auto overscroll-contain border-b border-border bg-card p-3">
+        <div className="flex flex-col gap-3">
+          <input className={field} value={name} onChange={(e) => setName(e.target.value)} placeholder="שם הקבוצה" />
+          <textarea className={area} rows={3} value={context} onChange={(e) => setContext(e.target.value)} placeholder="הקשר: על מה הקבוצה עובדת" />
+          <div className="flex gap-2">
+            <button onClick={() => patch({ name: name.trim() || g.name, context: context.trim() }, "נשמר")} className="min-h-11 flex-1 rounded-lg bg-primary font-medium text-primary-foreground">שמור</button>
+            {!confirmDel ? (
+              <button onClick={() => setConfirmDel(true)} aria-label="מחיקת קבוצה" className="grid min-h-11 place-items-center rounded-lg border border-destructive/50 px-4 text-destructive"><Trash2 className="size-4" /></button>
+            ) : (
+              <button onClick={del} className="min-h-11 rounded-lg bg-destructive px-4 text-sm font-medium text-destructive-foreground">בטוח? מחק קבוצה</button>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground">מחיקת קבוצה לא מוחקת את הבוטים שלה.</p>
+        </div>
+        </div>
+      )}
       <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain p-4 pb-24">
         <button onClick={onChat} className="mb-2 flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-primary font-medium text-primary-foreground">
           <MessagesSquare className="size-4" /> צ׳אט הקבוצה
@@ -459,20 +484,6 @@ function GroupScreen({ g, bots, onBack, onOpen, onChat, onChanged }: { g: TGroup
             </div>
           </>
         )}
-        <div className="mb-1 mt-6 text-xs font-medium text-muted-foreground">הגדרות</div>
-        <div className="flex flex-col gap-3">
-          <input className={field} value={name} onChange={(e) => setName(e.target.value)} placeholder="שם הקבוצה" />
-          <textarea className={area} rows={3} value={context} onChange={(e) => setContext(e.target.value)} placeholder="הקשר: על מה הקבוצה עובדת" />
-          <div className="flex gap-2">
-            <button onClick={() => patch({ name: name.trim() || g.name, context: context.trim() }, "נשמר")} className="min-h-11 flex-1 rounded-lg bg-primary font-medium text-primary-foreground">שמור</button>
-            {!confirmDel ? (
-              <button onClick={() => setConfirmDel(true)} aria-label="מחיקת קבוצה" className="grid min-h-11 place-items-center rounded-lg border border-destructive/50 px-4 text-destructive"><Trash2 className="size-4" /></button>
-            ) : (
-              <button onClick={del} className="min-h-11 rounded-lg bg-destructive px-4 text-sm font-medium text-destructive-foreground">בטוח? מחק קבוצה</button>
-            )}
-          </div>
-          <p className="text-xs text-muted-foreground">מחיקת קבוצה לא מוחקת את הבוטים שלה.</p>
-        </div>
       </div>
     </div>
   );
@@ -724,6 +735,94 @@ function LiveScreen({ id, url, busy, onClosed }: { id: string; url: string; busy
           onKeyDown={(e) => { if (e.key === "Enter" && addr.trim()) { void send({ type: "goto", url: addr.trim() }); setAddr(""); } }} />
         <button className={btn} onClick={() => { if (addr.trim()) { void send({ type: "goto", url: addr.trim() }); setAddr(""); } }}>עבור</button>
       </div>
+    </div>
+  );
+}
+
+// ---------- activity of everyone ----------
+function ActivityScreen({ onBack, onOpenBot }: { onBack: () => void; onOpenBot: (id: string) => void }) {
+  const [bots, setBots] = useState<TActBot[]>([]);
+  const [act, setAct] = useState<TActEntry[]>([]);
+  const [filter, setFilter] = useState<string | null>(null);
+  const [big, setBig] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const since = useRef(0);
+
+  useEffect(() => {
+    let stop = false;
+    const tick = async () => {
+      try {
+        const r = await getActivity(since.current);
+        if (stop) return;
+        setBots(r.bots);
+        if (r.act.length) {
+          since.current = Math.max(since.current, ...r.act.map((x) => x.at));
+          setAct((prev) => {
+            const seen = new Set(prev.map((x) => `${x.at}|${x.id}|${x.k}|${x.t}`));
+            const add = r.act.filter((x) => !seen.has(`${x.at}|${x.id}|${x.k}|${x.t}`));
+            return [...prev, ...add].slice(-500);
+          });
+        }
+        setLoaded(true);
+      } catch { /* keep */ }
+    };
+    void tick();
+    const t = setInterval(() => void tick(), 2500);
+    return () => { stop = true; clearInterval(t); };
+  }, []);
+
+  const total = bots.reduce((a, b) => a + (b.cost || 0), 0);
+  const list = (filter ? act.filter((x) => x.id === filter) : act).slice().reverse();
+  const botOf = (id: string) => bots.find((b) => b.id === id);
+  const hms = (at: number) => new Date(at).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+  return (
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-3xl flex-col">
+      <div className="flex items-center gap-3 border-b border-border px-3 py-2">
+        <button onClick={onBack} aria-label="חזרה" className="grid size-10 place-items-center rounded-full"><ArrowRight className="size-5" /></button>
+        <div className="min-w-0 flex-1"><div className="font-medium">פעילות הצוות</div><div className="text-xs text-muted-foreground">עלות מצטברת ${total.toFixed(3)} · מתעדכן אוטומטית</div></div>
+      </div>
+      <div className="flex gap-2 overflow-x-auto border-b border-border p-2">
+        {bots.map((b) => (
+          <button key={b.id} onClick={() => onOpenBot(b.id)} className="flex w-44 shrink-0 items-center gap-2 rounded-lg border border-border p-2 text-start">
+            <Avatar look={b.look} status={b.status} size={36} />
+            <div className="min-w-0">
+              <div className="truncate text-sm font-medium">{b.name}</div>
+              <div className={cn("text-xs", ST[b.status].chip)}>{ST[b.status].label}{b.live ? " · דפדפן פתוח" : ""}</div>
+              <div className="truncate text-[11px] text-muted-foreground">{busy(b.status) && b.task ? b.task : `$${(b.cost || 0).toFixed(3)}`}</div>
+            </div>
+          </button>
+        ))}
+      </div>
+      <div className="flex gap-1.5 overflow-x-auto px-2 py-2">
+        <button onClick={() => setFilter(null)} className={cn("min-h-8 shrink-0 rounded-full border px-3 text-xs", !filter ? "border-primary bg-primary/10" : "border-border")}>הכול</button>
+        {bots.map((b) => (<button key={b.id} onClick={() => setFilter(filter === b.id ? null : b.id)} className={cn("min-h-8 shrink-0 rounded-full border px-3 text-xs", filter === b.id ? "border-primary bg-primary/10" : "border-border")}>{b.name}</button>))}
+      </div>
+      <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-3 pb-24">
+        {!loaded && <div className="flex justify-center p-8"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>}
+        {loaded && list.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">אין פעילות עדיין. כל הודעה, פעולה בדפדפן, האצלה וסיום יופיעו כאן.</p>}
+        <div className="flex flex-col">
+          {list.map((x, i) => {
+            const b = botOf(x.id);
+            return (
+              <div key={`${x.at}-${i}`} className="flex gap-2 border-b border-border/40 py-2">
+                <div className="w-14 shrink-0 text-[11px] text-muted-foreground" dir="ltr">{hms(x.at)}</div>
+                {b ? <Avatar look={b.look} size={24} /> : <div className="size-6 shrink-0" />}
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-medium">{x.who}{x.k === "me" ? " · קיבל הודעה" : x.k === "bot" ? " · ענה" : ""}</div>
+                  <div className={cn("whitespace-pre-wrap break-words text-sm", x.k === "ev" ? "text-muted-foreground" : "")}>{x.t}</div>
+                  {x.img && <button onClick={() => setBig(x.img ?? null)} className="mt-1 overflow-hidden rounded border border-border"><img src={teamShotUrl(x.img)} alt="" loading="lazy" className="h-16 w-auto" /></button>}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {big && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-3" onClick={() => setBig(null)}>
+          <img src={teamShotUrl(big)} alt="" className="max-h-full max-w-full rounded-lg" />
+        </div>
+      )}
     </div>
   );
 }
