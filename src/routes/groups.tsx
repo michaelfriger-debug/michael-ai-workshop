@@ -109,6 +109,8 @@ function TeamPage() {
   }, [refresh, anyBusy]);
 
   const botById = (id: string) => bots.find((b) => b.id === id);
+  const grouped = new Set(groups.flatMap((g) => g.members));
+  const loose = bots.filter((b) => !grouped.has(b.id));
 
   if (view.k === "bot")
     return <ChatScreen id={view.id} gid={view.gid} onBack={() => { setView(view.gid ? { k: "group", id: view.gid } : { k: "list" }); void refresh(); }} onChanged={refresh} />;
@@ -147,15 +149,15 @@ function TeamPage() {
                 {ms.length === 0 && <div className="grid size-10 place-items-center rounded-full bg-muted"><UsersRound className="size-5" /></div>}
               </div>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2"><span className="truncate font-medium">{g.name}</span><span className="shrink-0 text-xs text-muted-foreground">{ms.length} בוטים</span></div>
+                <div className="flex items-center justify-between gap-2"><span className="truncate font-medium">{g.name}</span><span className="shrink-0 text-xs text-muted-foreground">{ms.length} בוטים{ms.some((m) => busy(m.status)) ? ` · ${ms.filter((m) => busy(m.status)).length} עובדים` : ""}</span></div>
                 <div className="truncate text-xs text-muted-foreground">{mgr ? `מנהל: ${mgr.name}` : "אין חברים"}</div>
                 <div className="truncate text-sm text-muted-foreground">{g.last ? `${g.last.who ? g.last.who + ": " : ""}${g.last.t}` : g.context || "אין הודעות עדיין"}</div>
               </div>
             </button>
           );
         })}
-        {bots.length > 0 && <div className="px-4 pb-1 pt-4 text-xs font-medium text-muted-foreground">בוטים</div>}
-        {bots.map((b) => (
+        {loose.length > 0 && <div className="px-4 pb-1 pt-4 text-xs font-medium text-muted-foreground">בוטים ללא קבוצה</div>}
+        {loose.map((b) => (
           <button key={b.id} onClick={() => setView({ k: "bot", id: b.id })} className="flex min-h-16 w-full items-center gap-3 border-b border-border/50 px-4 py-2.5 text-start">
             <Avatar look={b.look} status={b.status} />
             <div className="min-w-0 flex-1">
