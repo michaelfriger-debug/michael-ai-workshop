@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent as RMouseEven
 import { toast } from "sonner";
 import { Activity, ArrowRight, Crown, FlaskConical, Globe, Loader2, MessagesSquare, Plus, Send, Settings, Trash2, UsersRound, X } from "lucide-react";
 import {
-  chatTeamBot, chatTeamGroup, getActivity, getLiveInfo, liveClose, liveFrameUrl, liveInput, teamShotUrl, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup, runTeamGroup, getIssues, setIssueStatus, deleteIssue, startUserTest, createTeamProject,
+  chatTeamBot, chatTeamGroup, getActivity, getLiveInfo, liveClose, liveFrameUrl, liveInput, teamShotUrl, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup, runTeamGroup, getIssues, setIssueStatus, deleteIssue, startUserTest, createTeamProject, stopTeamGroup, stopTeamBot,
   type TActBot, type TActEntry, type TIssue, type TBot, type TBotFull, type TGroup, type TGroupFull, type TeamStatus,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -367,6 +367,7 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string; 
             ),
           )}
           {isBusy && <div className="flex items-center gap-2 self-end text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> {bot.name} {ST[bot.status].label}…</div>}
+          {isBusy && <button onClick={async () => { try { await stopTeamBot(bot.id); toast.success("עוצר…"); } catch (e) { toast.error(e instanceof Error ? e.message : "שגיאה"); } }} className="min-h-11 self-end rounded-lg border border-destructive/60 px-4 text-sm font-medium text-destructive">עצור</button>}
         </div>
         <div ref={endRef} />
       </div>
@@ -630,6 +631,7 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
             );
           })}
           {anyBusy && <div className="flex items-center gap-2 self-end text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> {members.filter((m) => busy(m.status)).map((m) => m.name).join(", ")} עובדים…</div>}
+          {anyBusy && <button onClick={async () => { try { await stopTeamGroup(g.id); toast.success("עוצר את כולם…"); await load(); onChanged(); } catch (e) { toast.error(e instanceof Error ? e.message : "שגיאה"); } }} className="min-h-11 self-end rounded-lg border border-destructive/60 px-4 text-sm font-medium text-destructive">עצור הכל</button>}
         </div>
         <div ref={endRef} />
       </div>
