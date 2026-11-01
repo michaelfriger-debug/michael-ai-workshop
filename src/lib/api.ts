@@ -878,9 +878,9 @@ export interface TBot {
   last: { w: "me" | "bot" | "ev"; t: string; at: number } | null; task: string; findings: string;
 }
 export interface TGroup { id: string; name: string; context: string; members: string[]; lastAt?: number; last?: { who: string; t: string } | null }
-export interface TGroupMsg { w: "me" | "bot" | "ev"; t: string; at: number; who?: string }
+export interface TGroupMsg { w: "me" | "bot" | "ev"; t: string; at: number; who?: string; img?: string }
 export interface TGroupFull { id: string; name: string; context: string; members: string[]; chat: TGroupMsg[] }
-export interface TChatMsg { w: "me" | "bot" | "ev"; t: string; at: number }
+export interface TChatMsg { w: "me" | "bot" | "ev"; t: string; at: number; img?: string }
 export interface TBotFull { id: string; name: string; role: string; web: boolean; look: number; status: TeamStatus; memory: string; chat: TChatMsg[]; cost: number; task?: string; findings?: string }
 const TM = "/api/team";
 const jsonBody = (method: string, body: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -904,3 +904,5 @@ export async function deleteTeamGroup(id: string): Promise<void> { await request
 export async function getTeamGroup(id: string): Promise<TGroupFull> { return json(`${TM}/groups/${enc(id)}`, { cache: "no-store" }, { retries: 0 }); }
 /** Without @name the manager answers and delegates; "@name" addresses one member. Follow by polling getTeamGroup. */
 export async function chatTeamGroup(id: string, text: string): Promise<{ to: string }> { return json(`${TM}/groups/${enc(id)}/chat`, postJson({ text }), { retries: 0 }); }
+/** Screenshot taken by a bot in the cloud browser (event entries carry `img`). */
+export const teamShotUrl = (id: string): string => `${TM}/shots/${id}.jpg`;
