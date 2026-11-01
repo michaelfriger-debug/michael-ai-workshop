@@ -81,6 +81,18 @@ export function renameLocalChat(id: string, title: string) {
   write(read().map((c) => (c.id === id ? { ...c, title: t } : c)));
 }
 
+/** Move a chat within the list (order in the array = order in the sidebar). */
+export function moveLocalChat(id: string, to: "up" | "down" | "top" | "bottom") {
+  const list = [...read()];
+  const i = list.findIndex((c) => c.id === id);
+  if (i < 0) return;
+  const [chat] = list.splice(i, 1);
+  if (!chat) return;
+  const j = to === "top" ? 0 : to === "bottom" ? list.length : to === "up" ? Math.max(0, i - 1) : Math.min(list.length, i + 1);
+  list.splice(j, 0, chat);
+  write(list);
+}
+
 /** Lock / unlock a chat. Returns the new locked state. */
 export function toggleLockLocalChat(id: string): boolean {
   let next = false;
