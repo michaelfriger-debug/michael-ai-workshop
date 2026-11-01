@@ -906,3 +906,16 @@ export async function getTeamGroup(id: string): Promise<TGroupFull> { return jso
 export async function chatTeamGroup(id: string, text: string): Promise<{ to: string }> { return json(`${TM}/groups/${enc(id)}/chat`, postJson({ text }), { retries: 0 }); }
 /** Screenshot taken by a bot in the cloud browser (event entries carry `img`). */
 export const teamShotUrl = (id: string): string => `${TM}/shots/${id}.jpg`;
+
+// ---------- live cloud browser of a bot (screenshots refreshed + remote control) ----------
+export interface TLiveInfo { active: boolean; url: string; busy: boolean }
+export type TLiveInput =
+  | { type: "click"; x: number; y: number }
+  | { type: "text"; text: string; submit?: boolean }
+  | { type: "key"; key: "Enter" | "Tab" | "Escape" | "Backspace" | "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "PageUp" | "PageDown" }
+  | { type: "scroll"; dy: number }
+  | { type: "goto"; url: string };
+export async function getLiveInfo(botId: string): Promise<TLiveInfo> { return json(`${TM}/live/${enc(botId)}`, { cache: "no-store" }, { retries: 0 }); }
+export const liveFrameUrl = (botId: string): string => `${TM}/live/${enc(botId)}/frame.jpg`;
+export async function liveInput(botId: string, p: TLiveInput): Promise<void> { await request(`${TM}/live/${enc(botId)}/input`, postJson(p)); }
+export async function liveClose(botId: string): Promise<void> { await request(`${TM}/live/${enc(botId)}/close`, postJson({})); }
