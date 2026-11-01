@@ -877,7 +877,7 @@ export interface TBot {
   id: string; name: string; role: string; web: boolean; look: number; status: TeamStatus; cost: number; lastAt: number;
   last: { w: "me" | "bot" | "ev"; t: string; at: number } | null; task: string; findings: string;
 }
-export interface TGroup { id: string; name: string; context: string; members: string[]; lastAt?: number; last?: { who: string; t: string } | null; sched?: { on: boolean; time: string } | null }
+export interface TGroup { id: string; name: string; context: string; members: string[]; lastAt?: number; last?: { who: string; t: string } | null; sched?: { on: boolean; time: string } | null; project?: boolean }
 export interface TGroupMsg { w: "me" | "bot" | "ev"; t: string; at: number; who?: string; img?: string }
 export interface TGroupFull { id: string; name: string; context: string; members: string[]; sched?: { on: boolean; time: string; text: string } | null; chat: TGroupMsg[] }
 export interface TChatMsg { w: "me" | "bot" | "ev"; t: string; at: number; img?: string }
@@ -933,3 +933,4 @@ export async function getIssues(): Promise<TIssue[]> { const r = await json<{ is
 export async function setIssueStatus(id: string, st: TIssue["st"]): Promise<void> { await request(`${TM}/issues/${enc(id)}`, jsonBody("PATCH", { st })); }
 export async function deleteIssue(id: string): Promise<void> { await request(`${TM}/issues/${enc(id)}`, { method: "DELETE" }); }
 export async function startUserTest(id: string, p: { url: string; goal?: string; personas: { name: string; desc: string }[] }): Promise<{ ok: boolean; started: number }> { return json(`${TM}/groups/${enc(id)}/usertest`, jsonBody("POST", p)); }
+export async function createTeamProject(p: { name: string; url?: string; brief: string }): Promise<{ id: string }> { return json(`${TM}/projects`, jsonBody("POST", p)); }
