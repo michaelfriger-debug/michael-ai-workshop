@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AlertCircle, Clapperboard, Download, ImagePlus, Loader2, Trash2, X } from "lucide-react";
 import { PageHeader } from "@/components/app/PageHeader";
+import { SequenceBuilder, type SeqClip } from "@/components/app/SequenceBuilder";
 import { createVideo, getVideo, getVideoModels, videoPricePerSecond, type VideoJob, type VideoModel, type VideoStatus } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -110,6 +111,8 @@ function VideoPage() {
   const [submitting, setSubmitting] = useState(false);
   const [videos, setVideos] = useState<SavedVideo[]>([]);
   const [now, setNow] = useState(Date.now());
+  // clips picked for the sequence builder, in the order they were picked
+  const [picked, setPicked] = useState<string[]>([]);
   const videosRef = useRef<SavedVideo[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -143,6 +146,21 @@ function VideoPage() {
   const estimate = pps != null && duration ? pps * duration : null;
   const totalSpent = videos.reduce((s, v) => s + (typeof v.cost === "number" ? v.cost : 0), 0);
   const anyActive = videos.some((v) => ACTIVE.includes(v.status));
+
+  const isUsable = (v: SavedVideo) => v.status === "completed" && !!v.url && !(v.expiresAt != null && v.expiresAt * 1000 < now);
+  const togglePick = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  useEffect(() => { setPicked((p) => p.filter((id) => videos.some((v) => v.id === id))); }, [videos]);
+  const seqClips: SeqClip[] = picked.flatMap((id) => {
+    const v = videos.find((x) => x.id === id);
+    return v && v.url ? [{ id: v.id, title: v.prompt || (v.withImage ? "סרטון מתמונה" : "סרטון"), url: v.url, seconds: v.duration }] : [];
+  });
+  const moveClip = (i: number, dir: -1 | 1) => setPicked((p) => {
+    const j = i + dir;
+    if (j < 0 || j >= p.length) return p;
+    const n = [...p];
+    [n[i], n[j]] = [n[j]!, n[i]!];
+    return n;
+  });
 
   const update = (id: string, patch: Partial<SavedVideo>) => {
     setVideos((p) => {
@@ -305,6 +323,10 @@ function VideoPage() {
             </div>
           </section>
 
+          {picked.length > 0 && (
+            <SequenceBuilder clips={seqClips} onMove={moveClip} onRemove={(id) => setPicked((p) => p.filter((x) => x !== id))} onClear={() => setPicked([])} />
+          )}
+
           {/* ---------- My videos ---------- */}
           <section className="rounded-xl border border-border bg-card p-4">
             <div className="flex items-center gap-2">
@@ -321,6 +343,11 @@ function VideoPage() {
                       <video src={v.url} controls preload="metadata" className="mb-2 w-full rounded-lg bg-black" />
                     )}
                     <div className="flex items-start gap-2">
+                      {isUsable(v) && (
+                        <label className="grid size-11 shrink-0 cursor-pointer place-items-center" title="הוסף לרצף">
+                          <input type="checkbox" checked={picked.includes(v.id)} onChange={() => togglePick(v.id)} aria-label="הוסף לרצף" className="size-5 accent-primary" />
+                        </label>
+                      )}
                       <div className="min-w-0 flex-1">
                         <div className="line-clamp-2 text-sm">{v.prompt || (v.withImage ? "סרטון מתמונה" : "—")}</div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
@@ -358,7 +385,7 @@ function VideoPage() {
               })}
             </ul>
             {videos.some((v) => v.status === "completed") && (
-              <p className="mt-2 text-xs text-muted-foreground">קישורי הסרטונים זמניים — הורד סרטון שאתה רוצה לשמור.</p>
+              <p className="mt-2 text-xs text-muted-foreground">קישורי הסרטונים זמניים — הורד סרטון שאתה רוצה לשמור. סמן כמה סרטונים (✓) כדי לחבר אותם לסרט אחד.</p>
             )}
           </section>
         </div>
