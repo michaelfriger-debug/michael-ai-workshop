@@ -927,3 +927,8 @@ export interface TActBot { id: string; name: string; role: string; web: boolean;
 export async function getActivity(since = 0): Promise<{ act: TActEntry[]; now: number; bots: TActBot[] }> {
   return json(`${TM}/activity?since=${since}`, { cache: "no-store" }, { retries: 0 });
 }
+
+export interface TIssue { id: string; at: number; bot: string; gid: string; title: string; sev: "low" | "medium" | "high"; page: string; device: string; steps: string; expected: string; actual: string; prompt: string; img: string; st: "new" | "done" | "ignored" }
+export async function getIssues(): Promise<TIssue[]> { const r = await json<{ issues: TIssue[] }>(`${TM}/issues`, { cache: "no-store" }, { retries: 0 }); return r.issues; }
+export async function setIssueStatus(id: string, st: TIssue["st"]): Promise<void> { await request(`${TM}/issues/${enc(id)}`, jsonBody("PATCH", { st })); }
+export async function deleteIssue(id: string): Promise<void> { await request(`${TM}/issues/${enc(id)}`, { method: "DELETE" }); }
