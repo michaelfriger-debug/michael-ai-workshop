@@ -7,6 +7,7 @@ import { useApi } from "@/lib/useApi";
 import { cn } from "@/lib/utils";
 import { StatusDot } from "./StatusDot";
 import { ChatActions } from "./ChatActions";
+import { WorkspaceActions } from "./WorkspaceActions";
 import { CreditsBadge } from "./CreditsBadge";
 
 /** Each agent has its own cloud browser (noVNC behind Caddy basic auth, same origin). */
@@ -82,7 +83,9 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
   const path = useRouterState({ select: (s) => s.location.pathname });
   const is = (p: string) => path === p || path.startsWith(p + "/");
   const agents = useApi(getAgents, [], []);
-  const workspaces = useApi(getWorkspaceList, [path], []);
+  const [wsTick, setWsTick] = useState(0);
+  const [wsMenuFor, setWsMenuFor] = useState<string | null>(null);
+  const workspaces = useApi(getWorkspaceList, [path, wsTick], []);
   const mockChats = useApi(getMockChats, [], []);
   const localChats = useLocalChats();
   const localIds = new Set(localChats.map((c) => c.id));
@@ -195,11 +198,24 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
         })}
 
         <Label>סביבות עבודה</Label>
-        {workspaces.map((w) => (
-          <Link key={w.id} to="/w/$workspaceId" params={{ workspaceId: w.id }} onClick={onNavigate} className={cn(item, is(`/w/${w.id}`) && active)}>
-            <Folder className="size-4" /> {w.name}
-          </Link>
-        ))}
+        {workspaces.map((w) => {
+          const wsMenuOpen = wsMenuFor === w.id;
+          return (
+            <div key={w.id} className={cn("group flex items-center rounded-lg transition-colors hover:bg-sidebar-accent", is(`/w/${w.id}`) && active)}>
+              <Link to="/w/$workspaceId" params={{ workspaceId: w.id }} onClick={onNavigate} className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-lg px-3 text-[15px]">
+                <Folder className="size-4 shrink-0" /> <span className="min-w-0 flex-1 truncate">{w.name}</span>
+              </Link>
+              <WorkspaceActions
+                id={w.id}
+                name={w.name}
+                open={wsMenuOpen}
+                onOpenChange={(o) => setWsMenuFor(o ? w.id : null)}
+                onDeleted={() => setWsTick((t) => t + 1)}
+                className={cn(!wsMenuOpen && "md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100")}
+              />
+            </div>
+          );
+        })}
         <Link to="/w/new" onClick={onNavigate} className={cn(item, "text-muted-foreground")}>
           <Plus className="size-4" /> סביבה חדשה
         </Link>
