@@ -721,3 +721,13 @@ export async function getManagerRuns(id?: string): Promise<{ text: string }> {
   if (isMockMode()) return mockDelay({ text: "דמו: אין היסטוריית הרצות במצב Lovable" }, 50);
   return json(`/api/manager/runs${id ? `?id=${enc(id)}` : ""}`, { cache: "no-store" }, { retries: 0 });
 }
+
+// ---------- Chat sync between devices (via /api/sync/*) ----------
+export interface SyncPullResult { chats: unknown[]; deleted: Record<string, number>; need: string[] }
+/** Sends what this device has (id -> updatedAt) and its deletions; the server answers with newer chats, deletions, and which ids it needs from us. */
+export async function syncPull(known: Record<string, number>, deleted: Record<string, number>): Promise<SyncPullResult> {
+  return json("/api/sync/pull", postJson({ known, deleted }), { retries: 0 });
+}
+export async function syncPushChat(chat: { id: string }): Promise<void> {
+  await request(`/api/sync/chats/${enc(chat.id)}`, { ...postJson(chat), method: "PUT" }, { retries: 0, timeoutMs: 120_000 });
+}
