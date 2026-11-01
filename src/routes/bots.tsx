@@ -60,8 +60,8 @@ function BotsPage() {
 
   const start = async () => {
     const b = Number(budget);
-    if (brief.trim().length < 10) return toast.error("תאר את הפרויקט במשפט או שניים");
-    if (!(b > 0)) return toast.error("הגדר תקרת עלות");
+    if (brief.trim().length < 10) { toast.error("תאר את הפרויקט במשפט או שניים"); return; }
+    if (!(b > 0)) { toast.error("הגדר תקרת עלות"); return; }
     if (!window.confirm(`להפעיל את המנהל?\nעד ${maxBots} בוטים, תקרת עלות ${usd(b)}.`)) return;
     setStarting(true);
     try {

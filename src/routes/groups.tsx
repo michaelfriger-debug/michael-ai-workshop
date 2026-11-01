@@ -22,7 +22,7 @@ const LOOKS = [
   { c: "#3b82f6", head: 1, eyes: 2, acc: 4 },
   { c: "#22c55e", head: 2, eyes: 0, acc: 0 },
 ];
-const lookOf = (i: number) => LOOKS[((i % LOOKS.length) + LOOKS.length) % LOOKS.length];
+const lookOf = (i: number) => LOOKS[((i % LOOKS.length) + LOOKS.length) % LOOKS.length]!;
 
 function Art({ look }: { look: number }) {
   const L = lookOf(look);
@@ -113,7 +113,7 @@ function TeamPage() {
   const loose = bots.filter((b) => !grouped.has(b.id));
 
   if (view.k === "bot")
-    return <ChatScreen id={view.id} gid={view.gid} onBack={() => { setView(view.gid ? { k: "group", id: view.gid } : { k: "list" }); void refresh(); }} onChanged={refresh} />;
+    return <ChatScreen id={view.id} {...(view.gid !== undefined ? { gid: view.gid } : {})} onBack={() => { setView(view.gid ? { k: "group", id: view.gid } : { k: "list" }); void refresh(); }} onChanged={refresh} />;
   if (view.k === "group") {
     const g = groups.find((x) => x.id === view.id);
     if (!g) return <div className="p-6 text-sm text-muted-foreground">הקבוצה לא נמצאה. <button className="underline" onClick={() => setView({ k: "list" })}>חזרה</button></div>;
@@ -198,9 +198,9 @@ function AddSheet({ bots, groups, onClose, onDone }: { bots: TBot[]; groups: TGr
   const toggle = (id: string) => setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
 
   const save = async () => {
-    if (!name.trim()) return toast.error("חסר שם");
-    if (tab === "group" && sel.length === 0) return toast.error("בחר לפחות בוט אחד");
-    if (tab === "bot" && grp === "__new" && !newGrp.trim()) return toast.error("בחר קבוצה או תן שם לקבוצה חדשה");
+    if (!name.trim()) { toast.error("חסר שם"); return; }
+    if (tab === "group" && sel.length === 0) { toast.error("בחר לפחות בוט אחד"); return; }
+    if (tab === "bot" && grp === "__new" && !newGrp.trim()) { toast.error("בחר קבוצה או תן שם לקבוצה חדשה"); return; }
     setSaving(true);
     try {
       if (tab === "bot") await createTeamBot({ name: name.trim(), role: role.trim(), web, look, ...(grp === "__new" ? { groupName: newGrp.trim() } : { groupId: grp }) });
@@ -326,7 +326,7 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string; 
       </div>
       {edit && <EditPanel bot={bot} onSaved={() => { void load(); onChanged(); }} onDeleted={() => { onChanged(); onBack(); }} />}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <BrowserPanel items={bot.chat.map((m) => ({ who: bot.name, t: m.t, img: m.img, at: m.at }))} candidates={[{ id: bot.id, name: bot.name }]} />
+        <BrowserPanel items={bot.chat.map((m) => ({ who: bot.name, t: m.t, at: m.at, ...(m.img ? { img: m.img } : {}) }))} candidates={[{ id: bot.id, name: bot.name }]} />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-3 py-3">
         {bot.chat.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">אין הודעות עדיין. כתוב משימה ראשונה.</p>}
@@ -454,8 +454,8 @@ function GroupScreen({ g, bots, onBack, onOpen, onChat, onChanged }: { g: TGroup
           <MessagesSquare className="size-4" /> צ׳אט הקבוצה
         </button>
         {members[0] && (
-          <button onClick={() => onOpen(members[0].id)} className="mb-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-border text-sm">
-            צ׳אט פרטי עם המנהל: {members[0].name}
+          <button onClick={() => onOpen(members[0]!.id)} className="mb-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-border text-sm">
+            צ׳אט פרטי עם המנהל: {members[0]!.name}
           </button>
         )}
         <div className="mb-1 text-xs font-medium text-muted-foreground">חברי הקבוצה</div>
@@ -546,7 +546,7 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
         </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <BrowserPanel items={chat.map((m) => ({ who: m.who, t: m.t, img: m.img, at: m.at }))} candidates={members.map((m) => ({ id: m.id, name: m.name }))} />
+        <BrowserPanel items={chat.map((m) => ({ t: m.t, at: m.at, ...(m.who ? { who: m.who } : {}), ...(m.img ? { img: m.img } : {}) }))} candidates={members.map((m) => ({ id: m.id, name: m.name }))} />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-3 py-3">
         {!data && <div className="flex justify-center p-8"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>}
@@ -667,7 +667,7 @@ function GoBar({ id, onGo }: { id: string; onGo: () => void }) {
   const [url, setUrl] = useState("https://");
   const [busy, setBusy] = useState(false);
   const go = async () => {
-    if (busy || !/^https?:\/\/\S+/.test(url.trim())) return toast.error("כתובת לא תקינה");
+    if (busy || !/^https?:\/\/\S+/.test(url.trim())) { toast.error("כתובת לא תקינה"); return; }
     setBusy(true);
     try { await liveInput(id, { type: "goto", url: url.trim() }); onGo(); }
     catch (e) { toast.error(e instanceof Error ? e.message : "הפתיחה נכשלה"); }

@@ -108,15 +108,15 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
   const qn = query.trim().toLowerCase();
   type ChatRow = { id: string; title: string; snippet?: string | undefined; locked?: boolean | undefined };
   const allChats: ChatRow[] = [
-    ...localChats.map((c) => {
-      if (!qn || c.title.toLowerCase().includes(qn)) return { id: c.id, title: c.title, locked: c.locked };
+    ...localChats.flatMap<ChatRow>((c) => {
+      if (!qn || c.title.toLowerCase().includes(qn)) return [{ id: c.id, title: c.title, locked: c.locked }];
       const hit = c.messages.find((m) => m.content?.toLowerCase().includes(qn));
-      if (!hit) return null;
+      if (!hit) return [];
       const i = hit.content.toLowerCase().indexOf(qn);
       const from = Math.max(0, i - 25);
       const snippet = (from > 0 ? "…" : "") + hit.content.slice(from, i + qn.length + 35).replace(/\s+/g, " ") + "…";
-      return { id: c.id, title: c.title, snippet, locked: c.locked };
-    }).filter((x): x is ChatRow => x !== null),
+      return [{ id: c.id, title: c.title, snippet, locked: c.locked }];
+    }),
     ...mockChats.filter((c) => !qn || c.title.toLowerCase().includes(qn)).map((c) => ({ id: c.id, title: c.title })),
   ];
   const chats = allChats;

@@ -76,9 +76,9 @@ function ManagerPage() {
     const schedule = (form.preset === "custom" ? form.custom : form.preset).trim();
     const name = form.name.trim();
     const prompt = form.prompt.trim();
-    if (!name) return toast.error("חסר שם למשימה");
-    if (!schedule) return toast.error("חסר לוח זמנים");
-    if (!prompt) return toast.error("חסר תיאור של המשימה");
+    if (!name) { toast.error("חסר שם למשימה"); return; }
+    if (!schedule) { toast.error("חסר לוח זמנים"); return; }
+    if (!prompt) { toast.error("חסר תיאור של המשימה"); return; }
     setBusy("new");
     try {
       if (form.id) await editManagerJob(form.id, { name, schedule, prompt, deliver: form.deliver });
