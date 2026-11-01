@@ -337,8 +337,8 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string; 
                 <div className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{m.t} · {fmt(m.at)}</div>
               </div>
             ) : (
-              <div key={i} className={cn("max-w-[85%] whitespace-pre-wrap rounded-2xl px-3 py-2 text-[15px] leading-relaxed", m.w === "me" ? "self-start bg-primary text-primary-foreground" : "self-end bg-muted")}>
-                {m.t}
+              <div key={i} className={cn("max-w-[88%] break-words rounded-2xl px-3 py-2 text-sm leading-relaxed", m.w === "me" ? "self-start bg-primary text-primary-foreground" : "self-end bg-muted")}>
+                {m.w === "me" ? <span className="whitespace-pre-wrap">{m.t}</span> : <Rich t={m.t} />}
                 <div className="mt-1 text-[10px] opacity-60">{fmt(m.at)}</div>
               </div>
             ),
@@ -589,15 +589,15 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
               </div>
             );
             if (m.w === "me") return (
-              <div key={i} className="max-w-[85%] self-start whitespace-pre-wrap rounded-2xl bg-primary px-3 py-2 text-[15px] leading-relaxed text-primary-foreground">
+              <div key={i} className="max-w-[88%] self-start whitespace-pre-wrap break-words rounded-2xl bg-primary px-3 py-2 text-sm leading-relaxed text-primary-foreground">
                 {m.t}<div className="mt-1 text-[10px] opacity-60">{fmt(m.at)}</div>
               </div>
             );
             return (
-              <div key={i} className="flex max-w-[92%] items-end gap-2 self-end">
-                <div className="min-w-0 whitespace-pre-wrap rounded-2xl bg-muted px-3 py-2 text-[15px] leading-relaxed">
+              <div key={i} className="flex max-w-[96%] items-end gap-2 self-end">
+                <div className="min-w-0 break-words rounded-2xl bg-muted px-3 py-2 text-sm leading-relaxed">
                   <div className="mb-0.5 text-xs font-medium text-muted-foreground">{m.who}</div>
-                  {m.t}<div className="mt-1 text-[10px] opacity-60">{fmt(m.at)}</div>
+                  <Rich t={m.t} /><div className="mt-1 text-[10px] opacity-60">{fmt(m.at)}</div>
                 </div>
                 {who ? <button onClick={() => onOpen(who.id)} className="shrink-0" aria-label={who.name}><Avatar look={who.look} size={32} /></button> : null}
               </div>
@@ -625,6 +625,20 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
   );
 }
 
+function Rich({ t }: { t: string }) {
+  const inline = (x: string) => x.split(/(\*\*[^*]+\*\*)/g).map((p, i) => (p.length > 4 && p.startsWith("**") && p.endsWith("**") ? <strong key={i}>{p.slice(2, -2)}</strong> : p.replace(/\*\*/g, "")));
+  return (
+    <>
+      {t.split("\n").map((ln, i) => {
+        const h = ln.replace(/^\s*#{1,6}\s+/, "");
+        const b = /^\s*[*-]\s+(.*)$/.exec(h);
+        if (b) return <div key={i} className="flex gap-1.5 ps-1"><span>•</span><span className="min-w-0 flex-1">{inline(b[1])}</span></div>;
+        return h.trim() ? <div key={i}>{inline(h)}</div> : <div key={i} className="h-1.5" />;
+      })}
+    </>
+  );
+}
+
 function BrowserPanel({ items, candidates }: { items: { who?: string; t: string; img?: string; at: number }[]; candidates: { id: string; name: string }[] }) {
   const shots = items.filter((m) => m.img);
   const last = shots[shots.length - 1];
@@ -632,7 +646,8 @@ function BrowserPanel({ items, candidates }: { items: { who?: string; t: string;
   const [live, setLive] = useState<{ active: boolean; url: string; busy: boolean } | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   const [big, setBig] = useState(false);
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
+  useEffect(() => { if (typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches) setOpen(true); }, []);
   const botId = chosen ?? candidates.find((c) => c.name === last?.who)?.id ?? candidates[0]?.id ?? "";
 
   useEffect(() => {
@@ -659,13 +674,21 @@ function BrowserPanel({ items, candidates }: { items: { who?: string; t: string;
         {live?.active && <span className="flex shrink-0 items-center gap-1 text-emerald-400"><span className="size-2 animate-pulse rounded-full bg-emerald-400" /> חי</span>}
         <button onClick={() => setOpen((v) => !v)} className="shrink-0 text-muted-foreground underline">{open ? "הסתר" : "הצג"}</button>
       </div>
-      {open && botId && live?.active && <LiveScreen id={botId} url={live.url} busy={live.busy} onClosed={() => setLive(null)} />}
+      {!open && cur?.img && (
+        <button onClick={() => setOpen(true)} className="flex w-full items-center gap-2 text-start" aria-label="הצג דפדפן">
+          <img src={teamShotUrl(cur.img)} alt="" className="h-9 w-12 shrink-0 rounded border border-border object-cover object-top" />
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{cur.t}</span>
+        </button>
+      )}
+      {open && (
+      <div className="max-h-[42dvh] overflow-y-auto overscroll-contain md:max-h-none">
+      {botId && live?.active && <LiveScreen id={botId} url={live.url} busy={live.busy} onClosed={() => setLive(null)} />}
       {open && !live?.active && (
         <>
           {cur?.img ? (
             <>
               <button onClick={() => setBig(true)} className="block w-full overflow-hidden rounded-lg border border-border bg-muted" aria-label="הגדל">
-                <img src={teamShotUrl(cur.img)} alt="הדפדפן של הבוט" className="max-h-[26vh] w-full object-contain object-top md:max-h-[55vh]" />
+                <img src={teamShotUrl(cur.img)} alt="הדפדפן של הבוט" className="max-h-[22vh] w-full object-contain object-top md:max-h-[55vh]" />
               </button>
               <div className="mt-1 truncate text-xs text-muted-foreground">{cur.t} · {fmt(cur.at)}</div>
               <div className="mt-2 flex gap-1.5 overflow-x-auto">
@@ -682,6 +705,8 @@ function BrowserPanel({ items, candidates }: { items: { who?: string; t: string;
           {botId && <GoBar id={botId} onGo={() => setLive({ active: true, url: "", busy: false })} />}
           <p className="mt-1 text-[11px] text-muted-foreground">הדפדפן נסגר לבד כ-10 דקות אחרי הפעולה האחרונה.</p>
         </>
+      )}
+      </div>
       )}
       {big && cur?.img && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-3" onClick={() => setBig(false)}>
