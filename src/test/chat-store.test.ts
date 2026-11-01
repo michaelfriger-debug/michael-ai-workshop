@@ -4,11 +4,12 @@ import { toLegacySchedule } from "@/lib/api";
 
 describe("legacy chat history", () => {
   beforeEach(() => localStorage.clear());
-  it("stores chats under michael-ai-chats-v2 as {id,title,messages,createdAt}", () => {
+  it("stores chats under michael-ai-chats-v2 as {id,title,messages,createdAt} (+updatedAt for device sync)", () => {
     const c = createLocalChat();
     saveLocalChat({ ...c, messages: [{ role: "user", content: "hi", createdAt: 1, model: "hermes-agent" }] });
     const stored = JSON.parse(localStorage.getItem(CHATS_KEY)!);
-    expect(Object.keys(stored[0]).sort()).toEqual(["createdAt", "id", "messages", "title"]);
+    expect(Object.keys(stored[0]).sort()).toEqual(["createdAt", "id", "messages", "title", "updatedAt"]);
+    expect(typeof stored[0].updatedAt).toBe("number");
     expect(stored[0].messages[0]).toEqual({ role: "user", content: "hi", createdAt: 1, model: "hermes-agent" });
   });
   it("titles like legacy autoTitle (34 chars + ...)", () => {

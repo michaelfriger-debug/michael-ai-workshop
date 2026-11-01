@@ -734,7 +734,8 @@ export interface SyncPullResult { chats: unknown[]; deleted: Record<string, numb
 export async function syncPull(known: Record<string, number>, deleted: Record<string, number>): Promise<SyncPullResult> {
   return json("/api/sync/pull", postJson({ known, deleted }), { retries: 0 });
 }
-export async function syncPushChat(chat: { id: string }): Promise<void> {
+/** Sends the full chat; the server stores it for other devices. */
+export async function syncPushChat(chat: { id: string; title?: string | undefined; messages?: unknown[] | undefined; createdAt?: number | undefined; locked?: boolean | undefined; updatedAt?: number | undefined }): Promise<void> {
   await request(`/api/sync/chats/${enc(chat.id)}`, { ...postJson(chat), method: "PUT" }, { retries: 0, timeoutMs: 120_000 });
 }
 
@@ -906,6 +907,17 @@ export async function getTeamGroup(id: string): Promise<TGroupFull> { return jso
 export async function chatTeamGroup(id: string, text: string): Promise<{ to: string }> { return json(`${TM}/groups/${enc(id)}/chat`, postJson({ text }), { retries: 0 }); }
 /** Screenshot taken by a bot in the cloud browser (event entries carry `img`). */
 export const teamShotUrl = (id: string): string => `${TM}/shots/${id}.jpg`;
+
+// ---------- team activity feed (everything the bots do, for polling) ----------
+/** A bot as it appears in the activity feed strip. */
+export interface TActBot { id: string; name: string; look: number; status: TeamStatus; live?: boolean; task?: string; cost: number }
+/** One entry: k="me" = received a message, k="bot" = answered, k="ev" = event/action (may carry a screenshot id in `img`). */
+export interface TActEntry { at: number; id: string; k: "me" | "bot" | "ev"; t: string; who: string; img?: string | null }
+/** Incremental feed: everything that happened after `since` (ms epoch). Poll with the last seen `at`. */
+export async function getActivity(since: number): Promise<{ bots: TActBot[]; act: TActEntry[] }> {
+  if (isMockMode()) return { bots: [], act: [] };
+  return json(`${TM}/activity?since=${Math.floor(since)}`, { cache: "no-store" }, { retries: 0 });
+}
 
 // ---------- live cloud browser of a bot (screenshots refreshed + remote control) ----------
 export interface TLiveInfo { active: boolean; url: string; busy: boolean }
