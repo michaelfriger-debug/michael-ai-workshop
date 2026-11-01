@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Bot, Clapperboard, Feather, Folder, Plus, Search, Settings, X } from "lucide-react";
-import { getAgents, getMockChats, getWorkspaceList } from "@/lib/api";
+import { Bell, Bot, Clapperboard, Feather, Folder, Plus, Search, Settings, X } from "lucide-react";
+import { getAgents, getMockChats, getNotifications, getWorkspaceList } from "@/lib/api";
 import { useLocalChats } from "@/lib/chatStore";
 import { useApi } from "@/lib/useApi";
 import { cn } from "@/lib/utils";
@@ -86,6 +86,17 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
   const mockChats = useApi(getMockChats, [], []);
   const localChats = useLocalChats();
   const localIds = new Set(localChats.map((c) => c.id));
+  // ---------- Unread notifications badge (refreshes every minute and when the list changes) ----------
+  const [unread, setUnread] = useState(0);
+  useEffect(() => {
+    const load = () => { getNotifications().then((r) => setUnread(r.unread)).catch(() => {}); };
+    load();
+    const t = setInterval(load, 60_000);
+    window.addEventListener("michael-ai-notifications", load);
+    window.addEventListener("focus", load);
+    return () => { clearInterval(t); window.removeEventListener("michael-ai-notifications", load); window.removeEventListener("focus", load); };
+  }, [path]);
+
   // ---------- Chat search (titles + message text) ----------
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -143,6 +154,15 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
         <Link to="/" onClick={onNavigate} aria-label="חזרה למסך הבית" title="חזרה למסך הבית" className="-m-1 flex min-h-11 flex-1 items-center gap-3 rounded-lg p-1 hover:bg-sidebar-accent">
           <div className="grid size-9 place-items-center rounded-lg bg-user-bubble font-bold text-user-bubble-foreground">M</div>
           <span className="text-lg font-bold">Michael AI</span>
+        </Link>
+        <Link to="/notifications" onClick={onNavigate} aria-label={unread ? `התראות, ${unread} חדשות` : "התראות"} title="התראות"
+          className={cn("relative grid size-11 shrink-0 place-items-center rounded-lg hover:bg-sidebar-accent", is("/notifications") && "bg-sidebar-accent")}>
+          <Bell className="size-5" />
+          {unread > 0 && (
+            <span className="absolute top-1 left-1 grid min-w-5 place-items-center rounded-full bg-red-500 px-1 text-[11px] font-bold leading-5 text-white">
+              {unread > 9 ? "9+" : unread}
+            </span>
+          )}
         </Link>
         {onClose && (
           <button aria-label="סגור תפריט" onClick={onClose} className="grid size-11 place-items-center rounded-lg hover:bg-sidebar-accent">
