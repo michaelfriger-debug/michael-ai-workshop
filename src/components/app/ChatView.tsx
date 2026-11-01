@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
-import { AlertCircle, ArrowUp, Check, ChevronDown, Copy, FileText, Globe, Image as ImageIcon, Mic, MonitorPlay, Languages, Paperclip, Pencil, RefreshCw, Square, Star, X, Zap } from "lucide-react";
+import { AlertCircle, ArrowUp, Camera, Check, ChevronDown, Copy, FileText, Globe, Image as ImageIcon, Mic, MonitorPlay, Languages, Paperclip, Pencil, RefreshCw, Square, Star, X, Zap } from "lucide-react";
+import { CameraSheet } from "@/components/app/CameraSheet";
 import type { Attachment, Message } from "@/mocks/data";
 import { toast } from "sonner";
 import { useNavigate } from "@tanstack/react-router";
@@ -719,6 +720,23 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   };
   useEffect(() => () => { recRef.current?.stop(); }, []);
 
+  // Camera: take a photo, attach it and send with the chosen question
+  const [camera, setCamera] = useState(false);
+  const [autoSend, setAutoSend] = useState(false);
+  const onCapture = async (file: File, prompt: string) => {
+    setCamera(false);
+    if (!prompt) { await onFiles([file]); toast.success("התמונה צורפה. כתוב הודעה ושלח"); return; }
+    setText(prompt);
+    await onFiles([file]);
+    setAutoSend(true);
+  };
+  useEffect(() => {
+    if (!autoSend || uploading) return;
+    setAutoSend(false);
+    if (pending.length && !thinking) send();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoSend, uploading, pending]);
+
   const send = () => {
     if (listening) recRef.current?.stop();
     const t = text.trim();
@@ -828,6 +846,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
 
   return (
     <>
+      {camera && <CameraSheet onClose={() => setCamera(false)} onCapture={(f, p) => { void onCapture(f, p); }} />}
       <PageHeader title={<span className="block max-w-[38vw] truncate sm:max-w-md" title={typeof (liveTitle ?? title) === "string" ? String(liveTitle ?? title) : undefined}>{liveTitle ?? title}</span>}>
         <div className="flex items-center gap-1">
           <ModelSelector value={model} onChange={setModel} />
@@ -936,6 +955,10 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
             />
             {/* Tools row under the text */}
             <div className="flex items-center gap-1">
+              {isLocal && (
+                <button aria-label="מצלמה" title="צלם (ושאל)" disabled={uploading || thinking} onClick={() => setCamera(true)}
+                  className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent disabled:opacity-50"><Camera className="size-5" /></button>
+              )}
               <button aria-label="צרף קובץ" disabled={uploading || thinking} onClick={() => fileRef.current?.click()} className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent disabled:opacity-50"><Paperclip className="size-5" /></button>
               {!text.trim() && (
                 <button aria-label="תבניות פרומפט" title="תבניות פרומפט (או הקלד / בתיבה)" onClick={() => { setText("/"); taRef.current?.focus(); }}
