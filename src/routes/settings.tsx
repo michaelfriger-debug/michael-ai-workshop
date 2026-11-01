@@ -9,6 +9,7 @@ import { Btn, Card, Row, Toggle } from "@/components/app/ui";
 import { useCredits, fmtUsd, creditsColor } from "@/components/app/CreditsBadge";
 import { disablePush, enablePush, getAgents, getSettings, isPushEnabled, pushSupported, sendTestPush, type SettingsData } from "@/lib/api";
 import { deleteAllLocalChats, setStoredModel, useLocalChats } from "@/lib/chatStore";
+import { getLastSync, syncNow } from "@/lib/chatSync";
 import { useApi } from "@/lib/useApi";
 import { useEffect } from "react";
 
@@ -83,6 +84,19 @@ function PushCard() {
 
 function ChatsCard() {
   const chats = useLocalChats();
+  const [syncing, setSyncing] = useState(false);
+  const [lastSync, setLastSync] = useState(0);
+  useEffect(() => { setLastSync(getLastSync()); }, []);
+  const sync = async () => {
+    setSyncing(true);
+    try {
+      const r = await syncNow();
+      setLastSync(getLastSync());
+      toast.success(r.pulled || r.pushed ? `סונכרן: ${r.pulled} התקבלו, ${r.pushed} נשלחו` : "הכול מסונכרן");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "הסנכרון נכשל");
+    } finally { setSyncing(false); }
+  };
   const lockedCount = chats.filter((c) => c.locked).length;
   const deletable = chats.length - lockedCount;
   const deleteAll = () => {
@@ -100,6 +114,8 @@ function ChatsCard() {
     <Card title="שיחות">
       <Row meta={`${chats.length}`}>שיחות שמורות בדפדפן</Row>
       <Row meta={`${lockedCount}`}>שיחות נעולות</Row>
+      <Row meta={lastSync ? new Date(lastSync).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" }) : "עדיין לא"}>סנכרון אחרון בין מכשירים</Row>
+      <Btn className="mt-3" onClick={() => { void sync(); }}>{syncing ? "מסנכרן…" : "סנכרן עכשיו"}</Btn>
       <Btn className="mt-3 text-destructive" onClick={deleteAll}>מחק את כל השיחות</Btn>
     </Card>
   );
