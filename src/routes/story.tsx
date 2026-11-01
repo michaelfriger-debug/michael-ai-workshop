@@ -34,12 +34,12 @@ type Story = {
   duration: number | null; aspect: string | null; resolution: string | null;
   audio: boolean; continuity: boolean; mode: "auto" | "step"; cap: string;
   scenes: Scene[]; phase: "idle" | "running" | "paused"; extraSpent: number;
-  startImage: string; endImage: string;
+  startImage: string; endImage: string; charImage: string;
   narrate: boolean; subs: boolean; voice: string; musicId: string; musicName: string; musicVol: number; clipVol: number;
 };
 const EMPTY: Story = {
   text: "", count: 4, modelId: "", duration: null, aspect: null, resolution: null,
-  audio: false, continuity: true, mode: "step", cap: "", scenes: [], phase: "idle", extraSpent: 0, startImage: "", endImage: "",
+  audio: false, continuity: true, mode: "step", cap: "", scenes: [], phase: "idle", extraSpent: 0, startImage: "", endImage: "", charImage: "",
   narrate: true, subs: true, voice: "he-IL-AvriNeural", musicId: "", musicName: "", musicVol: 30, clipVol: 40,
 };
 function load(): Story {
@@ -155,7 +155,7 @@ function StoryPage() {
     if (started && !window.confirm("לפרק מחדש? הסצנות הקיימות יוחלפו (סרטונים שכבר נוצרו יישארו בדף הסרטונים).")) return;
     setPlanning(true);
     try {
-      const prompts = await planStoryScenes(text, Math.max(2, Math.min(12, st.count)), st.duration, { start: !!st.startImage, end: !!st.endImage });
+      const prompts = await planStoryScenes(text, Math.max(2, Math.min(12, st.count)), st.duration, { start: !!st.startImage, end: !!st.endImage, char: !!st.charImage });
       framesRef.current = {};
       const fresh = prompts.map((p) => ({ id: uid(), prompt: p, status: "idle" as const }));
       patch({ scenes: fresh, phase: "idle", extraSpent: 0 });
@@ -191,7 +191,7 @@ function StoryPage() {
       try {
         let frame: string | undefined;
         if (i === 0 && st.startImage && canFrame) frame = st.startImage;
-        else if (st.continuity && canFrame && prev) {
+        else if (st.continuity && !st.charImage && canFrame && prev) {
           frame = framesRef.current[prev.id];
           if (!frame && prev.jobId) {
             try { frame = await getVideoLastFrame(prev.jobId); framesRef.current[prev.id] = frame; }
@@ -210,6 +210,10 @@ function StoryPage() {
                 ...(frame ? [{ type: "image_url" as const, image_url: { url: frame }, frame_type: "first_frame" as const }] : []),
                 ...(isLast && st.endImage && canLast ? [{ type: "image_url" as const, image_url: { url: st.endImage }, frame_type: "last_frame" as const }] : []),
               ] }
+            : {}),
+          // a character reference only works without frame images (the API ignores references when frames are sent)
+          ...(st.charImage && !frame && !(isLast && st.endImage && canLast)
+            ? { input_references: [{ type: "image_url" as const, image_url: { url: st.charImage } }] }
             : {}),
         });
         patchScene(sc.id, { status: "generating", jobId: job.id, startedAt: Date.now(), error: undefined, url: undefined, cost: undefined });
@@ -243,7 +247,7 @@ function StoryPage() {
             // grab the last frame early so the next scene can start right away
             const cur = stRef.current;
             const idx = cur.scenes.findIndex((x) => x.id === sc.id);
-            if (cur.continuity && idx >= 0 && idx < cur.scenes.length - 1 && !framesRef.current[sc.id]) {
+            if (cur.continuity && !cur.charImage && idx >= 0 && idx < cur.scenes.length - 1 && !framesRef.current[sc.id]) {
               getVideoLastFrame(sc.jobId!).then((f) => { framesRef.current[sc.id] = f; }).catch(() => { /* retried on demand */ });
             }
           } else if (j.status === "failed" || j.status === "cancelled" || j.status === "expired") {
@@ -405,10 +409,11 @@ function StoryPage() {
               </button>
             </div>
 
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {([
                 { key: "startImage", title: "תמונת פתיחה (לא חובה)", ok: canFrame, note: "המודל לא תומך בתמונת פתיחה" },
                 { key: "endImage", title: "תמונת סיום (לא חובה)", ok: canLast, note: "המודל לא תומך בתמונת סיום" },
+                { key: "charImage", title: "דמות קבועה (לא חובה)", ok: true, note: "" },
               ] as const).map((b) => {
                 const val = st[b.key];
                 return (
@@ -461,10 +466,16 @@ function StoryPage() {
                 </label>
               )}
               <label className={cn("flex min-h-11 items-center gap-2 text-sm", !canFrame && "opacity-50")}>
-                <input type="checkbox" checked={st.continuity && canFrame} disabled={!canFrame || started} onChange={(e) => patch({ continuity: e.target.checked })} className="size-4" />
+                <input type="checkbox" checked={st.continuity && canFrame && !st.charImage} disabled={!canFrame || started || !!st.charImage} onChange={(e) => patch({ continuity: e.target.checked })} className="size-4" />
                 המשכיות: הפריים האחרון של סצנה הופך לפריים הראשון של הבאה
                 {!canFrame && <span className="text-xs text-muted-foreground">(המודל לא תומך)</span>}
+                {st.charImage && <span className="text-xs text-muted-foreground">(כבוי כשיש דמות קבועה)</span>}
               </label>
+              {st.charImage && (
+                <p className="text-xs text-muted-foreground">
+                  הדמות נשלחת כהפניה בכל סצנה. המודל מקבל או פריימים או הפניה, לכן בסצנה עם תמונת פתיחה או סיום ההפניה לא נשלחת. לא כל מודל תומך בהפניות, ואם הסצנה נכשלת עם שגיאה, נסה מודל אחר.
+                </p>
+              )}
             </div>
 
             <div className="mt-2 text-sm text-muted-foreground">
