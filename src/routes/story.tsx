@@ -35,12 +35,12 @@ type Story = {
   audio: boolean; continuity: boolean; mode: "auto" | "step"; cap: string;
   scenes: Scene[]; phase: "idle" | "running" | "paused"; extraSpent: number;
   startImage: string; endImage: string;
-  narrate: boolean; voice: string; musicId: string; musicName: string; musicVol: number; clipVol: number;
+  narrate: boolean; subs: boolean; voice: string; musicId: string; musicName: string; musicVol: number; clipVol: number;
 };
 const EMPTY: Story = {
   text: "", count: 4, modelId: "", duration: null, aspect: null, resolution: null,
   audio: false, continuity: true, mode: "step", cap: "", scenes: [], phase: "idle", extraSpent: 0, startImage: "", endImage: "",
-  narrate: true, voice: "he-IL-AvriNeural", musicId: "", musicName: "", musicVol: 30, clipVol: 40,
+  narrate: true, subs: true, voice: "he-IL-AvriNeural", musicId: "", musicName: "", musicVol: 30, clipVol: 40,
 };
 function load(): Story {
   try {
@@ -352,13 +352,13 @@ function StoryPage() {
   const makeMovie = async () => {
     const clips = seqOrder.flatMap((id) => {
       const sc = st.scenes.find((x) => x.id === id);
-      return sc && sc.jobId && sc.url ? [{ id: sc.jobId, text: st.narrate ? (sc.narration ?? "").trim() : "" }] : [];
+      return sc && sc.jobId && sc.url ? [{ id: sc.jobId, text: (st.narrate || st.subs) ? (sc.narration ?? "").trim() : "", speak: st.narrate }] : [];
     });
     if (!clips.length) return;
-    if (!clips.some((c) => c.text) && !st.musicId) { toast.error("כתוב קריינות לפחות לסצנה אחת, או הוסף מוזיקה"); return; }
+    if (!clips.some((c) => c.text) && !st.musicId) { toast.error("כתוב קריינות לפחות לסצנה אחת (עם קריינות או כתוביות מסומנות), או הוסף מוזיקה"); return; }
     setRender({ status: "working", step: "starting" });
     try {
-      const r = await startStoryRender({ clips, voice: st.voice, ...(st.musicId ? { musicId: st.musicId } : {}), musicVolume: st.musicVol, clipVolume: st.clipVol });
+      const r = await startStoryRender({ clips, voice: st.voice, subs: st.subs, ...(st.musicId ? { musicId: st.musicId } : {}), musicVolume: st.musicVol, clipVolume: st.clipVol });
       for (;;) {
         await new Promise((res) => setTimeout(res, 3000));
         if (!aliveRef.current) return;
@@ -613,6 +613,10 @@ function StoryPage() {
               <label className="mt-3 flex min-h-11 items-center gap-2 text-sm">
                 <input type="checkbox" checked={st.narrate} onChange={(e) => patch({ narrate: e.target.checked })} className="size-4" />
                 קריינות בעברית
+              </label>
+              <label className="flex min-h-11 items-center gap-2 text-sm">
+                <input type="checkbox" checked={st.subs} onChange={(e) => patch({ subs: e.target.checked })} className="size-4" />
+                כתוביות בעברית (מהטקסט של הקריינות, נצרבות בסרט)
               </label>
               {st.narrate && (
                 <div className="flex flex-wrap items-center gap-2">
