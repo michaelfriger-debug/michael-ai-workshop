@@ -826,3 +826,25 @@ export async function startStoryRender(body: {
   if (isMockMode()) throw new ApiError("הפקת סרט עם קריינות עובדת רק באתר האמיתי");
   return json("/api/story-render", postJson(body), { retries: 0 });
 }
+
+// ---------- Agent memory files (via /api/mem-files) ----------
+export type MemAgent = "hermes" | "openclaw";
+export interface MemFile { key: string; label: string; limit: number; exists: boolean; text: string; versions: string[] }
+export async function getMemFiles(agent: MemAgent): Promise<MemFile[]> {
+  if (isMockMode()) {
+    return mockDelay([
+      { key: "user", label: "עליי", limit: agent === "hermes" ? 1375 : 0, exists: true, text: "מיכאל, מפתח בפתח תקווה. מדבר עברית.\nמעדיף תשובות קצרות וצעד אחרי צעד.", versions: [] },
+      { key: "memory", label: "זיכרון", limit: agent === "hermes" ? 2200 : 0, exists: false, text: "", versions: [] },
+      { key: "soul", label: "אישיות", limit: 0, exists: true, text: "ענה בעברית, בקצרה.", versions: [] },
+    ], 50);
+  }
+  return (await json<{ files: MemFile[] }>(`/api/mem-files?agent=${enc(agent)}`, { cache: "no-store" }, { retries: 0 })).files;
+}
+export async function saveMemFile(agent: MemAgent, key: string, text: string): Promise<void> {
+  if (isMockMode()) return;
+  await request("/api/mem-files", postJson({ agent, key, text }));
+}
+export async function restoreMemFile(agent: MemAgent, key: string, restore: string): Promise<void> {
+  if (isMockMode()) return;
+  await request("/api/mem-files", postJson({ agent, key, restore }));
+}
