@@ -674,6 +674,11 @@ export async function markNotificationsRead(id?: string): Promise<void> {
   if (isMockMode()) return;
   await request("/api/notifications/read", postJson(id ? { id } : {}));
 }
+/** Bulk edit: mark several notifications read/unread, or delete them. */
+export async function updateNotifications(ids: string[], action: "read" | "unread" | "delete"): Promise<void> {
+  if (isMockMode()) return;
+  await request("/api/notifications/update", postJson({ ids, action }));
+}
 export async function clearNotifications(): Promise<void> {
   if (isMockMode()) return;
   await request("/api/notifications/clear", postJson({}));
