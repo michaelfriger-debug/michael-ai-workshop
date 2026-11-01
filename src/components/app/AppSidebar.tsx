@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Bell, Bot, Brain, Building2, Clapperboard, Feather, Film, Folder, Lock, Network, Plus, Search, Settings, Users, X } from "lucide-react";
+import { Bell, Bot, Brain, Building2, Clapperboard, Feather, Film, Folder, Lock, Network, Plus, Search, Settings, X } from "lucide-react";
 import { getAgents, getMockChats, getNotifications, getWorkspaceList } from "@/lib/api";
 import { useActiveChats } from "@/lib/activeChats";
 import { useLocalChats } from "@/lib/chatStore";
@@ -108,15 +108,15 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
   const qn = query.trim().toLowerCase();
   type ChatRow = { id: string; title: string; snippet?: string | undefined; locked?: boolean | undefined };
   const allChats: ChatRow[] = [
-    ...localChats.flatMap<ChatRow>((c) => {
-      if (!qn || c.title.toLowerCase().includes(qn)) return [{ id: c.id, title: c.title, locked: c.locked }];
+    ...localChats.map((c) => {
+      if (!qn || c.title.toLowerCase().includes(qn)) return { id: c.id, title: c.title, locked: c.locked };
       const hit = c.messages.find((m) => m.content?.toLowerCase().includes(qn));
-      if (!hit) return [];
+      if (!hit) return null;
       const i = hit.content.toLowerCase().indexOf(qn);
       const from = Math.max(0, i - 25);
       const snippet = (from > 0 ? "…" : "") + hit.content.slice(from, i + qn.length + 35).replace(/\s+/g, " ") + "…";
-      return [{ id: c.id, title: c.title, snippet, locked: c.locked }];
-    }),
+      return { id: c.id, title: c.title, snippet, locked: c.locked };
+    }).filter((x): x is ChatRow => x !== null),
     ...mockChats.filter((c) => !qn || c.title.toLowerCase().includes(qn)).map((c) => ({ id: c.id, title: c.title })),
   ];
   const chats = allChats;
@@ -182,9 +182,6 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
         </Link>
         <Link to="/video" onClick={onNavigate} className={cn(item, "mt-1", is("/video") && active)}>
           <Clapperboard className="size-4" /> סרטונים
-        </Link>
-        <Link to="/bots" onClick={onNavigate} className={cn(item, "mt-1", is("/bots") && active)}>
-          <Users className="size-4" /> צוות בוטים
         </Link>
         <Link to="/groups" onClick={onNavigate} className={cn(item, "mt-1", is("/groups") && active)}>
           <Building2 className="size-4" /> הצוות שלי
