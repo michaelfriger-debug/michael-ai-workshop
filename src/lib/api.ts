@@ -877,7 +877,9 @@ export interface TBot {
   id: string; name: string; role: string; web: boolean; look: number; status: TeamStatus; cost: number; lastAt: number;
   last: { w: "me" | "bot" | "ev"; t: string; at: number } | null; task: string; findings: string;
 }
-export interface TGroup { id: string; name: string; context: string; members: string[] }
+export interface TGroup { id: string; name: string; context: string; members: string[]; lastAt?: number; last?: { who: string; t: string } | null }
+export interface TGroupMsg { w: "me" | "bot" | "ev"; t: string; at: number; who?: string }
+export interface TGroupFull { id: string; name: string; context: string; members: string[]; chat: TGroupMsg[] }
 export interface TChatMsg { w: "me" | "bot" | "ev"; t: string; at: number }
 export interface TBotFull { id: string; name: string; role: string; web: boolean; look: number; status: TeamStatus; memory: string; chat: TChatMsg[]; cost: number; task?: string; findings?: string }
 const TM = "/api/team";
@@ -887,7 +889,7 @@ export async function getTeam(): Promise<{ bots: TBot[]; groups: TGroup[] }> {
   return json(TM, { cache: "no-store" }, { retries: 0 });
 }
 export async function getTeamBot(id: string): Promise<TBotFull> { return json(`${TM}/bots/${enc(id)}`, { cache: "no-store" }, { retries: 0 }); }
-export async function createTeamBot(b: { name: string; role: string; web: boolean; look: number }): Promise<{ id: string }> {
+export async function createTeamBot(b: { name: string; role: string; web: boolean; look: number; groupId?: string; groupName?: string }): Promise<{ id: string }> {
   if (isMockMode()) throw new ApiError("הצוות עובד רק באתר האמיתי");
   return json(`${TM}/bots`, postJson(b), { retries: 0 });
 }
@@ -899,3 +901,6 @@ export async function chatTeamBot(id: string, text: string, groupId?: string): P
 export async function createTeamGroup(g: { name: string; context: string; members: string[] }): Promise<{ id: string }> { return json(`${TM}/groups`, postJson(g), { retries: 0 }); }
 export async function patchTeamGroup(id: string, p: Partial<{ name: string; context: string; members: string[] }>): Promise<void> { await request(`${TM}/groups/${enc(id)}`, jsonBody("PATCH", p)); }
 export async function deleteTeamGroup(id: string): Promise<void> { await request(`${TM}/groups/${enc(id)}`, { method: "DELETE" }); }
+export async function getTeamGroup(id: string): Promise<TGroupFull> { return json(`${TM}/groups/${enc(id)}`, { cache: "no-store" }, { retries: 0 }); }
+/** Without @name the manager answers and delegates; "@name" addresses one member. Follow by polling getTeamGroup. */
+export async function chatTeamGroup(id: string, text: string): Promise<{ to: string }> { return json(`${TM}/groups/${enc(id)}/chat`, postJson({ text }), { retries: 0 }); }
