@@ -1,9 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type MouseEvent as RMouseEvent } from "react";
 import { toast } from "sonner";
-import { Activity, ArrowRight, Crown, Globe, Loader2, MessagesSquare, Plus, Send, Settings, Trash2, UsersRound, X } from "lucide-react";
+import { Activity, ArrowRight, Crown, FlaskConical, Globe, Loader2, MessagesSquare, Plus, Send, Settings, Trash2, UsersRound, X } from "lucide-react";
 import {
-  chatTeamBot, chatTeamGroup, getActivity, getLiveInfo, liveClose, liveFrameUrl, liveInput, teamShotUrl, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup, runTeamGroup, getIssues, setIssueStatus, deleteIssue,
+  chatTeamBot, chatTeamGroup, getActivity, getLiveInfo, liveClose, liveFrameUrl, liveInput, teamShotUrl, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup, runTeamGroup, getIssues, setIssueStatus, deleteIssue, startUserTest,
   type TActBot, type TActEntry, type TIssue, type TBot, type TBotFull, type TGroup, type TGroupFull, type TeamStatus,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -523,6 +523,7 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
   const [data, setData] = useState<TGroupFull | null>(null);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  const [ut, setUt] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const lastLen = useRef(0);
   const members = g.members.map((id) => bots.find((b) => b.id === id)).filter(Boolean) as TBot[];
@@ -570,10 +571,12 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
           <div className="truncate font-medium">{g.name}</div>
           <div className="text-xs text-muted-foreground">{members.length} בוטים{anyBusy ? " · עובדים עכשיו" : ""}</div>
         </div>
+        <button onClick={() => setUt(true)} aria-label="בדיקת משתמשים" className="grid size-10 shrink-0 place-items-center rounded-full border border-border"><FlaskConical className="size-5" /></button>
         <div className="flex -space-x-2 space-x-reverse">
           {members.slice(0, 4).map((m) => (<button key={m.id} onClick={() => onOpen(m.id)} aria-label={m.name} className="size-8 overflow-hidden rounded-full border-2 border-background bg-muted"><Art look={m.look} /></button>))}
         </div>
       </div>
+      {ut && <UserTestSheet gid={g.id} onClose={() => setUt(false)} onStarted={() => { void load(); onChanged(); }} />}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <BrowserPanel items={chat.map((m) => ({ who: m.who, t: m.t, img: m.img, at: m.at }))} candidates={members.map((m) => ({ id: m.id, name: m.name }))} />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -625,6 +628,95 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
   );
 }
 
+const PERSONAS: { name: string; desc: string }[] = [
+  { name: "משתמש חדש", desc: "A brand new user who has never seen this product, does not know what it is, and tries to understand it and get started." },
+  { name: "חסר סבלנות", desc: "An impatient user who wants results fast, skips instructions, taps quickly, and gives up if something is slow or unclear." },
+  { name: "לא טכנולוגי", desc: "A non-technical user over 55 who is uncomfortable with apps: needs clear labels, gets lost with icon-only buttons, and is afraid of making mistakes." },
+  { name: "חשדן", desc: "A skeptical user who cares about privacy and trust: reads what data is requested and hesitates before signing up or paying." },
+  { name: "ראייה חלשה", desc: "A user with low vision who uses large text: notices tiny text, low contrast, and touch targets that are too small." },
+];
+
+function UserTestSheet({ gid, onClose, onStarted }: { gid: string; onClose: () => void; onStarted: () => void }) {
+  const [url, setUrl] = useState("");
+  const [goal, setGoal] = useState("");
+  const [sel, setSel] = useState<string[]>(PERSONAS.slice(0, 3).map((x) => x.name));
+  const [custom, setCustom] = useState<{ name: string; desc: string }[]>([]);
+  const [cn1, setCn1] = useState("");
+  const [cd1, setCd1] = useState("");
+  const [busy1, setBusy1] = useState(false);
+  const all = [...PERSONAS, ...custom];
+  const toggle = (n: string) => setSel((p) => (p.includes(n) ? p.filter((x) => x !== n) : p.length >= 4 ? p : [...p, n]));
+  const addCustom = () => {
+    const n = cn1.trim().slice(0, 30), d = cd1.trim().slice(0, 400);
+    if (!n || !d || all.some((x) => x.name === n)) return;
+    setCustom((p) => [...p, { name: n, desc: d }]); setSel((p) => (p.length >= 4 ? p : [...p, n])); setCn1(""); setCd1("");
+  };
+  const go = async () => {
+    const u = /^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`;
+    setBusy1(true);
+    try {
+      await startUserTest(gid, { url: u, goal: goal.trim() || undefined, personas: all.filter((x) => sel.includes(x.name)) });
+      toast.success("הבדיקה התחילה. עקוב אחרי הצ'אט והדפדפן");
+      onStarted(); onClose();
+    } catch (e) { toast.error(e instanceof Error ? e.message : "שגיאה"); }
+    finally { setBusy1(false); }
+  };
+  return (
+    <div className="fixed inset-0 z-50 flex items-end bg-black/60 md:items-center md:justify-center" onClick={onClose}>
+      <div className="max-h-[88dvh] w-full touch-pan-y overflow-y-auto overscroll-contain rounded-t-2xl border border-border bg-background p-4 md:max-w-lg md:rounded-2xl" onClick={(e) => e.stopPropagation()} style={{ paddingBottom: "max(16px, env(safe-area-inset-bottom, 0px))" }}>
+        <div className="mb-3 flex items-center justify-between"><div className="font-medium">בדיקת משתמשים</div><button onClick={onClose} aria-label="סגור" className="grid size-9 place-items-center rounded-full"><X className="size-5" /></button></div>
+        <div className="flex flex-col gap-3">
+          <input dir="ltr" className={field} placeholder="כתובת האתר, למשל example.com" value={url} onChange={(e) => setUrl(e.target.value)} />
+          <input className={field} placeholder="מטרה (לא חובה): מה המשתמש מנסה לעשות" value={goal} onChange={(e) => setGoal(e.target.value)} />
+          <div>
+            <div className="mb-1 text-xs text-muted-foreground">דמויות (עד 4) · בדיקה במסך של טלפון</div>
+            <div className="flex flex-wrap gap-1.5">
+              {all.map((x) => (<button key={x.name} onClick={() => toggle(x.name)} className={cn("min-h-9 rounded-full border px-3 text-sm", sel.includes(x.name) ? "border-primary bg-primary/10" : "border-border")}>{x.name}</button>))}
+            </div>
+          </div>
+          <details className="rounded-lg border border-border p-2">
+            <summary className="min-h-8 cursor-pointer text-sm">הוסף דמות משלך</summary>
+            <div className="mt-2 flex flex-col gap-2">
+              <input className={field} placeholder="שם הדמות, למשל: הורה עסוק" value={cn1} onChange={(e) => setCn1(e.target.value)} />
+              <textarea className={area} rows={2} placeholder="תאר אותה: מי היא, מה חשוב לה, מה מעצבן אותה" value={cd1} onChange={(e) => setCd1(e.target.value)} />
+              <button onClick={addCustom} className="min-h-10 rounded-lg border border-border text-sm">הוסף</button>
+            </div>
+          </details>
+          <p className="text-xs text-muted-foreground">כל דמות רצה במקביל ועולה עד כ-$0.5. בסוף המנהל כותב דוח משותף לצ'אט, ובעיות נשמרות ככרטיסים בטאב "בעיות".</p>
+          <button onClick={() => void go()} disabled={busy1 || !url.trim() || sel.length === 0} className="min-h-12 rounded-lg bg-primary font-medium text-primary-foreground disabled:opacity-50">{busy1 ? "מתחיל…" : `התחל בדיקה (${sel.length} דמויות)`}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Replay({ frames, name, onClose }: { frames: { t: string; img: string; at: number }[]; name: string; onClose: () => void }) {
+  const [i, setI] = useState(0);
+  const [play, setPlay] = useState(true);
+  const [fast, setFast] = useState(false);
+  useEffect(() => {
+    if (!play) return;
+    const t = setTimeout(() => { if (i >= frames.length - 1) setPlay(false); else setI(i + 1); }, fast ? 700 : 1500);
+    return () => clearTimeout(t);
+  }, [play, i, fast, frames.length]);
+  const f = frames[Math.min(i, frames.length - 1)];
+  if (!f) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-black/95 p-3 text-white" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom, 0px))" }}>
+      <div className="mb-2 flex items-center justify-between"><div className="text-sm">הקלטה · {name} · {i + 1}/{frames.length}</div><button onClick={onClose} aria-label="סגור" className="grid size-10 place-items-center rounded-full"><X className="size-5" /></button></div>
+      <div className="grid min-h-0 flex-1 place-items-center"><img src={teamShotUrl(f.img)} alt="" className="max-h-full max-w-full rounded-lg object-contain" /></div>
+      <div className="mt-2 min-h-10 text-center text-sm">{f.t} <span className="text-xs opacity-60">· {fmt(f.at)}</span></div>
+      <input type="range" min={0} max={frames.length - 1} value={i} onChange={(e) => { setI(Number(e.target.value)); setPlay(false); }} className="mt-1 w-full" dir="ltr" />
+      <div className="mt-2 flex gap-2">
+        <button onClick={() => { if (i >= frames.length - 1) setI(0); setPlay((v) => !v); }} className="min-h-11 flex-1 rounded-lg bg-white/15 text-sm font-medium">{play ? "עצור" : "נגן"}</button>
+        <button onClick={() => { setPlay(false); setI((v) => Math.max(0, v - 1)); }} className="min-h-11 rounded-lg bg-white/15 px-4 text-sm">הקודם</button>
+        <button onClick={() => { setPlay(false); setI((v) => Math.min(frames.length - 1, v + 1)); }} className="min-h-11 rounded-lg bg-white/15 px-4 text-sm">הבא</button>
+        <button onClick={() => setFast((v) => !v)} className="min-h-11 rounded-lg bg-white/15 px-4 text-sm">{fast ? "x2" : "x1"}</button>
+      </div>
+    </div>
+  );
+}
+
 function Rich({ t }: { t: string }) {
   const inline = (x: string) => x.split(/(\*\*[^*]+\*\*)/g).map((p, i) => (p.length > 4 && p.startsWith("**") && p.endsWith("**") ? <strong key={i}>{p.slice(2, -2)}</strong> : p.replace(/\*\*/g, "")));
   return (
@@ -646,6 +738,7 @@ function BrowserPanel({ items, candidates }: { items: { who?: string; t: string;
   const [live, setLive] = useState<{ active: boolean; url: string; busy: boolean } | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   const [big, setBig] = useState(false);
+  const [replay, setReplay] = useState(false);
   const [open, setOpen] = useState(false);
   useEffect(() => { if (typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches) setOpen(true); }, []);
   const botId = chosen ?? candidates.find((c) => c.name === last?.who)?.id ?? candidates[0]?.id ?? "";
@@ -672,6 +765,7 @@ function BrowserPanel({ items, candidates }: { items: { who?: string; t: string;
           </select>
         ) : (<span className="min-w-0 truncate font-medium">דפדפן · {name}</span>)}
         {live?.active && <span className="flex shrink-0 items-center gap-1 text-emerald-400"><span className="size-2 animate-pulse rounded-full bg-emerald-400" /> חי</span>}
+        {shots.some((m) => m.who === name) && <button onClick={() => setReplay(true)} className="shrink-0 text-primary underline">▶ הקלטה</button>}
         <button onClick={() => setOpen((v) => !v)} className="shrink-0 text-muted-foreground underline">{open ? "הסתר" : "הצג"}</button>
       </div>
       {!open && cur?.img && (
@@ -708,6 +802,7 @@ function BrowserPanel({ items, candidates }: { items: { who?: string; t: string;
       )}
       </div>
       )}
+      {replay && <Replay name={name} frames={shots.filter((m) => m.who === name).slice(-60).map((m) => ({ t: m.t, img: m.img as string, at: m.at }))} onClose={() => setReplay(false)} />}
       {big && cur?.img && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-3" onClick={() => setBig(false)}>
           <img src={teamShotUrl(cur.img)} alt="הדפדפן של הבוט" className="max-h-full max-w-full rounded-lg" />
@@ -739,6 +834,7 @@ function LiveScreen({ id, url, busy, onClosed }: { id: string; url: string; busy
   const [src, setSrc] = useState("");
   const [text, setText] = useState("");
   const [addr, setAddr] = useState("");
+  const [ar, setAr] = useState(1100 / 760);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -765,8 +861,8 @@ function LiveScreen({ id, url, busy, onClosed }: { id: string; url: string; busy
 
   return (
     <div>
-      <div className="relative overflow-hidden rounded-lg border border-border bg-muted">
-        {src ? <img src={src} alt="הדפדפן החי" onClick={onClick} className="block aspect-[1100/760] w-full cursor-crosshair select-none object-fill" draggable={false} /> : <div className="grid aspect-[1100/760] place-items-center"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>}
+      <div className="relative mx-auto overflow-hidden rounded-lg border border-border bg-muted" style={{ maxWidth: ar < 1 ? `calc(48dvh * ${ar})` : undefined }}>
+        {src ? <img src={src} alt="הדפדפן החי" onClick={onClick} onLoad={(e) => { const i = e.currentTarget; if (i.naturalWidth && i.naturalHeight) setAr(i.naturalWidth / i.naturalHeight); }} style={{ aspectRatio: String(ar) }} className="block w-full cursor-crosshair select-none object-fill" draggable={false} /> : <div className="grid aspect-[1100/760] place-items-center"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>}
         {busy && <span className="absolute start-2 top-2 rounded bg-black/60 px-2 py-0.5 text-[11px] text-white">הבוט עובד כאן</span>}
       </div>
       <div className="mt-1 truncate text-left text-[11px] text-muted-foreground" dir="ltr">{url}</div>
