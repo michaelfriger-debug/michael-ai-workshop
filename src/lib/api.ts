@@ -934,3 +934,5 @@ export async function setIssueStatus(id: string, st: TIssue["st"]): Promise<void
 export async function deleteIssue(id: string): Promise<void> { await request(`${TM}/issues/${enc(id)}`, { method: "DELETE" }); }
 export async function startUserTest(id: string, p: { url: string; goal?: string; personas: { name: string; desc: string }[] }): Promise<{ ok: boolean; started: number }> { return json(`${TM}/groups/${enc(id)}/usertest`, jsonBody("POST", p)); }
 export async function createTeamProject(p: { name: string; url?: string; brief: string }): Promise<{ id: string }> { return json(`${TM}/projects`, jsonBody("POST", p)); }
+export async function stopTeamGroup(id: string): Promise<{ ok: boolean; stopped: number }> { return json(`${TM}/groups/${enc(id)}/stop`, jsonBody("POST", {})); }
+export async function stopTeamBot(id: string): Promise<{ ok: boolean; stopped: number }> { return json(`${TM}/bots/${enc(id)}/stop`, jsonBody("POST", {})); }
