@@ -1,9 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent as RMouseEvent } from "react";
 import { toast } from "sonner";
 import { ArrowRight, Crown, Globe, Loader2, MessagesSquare, Plus, Send, Settings, Trash2, UsersRound, X } from "lucide-react";
 import {
-  chatTeamBot, chatTeamGroup, teamShotUrl, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup,
+  chatTeamBot, chatTeamGroup, getLiveInfo, liveClose, liveFrameUrl, liveInput, teamShotUrl, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup,
   type TBot, type TBotFull, type TGroup, type TGroupFull, type TeamStatus,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -320,7 +320,7 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string; 
       </div>
       {edit && <EditPanel bot={bot} onSaved={() => { void load(); onChanged(); }} onDeleted={() => { onChanged(); onBack(); }} />}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <BrowserPanel items={bot.chat.map((m) => ({ who: bot.name, t: m.t, img: m.img, at: m.at }))} />
+        <BrowserPanel items={bot.chat.map((m) => ({ who: bot.name, t: m.t, img: m.img, at: m.at }))} candidates={[{ id: bot.id, name: bot.name }]} />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-3 py-3">
         {bot.chat.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">אין הודעות עדיין. כתוב משימה ראשונה.</p>}
@@ -535,7 +535,7 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
         </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <BrowserPanel items={chat.map((m) => ({ who: m.who, t: m.t, img: m.img, at: m.at }))} />
+        <BrowserPanel items={chat.map((m) => ({ who: m.who, t: m.t, img: m.img, at: m.at }))} candidates={members.map((m) => ({ id: m.id, name: m.name }))} />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-3 py-3">
         {!data && <div className="flex justify-center p-8"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>}
@@ -585,43 +585,145 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
   );
 }
 
-function BrowserPanel({ items }: { items: { who?: string; t: string; img?: string; at: number }[] }) {
+function BrowserPanel({ items, candidates }: { items: { who?: string; t: string; img?: string; at: number }[]; candidates: { id: string; name: string }[] }) {
   const shots = items.filter((m) => m.img);
+  const last = shots[shots.length - 1];
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [live, setLive] = useState<{ active: boolean; url: string; busy: boolean } | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   const [big, setBig] = useState(false);
   const [open, setOpen] = useState(true);
-  const last = shots[shots.length - 1];
+  const botId = chosen ?? candidates.find((c) => c.name === last?.who)?.id ?? candidates[0]?.id ?? "";
+
+  useEffect(() => {
+    if (!botId) return;
+    let stop = false;
+    const tick = async () => {
+      try { const i = await getLiveInfo(botId); if (!stop) setLive(i); } catch { if (!stop) setLive(null); }
+    };
+    void tick();
+    const t = setInterval(() => void tick(), 2500);
+    return () => { stop = true; clearInterval(t); };
+  }, [botId]);
+
   const cur = shots.find((m) => m.img === sel) ?? last;
-  if (!cur || !cur.img) {
-    return <div className="mx-3 mt-2 rounded-lg border border-dashed border-border p-3 text-center text-xs text-muted-foreground md:order-last md:m-3 md:w-[22rem] md:shrink-0">הדפדפן של הבוטים יופיע כאן כשהם יפתחו אתר</div>;
-  }
-  const src = teamShotUrl(cur.img);
+  const name = candidates.find((c) => c.id === botId)?.name ?? "";
   return (
-    <div className="shrink-0 border-b border-border p-2 md:order-last md:w-[26rem] md:border-b-0 md:border-s md:overflow-y-auto">
+    <div className="shrink-0 border-b border-border p-2 md:order-last md:w-[26rem] md:overflow-y-auto md:border-b-0 md:border-s">
       <div className="mb-1 flex items-center justify-between gap-2 text-xs">
-        <span className="min-w-0 truncate font-medium">דפדפן · {cur.who}</span>
+        {candidates.length > 1 ? (
+          <select value={botId} onChange={(e) => setChosen(e.target.value)} className="min-h-8 min-w-0 flex-1 rounded border border-border bg-background px-1 text-xs">
+            {candidates.map((c) => (<option key={c.id} value={c.id}>דפדפן · {c.name}</option>))}
+          </select>
+        ) : (<span className="min-w-0 truncate font-medium">דפדפן · {name}</span>)}
+        {live?.active && <span className="flex shrink-0 items-center gap-1 text-emerald-400"><span className="size-2 animate-pulse rounded-full bg-emerald-400" /> חי</span>}
         <button onClick={() => setOpen((v) => !v)} className="shrink-0 text-muted-foreground underline">{open ? "הסתר" : "הצג"}</button>
       </div>
-      {open && (
+      {open && botId && live?.active && <LiveScreen id={botId} url={live.url} busy={live.busy} onClosed={() => setLive(null)} />}
+      {open && !live?.active && (
         <>
-          <button onClick={() => setBig(true)} className="block w-full overflow-hidden rounded-lg border border-border bg-muted" aria-label="הגדל">
-            <img src={src} alt="הדפדפן של הבוט" className="max-h-[26vh] w-full object-contain object-top md:max-h-[55vh]" />
-          </button>
-          <div className="mt-1 truncate text-xs text-muted-foreground">{cur.t} · {fmt(cur.at)}</div>
-          <div className="mt-2 flex gap-1.5 overflow-x-auto">
-            {shots.slice(-8).map((m) => (
-              <button key={m.img} onClick={() => setSel(m.img === last.img ? null : m.img ?? null)} className={cn("h-10 w-14 shrink-0 overflow-hidden rounded border", m.img === cur.img ? "border-primary" : "border-border opacity-70")}>
-                <img src={teamShotUrl(m.img!)} alt="" className="size-full object-cover object-top" loading="lazy" />
+          {cur?.img ? (
+            <>
+              <button onClick={() => setBig(true)} className="block w-full overflow-hidden rounded-lg border border-border bg-muted" aria-label="הגדל">
+                <img src={teamShotUrl(cur.img)} alt="הדפדפן של הבוט" className="max-h-[26vh] w-full object-contain object-top md:max-h-[55vh]" />
               </button>
-            ))}
-          </div>
+              <div className="mt-1 truncate text-xs text-muted-foreground">{cur.t} · {fmt(cur.at)}</div>
+              <div className="mt-2 flex gap-1.5 overflow-x-auto">
+                {shots.slice(-8).map((m) => (
+                  <button key={m.img} onClick={() => setSel(m.img === last?.img ? null : m.img ?? null)} className={cn("h-10 w-14 shrink-0 overflow-hidden rounded border", m.img === cur.img ? "border-primary" : "border-border opacity-70")}>
+                    <img src={teamShotUrl(m.img!)} alt="" className="size-full object-cover object-top" loading="lazy" />
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <div className="rounded-lg border border-dashed border-border p-3 text-center text-xs text-muted-foreground">הדפדפן יופיע כאן כשהבוט יפתח אתר</div>
+          )}
+          {botId && <GoBar id={botId} onGo={() => setLive({ active: true, url: "", busy: false })} />}
+          <p className="mt-1 text-[11px] text-muted-foreground">הדפדפן נסגר לבד כ-10 דקות אחרי הפעולה האחרונה.</p>
         </>
       )}
-      {big && (
+      {big && cur?.img && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-3" onClick={() => setBig(false)}>
-          <img src={src} alt="הדפדפן של הבוט" className="max-h-full max-w-full rounded-lg" />
+          <img src={teamShotUrl(cur.img)} alt="הדפדפן של הבוט" className="max-h-full max-w-full rounded-lg" />
         </div>
       )}
+    </div>
+  );
+}
+
+function GoBar({ id, onGo }: { id: string; onGo: () => void }) {
+  const [url, setUrl] = useState("https://");
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    if (busy || !/^https?:\/\/\S+/.test(url.trim())) return toast.error("כתובת לא תקינה");
+    setBusy(true);
+    try { await liveInput(id, { type: "goto", url: url.trim() }); onGo(); }
+    catch (e) { toast.error(e instanceof Error ? e.message : "הפתיחה נכשלה"); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="mt-2 flex gap-1.5">
+      <input dir="ltr" className={cn(field, "min-h-9 flex-1 text-sm")} value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void go(); }} />
+      <button onClick={go} disabled={busy} className="min-h-9 rounded-lg border border-border px-3 text-sm disabled:opacity-50">{busy ? <Loader2 className="size-4 animate-spin" /> : "פתח"}</button>
+    </div>
+  );
+}
+
+function LiveScreen({ id, url, busy, onClosed }: { id: string; url: string; busy: boolean; onClosed: () => void }) {
+  const [src, setSrc] = useState("");
+  const [text, setText] = useState("");
+  const [addr, setAddr] = useState("");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    let stop = false;
+    const load = () => {
+      const im = new Image();
+      im.onload = () => { if (stop) return; setSrc(im.src); timer.current = setTimeout(load, 700); };
+      im.onerror = () => { if (!stop) timer.current = setTimeout(load, 2000); };
+      im.src = `${liveFrameUrl(id)}?t=${Date.now()}`;
+    };
+    load();
+    return () => { stop = true; if (timer.current) clearTimeout(timer.current); };
+  }, [id]);
+
+  const send = async (p: Parameters<typeof liveInput>[1]) => {
+    try { await liveInput(id, p); } catch (e) { toast.error(e instanceof Error ? e.message : "הפעולה נכשלה"); }
+  };
+  const onClick = (e: RMouseEvent<HTMLImageElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    void send({ type: "click", x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height });
+  };
+  const close = async () => { try { await liveClose(id); } catch { /* ignore */ } onClosed(); };
+  const btn = "min-h-9 rounded-lg border border-border px-2 text-xs";
+
+  return (
+    <div>
+      <div className="relative overflow-hidden rounded-lg border border-border bg-muted">
+        {src ? <img src={src} alt="הדפדפן החי" onClick={onClick} className="block aspect-[1100/760] w-full cursor-crosshair select-none object-fill" draggable={false} /> : <div className="grid aspect-[1100/760] place-items-center"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>}
+        {busy && <span className="absolute start-2 top-2 rounded bg-black/60 px-2 py-0.5 text-[11px] text-white">הבוט עובד כאן</span>}
+      </div>
+      <div className="mt-1 truncate text-left text-[11px] text-muted-foreground" dir="ltr">{url}</div>
+      <div className="mt-2 flex gap-1.5">
+        <input className={cn(field, "min-h-9 flex-1 text-sm")} placeholder="הקלד טקסט בשדה שנבחר" value={text} onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { void send({ type: "text", text, submit: true }); setText(""); } }} />
+        <button className={btn} onClick={() => { if (text) { void send({ type: "text", text }); setText(""); } }}>הקלד</button>
+      </div>
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        <button className={btn} onClick={() => send({ type: "key", key: "Enter" })}>Enter</button>
+        <button className={btn} onClick={() => send({ type: "key", key: "Tab" })}>Tab</button>
+        <button className={btn} onClick={() => send({ type: "key", key: "Escape" })}>Esc</button>
+        <button className={btn} onClick={() => send({ type: "key", key: "Backspace" })}>⌫</button>
+        <button className={btn} onClick={() => send({ type: "scroll", dy: -500 })}>גלול למעלה</button>
+        <button className={btn} onClick={() => send({ type: "scroll", dy: 500 })}>גלול למטה</button>
+        <button className={cn(btn, "text-destructive")} onClick={close}>סגור דפדפן</button>
+      </div>
+      <div className="mt-1.5 flex gap-1.5">
+        <input dir="ltr" className={cn(field, "min-h-9 flex-1 text-sm")} placeholder="https://…" value={addr} onChange={(e) => setAddr(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && addr.trim()) { void send({ type: "goto", url: addr.trim() }); setAddr(""); } }} />
+        <button className={btn} onClick={() => { if (addr.trim()) { void send({ type: "goto", url: addr.trim() }); setAddr(""); } }}>עבור</button>
+      </div>
     </div>
   );
 }
