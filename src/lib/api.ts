@@ -741,3 +741,14 @@ export async function getSyncPrompts(): Promise<SyncPromptsState> {
 export async function putSyncPrompts(state: { updatedAt: number; prompts: { id: string; name: string; text: string }[] }): Promise<SyncPromptsState> {
   return json("/api/sync/prompts", { ...postJson(state), method: "PUT" }, { retries: 0 });
 }
+
+// ---------- Join several video clips into one movie (via /api/video-merge, ffmpeg on the server) ----------
+export interface VideoMergeStatus { status: "working" | "done" | "failed"; step?: string; total?: number; size?: number; error?: string }
+export async function startVideoMerge(ids: string[]): Promise<{ id: string }> {
+  if (isMockMode()) throw new ApiError("חיבור סרטונים עובד רק באתר האמיתי");
+  return json("/api/video-merge", postJson({ ids }), { retries: 0 });
+}
+export async function getVideoMerge(id: string): Promise<VideoMergeStatus> {
+  return json(`/api/video-merge/${enc(id)}`, { cache: "no-store" }, { retries: 0 });
+}
+export const videoMergeFileUrl = (id: string) => `/api/video-merge/${enc(id)}/file`;
