@@ -734,8 +734,7 @@ export interface SyncPullResult { chats: unknown[]; deleted: Record<string, numb
 export async function syncPull(known: Record<string, number>, deleted: Record<string, number>): Promise<SyncPullResult> {
   return json("/api/sync/pull", postJson({ known, deleted }), { retries: 0 });
 }
-/** Sends the full chat; the server stores it for other devices. */
-export async function syncPushChat(chat: { id: string; title?: string | undefined; messages?: unknown[] | undefined; createdAt?: number | undefined; locked?: boolean | undefined; updatedAt?: number | undefined }): Promise<void> {
+export async function syncPushChat(chat: { id: string }): Promise<void> {
   await request(`/api/sync/chats/${enc(chat.id)}`, { ...postJson(chat), method: "PUT" }, { retries: 0, timeoutMs: 120_000 });
 }
 
@@ -878,9 +877,9 @@ export interface TBot {
   id: string; name: string; role: string; web: boolean; look: number; status: TeamStatus; cost: number; lastAt: number;
   last: { w: "me" | "bot" | "ev"; t: string; at: number } | null; task: string; findings: string;
 }
-export interface TGroup { id: string; name: string; context: string; members: string[]; lastAt?: number; last?: { who: string; t: string } | null }
+export interface TGroup { id: string; name: string; context: string; members: string[]; lastAt?: number; last?: { who: string; t: string } | null; sched?: { on: boolean; time: string } | null }
 export interface TGroupMsg { w: "me" | "bot" | "ev"; t: string; at: number; who?: string; img?: string }
-export interface TGroupFull { id: string; name: string; context: string; members: string[]; chat: TGroupMsg[] }
+export interface TGroupFull { id: string; name: string; context: string; members: string[]; sched?: { on: boolean; time: string; text: string } | null; chat: TGroupMsg[] }
 export interface TChatMsg { w: "me" | "bot" | "ev"; t: string; at: number; img?: string }
 export interface TBotFull { id: string; name: string; role: string; web: boolean; look: number; status: TeamStatus; memory: string; chat: TChatMsg[]; cost: number; task?: string; findings?: string }
 const TM = "/api/team";
@@ -900,24 +899,14 @@ export async function clearTeamBot(id: string): Promise<void> { await request(`$
 /** Starts the work in the background; follow it by polling getTeam / getTeamBot. */
 export async function chatTeamBot(id: string, text: string, groupId?: string): Promise<void> { await request(`${TM}/bots/${enc(id)}/chat`, postJson({ text, groupId })); }
 export async function createTeamGroup(g: { name: string; context: string; members: string[] }): Promise<{ id: string }> { return json(`${TM}/groups`, postJson(g), { retries: 0 }); }
-export async function patchTeamGroup(id: string, p: Partial<{ name: string; context: string; members: string[] }>): Promise<void> { await request(`${TM}/groups/${enc(id)}`, jsonBody("PATCH", p)); }
+export async function patchTeamGroup(id: string, p: Partial<{ name: string; context: string; members: string[]; sched: { on: boolean; time: string; text: string } }>): Promise<void> { await request(`${TM}/groups/${enc(id)}`, jsonBody("PATCH", p)); }
+export async function runTeamGroup(id: string): Promise<{ ok: boolean; to?: string }> { return json(`${TM}/groups/${enc(id)}/run`, jsonBody("POST", {})); }
 export async function deleteTeamGroup(id: string): Promise<void> { await request(`${TM}/groups/${enc(id)}`, { method: "DELETE" }); }
 export async function getTeamGroup(id: string): Promise<TGroupFull> { return json(`${TM}/groups/${enc(id)}`, { cache: "no-store" }, { retries: 0 }); }
 /** Without @name the manager answers and delegates; "@name" addresses one member. Follow by polling getTeamGroup. */
 export async function chatTeamGroup(id: string, text: string): Promise<{ to: string }> { return json(`${TM}/groups/${enc(id)}/chat`, postJson({ text }), { retries: 0 }); }
 /** Screenshot taken by a bot in the cloud browser (event entries carry `img`). */
 export const teamShotUrl = (id: string): string => `${TM}/shots/${id}.jpg`;
-
-// ---------- team activity feed (everything the bots do, for polling) ----------
-/** A bot as it appears in the activity feed strip. */
-export interface TActBot { id: string; name: string; look: number; status: TeamStatus; live?: boolean; task?: string; cost: number }
-/** One entry: k="me" = received a message, k="bot" = answered, k="ev" = event/action (may carry a screenshot id in `img`). */
-export interface TActEntry { at: number; id: string; k: "me" | "bot" | "ev"; t: string; who: string; img?: string | null }
-/** Incremental feed: everything that happened after `since` (ms epoch). Poll with the last seen `at`. */
-export async function getActivity(since: number): Promise<{ bots: TActBot[]; act: TActEntry[] }> {
-  if (isMockMode()) return { bots: [], act: [] };
-  return json(`${TM}/activity?since=${Math.floor(since)}`, { cache: "no-store" }, { retries: 0 });
-}
 
 // ---------- live cloud browser of a bot (screenshots refreshed + remote control) ----------
 export interface TLiveInfo { active: boolean; url: string; busy: boolean }
@@ -931,3 +920,10 @@ export async function getLiveInfo(botId: string): Promise<TLiveInfo> { return js
 export const liveFrameUrl = (botId: string): string => `${TM}/live/${enc(botId)}/frame.jpg`;
 export async function liveInput(botId: string, p: TLiveInput): Promise<void> { await request(`${TM}/live/${enc(botId)}/input`, postJson(p)); }
 export async function liveClose(botId: string): Promise<void> { await request(`${TM}/live/${enc(botId)}/close`, postJson({})); }
+
+// ---------- activity feed of all bots ----------
+export interface TActEntry { at: number; id: string; who: string; k: "me" | "bot" | "ev"; t: string; img?: string }
+export interface TActBot { id: string; name: string; role: string; web: boolean; look: number; status: TeamStatus; task: string; cost: number; lastAt: number; live: boolean }
+export async function getActivity(since = 0): Promise<{ act: TActEntry[]; now: number; bots: TActBot[] }> {
+  return json(`${TM}/activity?since=${since}`, { cache: "no-store" }, { retries: 0 });
+}
