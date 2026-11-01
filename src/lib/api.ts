@@ -111,7 +111,7 @@ async function mockUpload<T>(v: T, onProgress?: (p: number) => void, signal?: Ab
 }
 /** Legacy limits (legacy/public/index.html): 20 MB per file. */
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
-export const CHAT_ACCEPT = ".pdf,.txt,.md,.csv,.json,.docx,.xlsx";
+export const CHAT_ACCEPT = ".pdf,.txt,.md,.csv,.json,.docx,.xlsx,.png,.jpg,.jpeg,.webp,.gif";
 export const WORKSPACE_FILE_ACCEPT = ".pdf,.txt,.md,.csv,.json,.docx";
 const mockFailedOnce = new Set<string>();
 function mockAnswer(text: string) {
