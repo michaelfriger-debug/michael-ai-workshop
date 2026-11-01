@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Bot, Clapperboard, Feather, Folder, Plus, Settings, X } from "lucide-react";
+import { Bot, Clapperboard, Feather, Folder, Plus, Search, Settings, X } from "lucide-react";
 import { getAgents, getMockChats, getWorkspaceList } from "@/lib/api";
 import { useLocalChats } from "@/lib/chatStore";
 import { useApi } from "@/lib/useApi";
@@ -86,7 +86,39 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
   const mockChats = useApi(getMockChats, [], []);
   const localChats = useLocalChats();
   const localIds = new Set(localChats.map((c) => c.id));
-  const chats = [...localChats.map((c) => ({ id: c.id, title: c.title })), ...mockChats];
+  // ---------- Chat search (titles + message text) ----------
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const qn = query.trim().toLowerCase();
+  type ChatRow = { id: string; title: string; snippet?: string | undefined };
+  const allChats: ChatRow[] = [
+    ...localChats.map((c) => {
+      if (!qn || c.title.toLowerCase().includes(qn)) return { id: c.id, title: c.title };
+      const hit = c.messages.find((m) => m.content?.toLowerCase().includes(qn));
+      if (!hit) return null;
+      const i = hit.content.toLowerCase().indexOf(qn);
+      const from = Math.max(0, i - 25);
+      const snippet = (from > 0 ? "…" : "") + hit.content.slice(from, i + qn.length + 35).replace(/\s+/g, " ") + "…";
+      return { id: c.id, title: c.title, snippet };
+    }).filter((x): x is ChatRow => x !== null),
+    ...mockChats.filter((c) => !qn || c.title.toLowerCase().includes(qn)).map((c) => ({ id: c.id, title: c.title })),
+  ];
+  const chats = allChats;
+  // Ctrl/⌘+K focuses the search box
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); searchRef.current?.focus(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  /** Highlights the search text inside a string. */
+  const mark = (text: string) => {
+    if (!qn) return text;
+    const i = text.toLowerCase().indexOf(qn);
+    if (i < 0) return text;
+    return <>{text.slice(0, i)}<mark className="rounded bg-amber-200 px-0.5 text-inherit dark:bg-amber-700">{text.slice(i, i + qn.length)}</mark>{text.slice(i + qn.length)}</>;
+  };
 
   // "⋯" menu + long-press on mobile
   const [menuFor, setMenuFor] = useState<string | null>(null);
@@ -153,6 +185,24 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
         </Link>
 
         <Label>שיחות</Label>
+        <div className="relative mb-1">
+          <Search className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <input
+            ref={searchRef}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Escape") setQuery(""); }}
+            placeholder="חיפוש בשיחות…"
+            aria-label="חיפוש בשיחות"
+            className="min-h-11 w-full rounded-lg border border-sidebar-border bg-background pe-9 ps-9 text-base outline-none focus:ring-1 focus:ring-ring"
+          />
+          {query && (
+            <button type="button" aria-label="נקה חיפוש" onClick={() => { setQuery(""); searchRef.current?.focus(); }} className="absolute top-1/2 left-1 grid size-9 -translate-y-1/2 place-items-center rounded-md text-muted-foreground hover:bg-sidebar-accent">
+              <X className="size-4" />
+            </button>
+          )}
+        </div>
+        {qn && chats.length === 0 && <div className="px-3 py-2 text-sm text-muted-foreground">לא נמצאו שיחות</div>}
         {chats.map((c) => {
           const editable = localIds.has(c.id);
           const menuOpen = menuFor === c.id;
@@ -174,7 +224,10 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
                 onContextMenu={(e) => { if (editable) { e.preventDefault(); setMenuFor(c.id); } }}
                 className="flex min-h-11 min-w-0 flex-1 select-none items-center rounded-lg px-3 text-[15px] [-webkit-touch-callout:none]"
               >
-                <span className="truncate">{c.title}</span>
+                <span className="min-w-0 py-1">
+                  <span className="block truncate">{mark(c.title)}</span>
+                  {c.snippet && <span className="block truncate text-xs text-muted-foreground">{mark(c.snippet)}</span>}
+                </span>
               </Link>
               {editable && (
                 <ChatActions
