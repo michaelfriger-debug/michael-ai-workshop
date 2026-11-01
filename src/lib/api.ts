@@ -752,3 +752,34 @@ export async function getVideoMerge(id: string): Promise<VideoMergeStatus> {
   return json(`/api/video-merge/${enc(id)}`, { cache: "no-store" }, { retries: 0 });
 }
 export const videoMergeFileUrl = (id: string) => `/api/video-merge/${enc(id)}/file`;
+
+// ---------- Story → video agent ----------
+/** Last frame of a finished clip as a JPEG data URL (server runs ffmpeg). Used to keep scenes visually continuous. */
+export async function getVideoLastFrame(id: string): Promise<string> {
+  if (isMockMode()) throw new ApiError("חילוץ פריים עובד רק באתר האמיתי");
+  const r = await json<{ dataUrl: string }>("/api/story-lastframe", postJson({ id }), { retries: 0 });
+  return r.dataUrl;
+}
+
+/** Splits a story into short, self-contained video prompts (one per scene). */
+export async function planStoryScenes(story: string, count: number, seconds: number | null, opts?: { start?: boolean; end?: boolean }, signal?: AbortSignal): Promise<string[]> {
+  const sys =
+    "You are a film director's assistant. Split the user's story into exactly " + count + " consecutive scenes for an AI video model" +
+    (seconds ? ", each about " + seconds + " seconds long" : "") + ". " +
+    "Write every scene prompt in English. Each prompt must be fully self-contained: repeat the main characters' look (for example 'orange tabby cat') and the setting, " +
+    "describe one clear action and the camera, keep the same visual style in all scenes. No dialogue text, no on-screen text. " +
+    (opts?.start ? "The first scene starts from a reference image the user provides, so describe motion that continues from it. " : "") +
+    (opts?.end ? "The last scene ends on a reference image the user provides, so build toward a final moment that settles into it. " : "") +
+    "Answer with ONLY a JSON array of " + count + " strings, nothing else.";
+  const raw = await streamChat(
+    { messages: [{ role: "system", content: sys }, { role: "user", content: story }], model: "google/gemini-2.5-flash" },
+    () => {}, signal,
+  );
+  const m = /\[[\s\S]*\]/.exec(raw);
+  if (!m) throw new ApiError("לא הצלחתי לפרק את הסיפור לסצנות. נסה שוב.");
+  let arr: unknown;
+  try { arr = JSON.parse(m[0]); } catch { throw new ApiError("לא הצלחתי לפרק את הסיפור לסצנות. נסה שוב."); }
+  const out = Array.isArray(arr) ? arr.map((x) => String(x).trim()).filter(Boolean) : [];
+  if (!out.length) throw new ApiError("לא הצלחתי לפרק את הסיפור לסצנות. נסה שוב.");
+  return out.slice(0, 12);
+}
