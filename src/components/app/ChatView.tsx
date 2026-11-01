@@ -594,7 +594,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
               ))}
             </div>
           )}
-          <div className="relative flex items-end gap-1 rounded-2xl border border-input bg-background p-1.5">
+          <div className="relative flex flex-col rounded-2xl border border-input bg-background p-1.5">
             {mentionList.length > 0 && (
               <ul className="absolute bottom-full right-0 mb-2 w-56 rounded-lg border border-border bg-popover p-1 shadow-lg">
                 {mentionList.map((w) => (
@@ -607,44 +607,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
               e.target.value = "";
               void onFiles(files);
             }} />
-            <button aria-label="צרף קובץ" disabled={uploading || thinking} onClick={() => fileRef.current?.click()} className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent disabled:opacity-50"><Paperclip className="size-5" /></button>
-            {isLocal && (
-              <button
-                onClick={toggleImageMode}
-                aria-pressed={imageModel}
-                aria-label={imageModel ? "חזרה לצ'אט רגיל" : "צור תמונה"}
-                title={imageModel ? "מצב תמונה פעיל — לחץ לחזרה לצ'אט" : "צור תמונה"}
-                className={cn(
-                  "flex h-11 shrink-0 items-center gap-1 rounded-xl px-2.5 text-sm font-medium",
-                  imageModel
-                    ? "bg-fuchsia-600 text-white hover:bg-fuchsia-700"
-                    : "bg-fuchsia-50 text-fuchsia-700 hover:bg-fuchsia-100 dark:bg-fuchsia-950 dark:text-fuchsia-300",
-                )}
-              >
-                <ImageIcon className="size-5" />
-                <span className="max-sm:hidden">תמונה</span>
-              </button>
-            )}
-            {agentCapable && !imageModel && (
-              <button
-                aria-label={agentMode ? "כבה מצב סוכן" : "הפעל מצב סוכן (דפדפן וכלים)"}
-                title={agentMode ? "מצב סוכן פעיל — דרך OpenClaw, עם דפדפן" : "הפעל מצב סוכן: המודל יוכל לגלוש בדפדפן ולהשתמש בכלים"}
-                aria-pressed={agentMode}
-                onClick={toggleAgentMode}
-                className={cn("grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent", agentMode && "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300")}
-              >
-                <Globe className="size-5" />
-              </button>
-            )}
-            <button
-              aria-label={listening ? "עצור הקלטה" : "הקלטה קולית"}
-              title={listening ? "מקליט… לחץ לעצירה" : "דבר בעברית — הטקסט יופיע בשדה"}
-              aria-pressed={listening}
-              onClick={toggleMic}
-              className={cn("grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent", listening && "animate-pulse bg-red-100 text-red-600 dark:bg-red-950 dark:text-red-400")}
-            >
-              <Mic className="size-5" />
-            </button>
+            {/* Full-width text box on top */}
             <textarea
               value={text}
               onChange={(e) => setText(e.target.value)}
@@ -652,13 +615,55 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
               rows={1}
               placeholder={imageModel ? "🎨 תאר את התמונה… (למשל: חתול כתום על אדן חלון בשקיעה)" : agentCapable && agentMode ? "מצב סוכן: בקש לגלוש, לחפש או לבצע משימה…" : placeholder}
               aria-label="הודעה"
-              className="max-h-40 min-h-11 min-w-0 flex-1 resize-none bg-transparent px-2 py-2.5 text-base outline-none field-sizing-content"
+              className="max-h-48 min-h-11 w-full resize-none bg-transparent px-3 py-2.5 text-base outline-none field-sizing-content"
             />
-            {thinking ? (
-              <button aria-label="עצור" onClick={stop} className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground"><Square className="size-4" /></button>
-            ) : (
-              <button aria-label="שלח" onClick={send} className="grid size-11 shrink-0 place-items-center rounded-xl bg-send text-send-foreground disabled:opacity-50" disabled={(!text.trim() && !pending.length) || uploading}><ArrowUp className="size-5" /></button>
-            )}
+            {/* Tools row under the text */}
+            <div className="flex items-center gap-1">
+              <button aria-label="צרף קובץ" disabled={uploading || thinking} onClick={() => fileRef.current?.click()} className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent disabled:opacity-50"><Paperclip className="size-5" /></button>
+              {isLocal && (
+                <button
+                  onClick={toggleImageMode}
+                  aria-pressed={imageModel}
+                  aria-label={imageModel ? "חזרה לצ'אט רגיל" : "צור תמונה"}
+                  title={imageModel ? "מצב תמונה פעיל — לחץ לחזרה לצ'אט" : "צור תמונה"}
+                  className={cn(
+                    "flex h-11 shrink-0 items-center gap-1 rounded-xl px-2.5 text-sm font-medium",
+                    imageModel
+                      ? "bg-fuchsia-600 text-white hover:bg-fuchsia-700"
+                      : "bg-fuchsia-50 text-fuchsia-700 hover:bg-fuchsia-100 dark:bg-fuchsia-950 dark:text-fuchsia-300",
+                  )}
+                >
+                  <ImageIcon className="size-5" />
+                  <span className="max-sm:hidden">תמונה</span>
+                </button>
+              )}
+              {agentCapable && !imageModel && (
+                <button
+                  aria-label={agentMode ? "כבה מצב סוכן" : "הפעל מצב סוכן (דפדפן וכלים)"}
+                  title={agentMode ? "מצב סוכן פעיל — דרך OpenClaw, עם דפדפן" : "הפעל מצב סוכן: המודל יוכל לגלוש בדפדפן ולהשתמש בכלים"}
+                  aria-pressed={agentMode}
+                  onClick={toggleAgentMode}
+                  className={cn("grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent", agentMode && "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300")}
+                >
+                  <Globe className="size-5" />
+                </button>
+              )}
+              <button
+                aria-label={listening ? "עצור הקלטה" : "הקלטה קולית"}
+                title={listening ? "מקליט… לחץ לעצירה" : "דבר בעברית — הטקסט יופיע בשדה"}
+                aria-pressed={listening}
+                onClick={toggleMic}
+                className={cn("grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent", listening && "animate-pulse bg-red-100 text-red-600 dark:bg-red-950 dark:text-red-400")}
+              >
+                <Mic className="size-5" />
+              </button>
+              <div className="flex-1" />
+              {thinking ? (
+                <button aria-label="עצור" onClick={stop} className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground"><Square className="size-4" /></button>
+              ) : (
+                <button aria-label="שלח" onClick={send} className="grid size-11 shrink-0 place-items-center rounded-xl bg-send text-send-foreground disabled:opacity-50" disabled={(!text.trim() && !pending.length) || uploading}><ArrowUp className="size-5" /></button>
+              )}
+            </div>
           </div>
           <p className="mt-2 text-center text-xs text-muted-foreground">
             Michael AI יכול לטעות. בדוק מידע חשוב. {uploading ? "מעלה קובץ..." : ""}
