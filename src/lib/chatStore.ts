@@ -22,7 +22,7 @@ export interface LegacyMessage {
   /** Generated image URLs (served by the server under /api/images/file/...). */
   images?: string[];
 }
-export interface LegacyChat { id: string; title: string; messages: LegacyMessage[]; createdAt: number }
+export interface LegacyChat { id: string; title: string; messages: LegacyMessage[]; createdAt: number; /** Locked chats can't be deleted (by mistake). */ locked?: boolean }
 
 const listeners = new Set<() => void>();
 let cache: LegacyChat[] | null = null;
@@ -81,14 +81,31 @@ export function renameLocalChat(id: string, title: string) {
   write(read().map((c) => (c.id === id ? { ...c, title: t } : c)));
 }
 
-/** Delete one chat. */
-export function deleteLocalChat(id: string) {
-  write(read().filter((c) => c.id !== id));
+/** Lock / unlock a chat. Returns the new locked state. */
+export function toggleLockLocalChat(id: string): boolean {
+  let next = false;
+  write(read().map((c) => {
+    if (c.id !== id) return c;
+    next = !c.locked;
+    return { ...c, locked: next };
+  }));
+  return next;
 }
 
-/** Delete every regular chat. */
-export function deleteAllLocalChats() {
-  write([]);
+/** Delete one chat. Locked chats are refused (returns false). */
+export function deleteLocalChat(id: string): boolean {
+  const chat = read().find((c) => c.id === id);
+  if (chat?.locked) return false;
+  write(read().filter((c) => c.id !== id));
+  return true;
+}
+
+/** Delete every regular chat except locked ones. Returns how many were deleted. */
+export function deleteAllLocalChats(): number {
+  const before = read();
+  const kept = before.filter((c) => c.locked);
+  write(kept);
+  return before.length - kept.length;
 }
 
 export function useLocalChats(): LegacyChat[] {
