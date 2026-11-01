@@ -1,10 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ArrowRight, Crown, Globe, Loader2, Plus, Send, Settings, Trash2, UsersRound, X } from "lucide-react";
+import { ArrowRight, Crown, Globe, Loader2, MessagesSquare, Plus, Send, Settings, Trash2, UsersRound, X } from "lucide-react";
 import {
-  chatTeamBot, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, patchTeamBot, patchTeamGroup,
-  type TBot, type TBotFull, type TGroup, type TeamStatus,
+  chatTeamBot, chatTeamGroup, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup,
+  type TBot, type TBotFull, type TGroup, type TGroupFull, type TeamStatus,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -79,7 +79,7 @@ const busy = (s: TeamStatus) => s === "work" || s === "think";
 const field = "min-h-11 w-full rounded-lg border border-border bg-background px-3 text-base outline-none focus:ring-1 focus:ring-ring";
 const area = "w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-base outline-none focus:ring-1 focus:ring-ring";
 
-type View = { k: "list" } | { k: "bot"; id: string; gid?: string } | { k: "group"; id: string };
+type View = { k: "list" } | { k: "bot"; id: string; gid?: string } | { k: "group"; id: string } | { k: "gchat"; id: string };
 
 // ---------- page ----------
 function TeamPage() {
@@ -115,7 +115,12 @@ function TeamPage() {
   if (view.k === "group") {
     const g = groups.find((x) => x.id === view.id);
     if (!g) return <div className="p-6 text-sm text-muted-foreground">הקבוצה לא נמצאה. <button className="underline" onClick={() => setView({ k: "list" })}>חזרה</button></div>;
-    return <GroupScreen g={g} bots={bots} onBack={() => setView({ k: "list" })} onOpen={(id) => setView({ k: "bot", id, gid: g.id })} onChanged={refresh} />;
+    return <GroupScreen g={g} bots={bots} onBack={() => setView({ k: "list" })} onOpen={(id) => setView({ k: "bot", id, gid: g.id })} onChat={() => setView({ k: "gchat", id: g.id })} onChanged={refresh} />;
+  }
+  if (view.k === "gchat") {
+    const g = groups.find((x) => x.id === view.id);
+    if (!g) return <div className="p-6 text-sm text-muted-foreground">הקבוצה לא נמצאה. <button className="underline" onClick={() => setView({ k: "list" })}>חזרה</button></div>;
+    return <GroupChat g={g} bots={bots} onBack={() => { setView({ k: "group", id: g.id }); void refresh(); }} onOpen={(id) => setView({ k: "bot", id, gid: g.id })} onChanged={refresh} />;
   }
 
   return (
@@ -143,7 +148,8 @@ function TeamPage() {
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2"><span className="truncate font-medium">{g.name}</span><span className="shrink-0 text-xs text-muted-foreground">{ms.length} בוטים</span></div>
-                <div className="truncate text-sm text-muted-foreground">{mgr ? `מנהל: ${mgr.name}` : "אין חברים"}{g.context ? ` · ${g.context}` : ""}</div>
+                <div className="truncate text-xs text-muted-foreground">{mgr ? `מנהל: ${mgr.name}` : "אין חברים"}</div>
+                <div className="truncate text-sm text-muted-foreground">{g.last ? `${g.last.who ? g.last.who + ": " : ""}${g.last.t}` : g.context || "אין הודעות עדיין"}</div>
               </div>
             </button>
           );
@@ -163,13 +169,13 @@ function TeamPage() {
           </button>
         ))}
       </div>
-      {adding && <AddSheet bots={bots} onClose={() => setAdding(false)} onDone={() => { setAdding(false); void refresh(); }} />}
+      {adding && <AddSheet bots={bots} groups={groups} onClose={() => setAdding(false)} onDone={() => { setAdding(false); void refresh(); }} />}
     </div>
   );
 }
 
 // ---------- add sheet ----------
-function AddSheet({ bots, onClose, onDone }: { bots: TBot[]; onClose: () => void; onDone: () => void }) {
+function AddSheet({ bots, groups, onClose, onDone }: { bots: TBot[]; groups: TGroup[]; onClose: () => void; onDone: () => void }) {
   const [tab, setTab] = useState<"bot" | "group">("bot");
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
@@ -177,6 +183,8 @@ function AddSheet({ bots, onClose, onDone }: { bots: TBot[]; onClose: () => void
   const [look, setLook] = useState(0);
   const [context, setContext] = useState("");
   const [sel, setSel] = useState<string[]>([]);
+  const [grp, setGrp] = useState(groups[0]?.id ?? "__new");
+  const [newGrp, setNewGrp] = useState("");
   const [saving, setSaving] = useState(false);
 
   const toggle = (id: string) => setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
@@ -184,9 +192,10 @@ function AddSheet({ bots, onClose, onDone }: { bots: TBot[]; onClose: () => void
   const save = async () => {
     if (!name.trim()) return toast.error("חסר שם");
     if (tab === "group" && sel.length === 0) return toast.error("בחר לפחות בוט אחד");
+    if (tab === "bot" && grp === "__new" && !newGrp.trim()) return toast.error("בחר קבוצה או תן שם לקבוצה חדשה");
     setSaving(true);
     try {
-      if (tab === "bot") await createTeamBot({ name: name.trim(), role: role.trim(), web, look });
+      if (tab === "bot") await createTeamBot({ name: name.trim(), role: role.trim(), web, look, ...(grp === "__new" ? { groupName: newGrp.trim() } : { groupId: grp }) });
       else await createTeamGroup({ name: name.trim(), context: context.trim(), members: sel });
       onDone();
     } catch (e) {
@@ -217,6 +226,12 @@ function AddSheet({ bots, onClose, onDone }: { bots: TBot[]; onClose: () => void
                   <button key={i} onClick={() => setLook(i)} className={cn("rounded-full p-0.5", look === i ? "ring-2 ring-primary" : "opacity-70")}><Avatar look={i} size={44} /></button>
                 ))}
               </div>
+              <div className="text-xs text-muted-foreground">כל בוט חייב להיות בקבוצה</div>
+              <select className={field} value={grp} onChange={(e) => setGrp(e.target.value)}>
+                {groups.map((g) => (<option key={g.id} value={g.id}>{g.name}</option>))}
+                <option value="__new">קבוצה חדשה…</option>
+              </select>
+              {grp === "__new" && <input className={field} placeholder="שם הקבוצה החדשה" value={newGrp} onChange={(e) => setNewGrp(e.target.value)} />}
             </>
           ) : (
             <>
@@ -376,7 +391,7 @@ function EditPanel({ bot, onSaved, onDeleted }: { bot: TBotFull; onSaved: () => 
 }
 
 // ---------- group ----------
-function GroupScreen({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TBot[]; onBack: () => void; onOpen: (id: string) => void; onChanged: () => void }) {
+function GroupScreen({ g, bots, onBack, onOpen, onChat, onChanged }: { g: TGroup; bots: TBot[]; onBack: () => void; onOpen: (id: string) => void; onChat: () => void; onChanged: () => void }) {
   const [name, setName] = useState(g.name);
   const [context, setContext] = useState(g.context);
   const [confirmDel, setConfirmDel] = useState(false);
@@ -401,9 +416,12 @@ function GroupScreen({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: 
         <div className="min-w-0 flex-1"><div className="truncate font-medium">{g.name}</div><div className="text-xs text-muted-foreground">{members.length} בוטים</div></div>
       </div>
       <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain p-4 pb-24">
+        <button onClick={onChat} className="mb-2 flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-primary font-medium text-primary-foreground">
+          <MessagesSquare className="size-4" /> צ׳אט הקבוצה
+        </button>
         {members[0] && (
-          <button onClick={() => onOpen(members[0].id)} className="mb-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-primary font-medium text-primary-foreground">
-            פתח צ׳אט עם המנהל: {members[0].name}
+          <button onClick={() => onOpen(members[0].id)} className="mb-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-border text-sm">
+            צ׳אט פרטי עם המנהל: {members[0].name}
           </button>
         )}
         <div className="mb-1 text-xs font-medium text-muted-foreground">חברי הקבוצה</div>
@@ -445,6 +463,104 @@ function GroupScreen({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: 
             )}
           </div>
           <p className="text-xs text-muted-foreground">מחיקת קבוצה לא מוחקת את הבוטים שלה.</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------- group chat ----------
+function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TBot[]; onBack: () => void; onOpen: (id: string) => void; onChanged: () => void }) {
+  const [data, setData] = useState<TGroupFull | null>(null);
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const endRef = useRef<HTMLDivElement>(null);
+  const lastLen = useRef(0);
+  const members = g.members.map((id) => bots.find((b) => b.id === id)).filter(Boolean) as TBot[];
+  const anyBusy = members.some((m) => busy(m.status));
+
+  const load = useCallback(async () => {
+    try { setData(await getTeamGroup(g.id)); } catch { /* keep */ }
+  }, [g.id]);
+
+  useEffect(() => {
+    void load();
+    const t = setInterval(() => void load(), anyBusy ? 2500 : 10000);
+    return () => clearInterval(t);
+  }, [load, anyBusy]);
+
+  useEffect(() => {
+    const n = data?.chat.length ?? 0;
+    if (n !== lastLen.current) { lastLen.current = n; endRef.current?.scrollIntoView({ block: "end" }); }
+  }, [data]);
+
+  const send = async () => {
+    const t = text.trim();
+    if (!t || sending) return;
+    setSending(true);
+    try {
+      await chatTeamGroup(g.id, t);
+      setText("");
+      await load();
+      onChanged();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "השליחה נכשלה");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const byName = (n?: string) => members.find((m) => m.name === n);
+  const chat = data?.chat ?? [];
+
+  return (
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col">
+      <div className="flex items-center gap-3 border-b border-border px-3 py-2">
+        <button onClick={onBack} aria-label="חזרה" className="grid size-10 place-items-center rounded-full"><ArrowRight className="size-5" /></button>
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-medium">{g.name}</div>
+          <div className="text-xs text-muted-foreground">{members.length} בוטים{anyBusy ? " · עובדים עכשיו" : ""}</div>
+        </div>
+        <div className="flex -space-x-2 space-x-reverse">
+          {members.slice(0, 4).map((m) => (<button key={m.id} onClick={() => onOpen(m.id)} aria-label={m.name} className="size-8 overflow-hidden rounded-full border-2 border-background bg-muted"><Art look={m.look} /></button>))}
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-3 py-3">
+        {!data && <div className="flex justify-center p-8"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>}
+        {data && chat.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">אין הודעות עדיין. כתוב משימה: המנהל יענה ויעביר לצוות. אפשר לפנות לבוט מסוים עם @שם.</p>}
+        <div className="flex flex-col gap-2">
+          {chat.map((m, i) => {
+            const who = byName(m.who);
+            if (m.w === "ev") return <div key={i} className="self-center rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{m.who ? `${m.who}: ` : ""}{m.t} · {fmt(m.at)}</div>;
+            if (m.w === "me") return (
+              <div key={i} className="max-w-[85%] self-start whitespace-pre-wrap rounded-2xl bg-primary px-3 py-2 text-[15px] leading-relaxed text-primary-foreground">
+                {m.t}<div className="mt-1 text-[10px] opacity-60">{fmt(m.at)}</div>
+              </div>
+            );
+            return (
+              <div key={i} className="flex max-w-[92%] items-end gap-2 self-end">
+                <div className="min-w-0 whitespace-pre-wrap rounded-2xl bg-muted px-3 py-2 text-[15px] leading-relaxed">
+                  <div className="mb-0.5 text-xs font-medium text-muted-foreground">{m.who}</div>
+                  {m.t}<div className="mt-1 text-[10px] opacity-60">{fmt(m.at)}</div>
+                </div>
+                {who ? <button onClick={() => onOpen(who.id)} className="shrink-0" aria-label={who.name}><Avatar look={who.look} size={32} /></button> : null}
+              </div>
+            );
+          })}
+          {anyBusy && <div className="flex items-center gap-2 self-end text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> {members.filter((m) => busy(m.status)).map((m) => m.name).join(", ")} עובדים…</div>}
+        </div>
+        <div ref={endRef} />
+      </div>
+      <div className="border-t border-border p-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom, 0px))" }}>
+        <div className="mb-2 flex gap-1.5 overflow-x-auto">
+          {members.map((m, i) => (<button key={m.id} onClick={() => setText((t) => `@${m.name} ${t}`)} className="flex min-h-8 shrink-0 items-center gap-1 rounded-full border border-border px-2 text-xs">{i === 0 && <Crown className="size-3 text-amber-400" />}@{m.name}</button>))}
+        </div>
+        <div className="flex items-end gap-2">
+          <textarea className={cn(area, "max-h-32 min-h-11 resize-none")} rows={1} placeholder="כתוב לקבוצה (המנהל יענה)" value={text} onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
+          <button onClick={send} disabled={sending || !text.trim()} aria-label="שליחה" className="grid size-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground disabled:opacity-50">
+            {sending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4 -scale-x-100" />}
+          </button>
         </div>
       </div>
     </div>
