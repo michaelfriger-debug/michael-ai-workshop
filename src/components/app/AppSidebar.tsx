@@ -40,7 +40,7 @@ function LiveThumb({ path, name, onNavigate }: { path: string; name: string; onN
   return (
     <div
       ref={boxRef}
-      className="relative w-[112px] shrink-0 overflow-hidden rounded-md border border-sidebar-border bg-black"
+      className="relative w-[112px] shrink-0 touch-pan-y overflow-hidden rounded-md border border-sidebar-border bg-black"
       style={{ aspectRatio: `${SCREEN_W} / ${SCREEN_H}` }}
     >
       <iframe
@@ -154,7 +154,7 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
   };
 
   return (
-    <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
+    <div className="flex h-full min-h-0 flex-col bg-sidebar text-sidebar-foreground">
       <div className="flex items-center gap-3 px-4 py-4">
         <Link to="/" onClick={onNavigate} aria-label="חזרה למסך הבית" title="חזרה למסך הבית" className="-m-1 flex min-h-11 flex-1 items-center gap-3 rounded-lg p-1 hover:bg-sidebar-accent">
           <div className="grid size-9 place-items-center rounded-lg bg-user-bubble font-bold text-user-bubble-foreground">M</div>
@@ -176,7 +176,7 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
         )}
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-3 pb-3">
+      <nav className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-3 pb-24">
         <Link to="/" onClick={onNavigate} className={cn(item, "border border-sidebar-border bg-background")}>
           <Plus className="size-4" /> שיחה חדשה
         </Link>
