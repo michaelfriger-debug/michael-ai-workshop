@@ -848,3 +848,25 @@ export async function restoreMemFile(agent: MemAgent, key: string, restore: stri
   if (isMockMode()) return;
   await request("/api/mem-files", postJson({ agent, key, restore }));
 }
+
+// ---------- Bot teams: a manager that builds and runs its own team (via /api/bot-teams) ----------
+export interface TeamBot { name: string; role: string; web: boolean; status: "idle" | "working" | "removed"; cost: number; tasks: number; result?: string }
+export interface BotTeam {
+  id: string; brief: string; model: string; maxBots: number; budget: number; status: "running" | "done" | "stopped" | "failed";
+  bots: TeamBot[]; log: { at: number; text: string }[]; cost: number; report: string; error: string; createdAt: number; endedAt?: number;
+}
+export interface BotTeamSummary { id: string; brief: string; status: BotTeam["status"]; cost: number; bots: number; createdAt: number }
+export async function startBotTeam(b: { brief: string; maxBots: number; budget: number; model: string }): Promise<{ id: string }> {
+  if (isMockMode()) throw new ApiError("צוות בוטים עובד רק באתר האמיתי");
+  return json("/api/bot-teams", postJson(b), { retries: 0 });
+}
+export async function listBotTeams(): Promise<BotTeamSummary[]> {
+  if (isMockMode()) return [];
+  return (await json<{ teams: BotTeamSummary[] }>("/api/bot-teams", { cache: "no-store" }, { retries: 0 })).teams;
+}
+export async function getBotTeam(id: string): Promise<BotTeam> {
+  return json(`/api/bot-teams/${enc(id)}`, { cache: "no-store" }, { retries: 0 });
+}
+export async function stopBotTeam(id: string): Promise<void> { await request(`/api/bot-teams/${enc(id)}/stop`, postJson({})); }
+export async function messageBotTeam(id: string, text: string): Promise<void> { await request(`/api/bot-teams/${enc(id)}/message`, postJson({ text })); }
+export async function deleteBotTeam(id: string): Promise<void> { await request(`/api/bot-teams/${enc(id)}`, { method: "DELETE" }); }
