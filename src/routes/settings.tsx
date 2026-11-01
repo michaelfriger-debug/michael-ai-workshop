@@ -83,12 +83,15 @@ function PushCard() {
 
 function ChatsCard() {
   const chats = useLocalChats();
+  const lockedCount = chats.filter((c) => c.locked).length;
+  const deletable = chats.length - lockedCount;
   const deleteAll = () => {
-    const typed = window.prompt(`פעולה זו תמחק לצמיתות ${chats.length} שיחות מהדפדפן.\nכדי לאשר, הקלד: מחק הכל`);
+    if (deletable === 0) { toast("אין שיחות למחיקה. כל השיחות נעולות"); return; }
+    const typed = window.prompt(`פעולה זו תמחק לצמיתות ${deletable} שיחות מהדפדפן${lockedCount ? ` (${lockedCount} שיחות נעולות יישארו)` : ""}.\nכדי לאשר, הקלד: מחק הכל`);
     if (typed === null) return;
     if (typed.trim() === "מחק הכל") {
-      deleteAllLocalChats();
-      toast.success("כל השיחות נמחקו");
+      const n = deleteAllLocalChats();
+      toast.success(`${n} שיחות נמחקו${lockedCount ? `, ${lockedCount} נעולות נשארו` : ""}`);
     } else {
       toast.error("הטקסט לא תאם, שום דבר לא נמחק");
     }
@@ -96,6 +99,7 @@ function ChatsCard() {
   return (
     <Card title="שיחות">
       <Row meta={`${chats.length}`}>שיחות שמורות בדפדפן</Row>
+      <Row meta={`${lockedCount}`}>שיחות נעולות</Row>
       <Btn className="mt-3 text-destructive" onClick={deleteAll}>מחק את כל השיחות</Btn>
     </Card>
   );
