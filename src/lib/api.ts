@@ -814,7 +814,7 @@ export async function uploadStoryMusic(file: File): Promise<{ id: string }> {
 
 /** Joins the clips, lays Hebrew narration over each scene and mixes background music. Poll with getVideoMerge, download with videoMergeFileUrl. */
 export async function startStoryRender(body: {
-  clips: { id: string; text: string }[]; voice: string; musicId?: string; musicVolume: number; clipVolume: number;
+  clips: { id: string; text: string; speak: boolean }[]; voice: string; subs: boolean; musicId?: string; musicVolume: number; clipVolume: number;
 }): Promise<{ id: string }> {
   if (isMockMode()) throw new ApiError("הפקת סרט עם קריינות עובדת רק באתר האמיתי");
   return json("/api/story-render", postJson(body), { retries: 0 });
