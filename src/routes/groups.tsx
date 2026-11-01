@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ArrowRight, Crown, Globe, Loader2, MessagesSquare, Plus, Send, Settings, Trash2, UsersRound, X } from "lucide-react";
 import {
-  chatTeamBot, chatTeamGroup, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup,
+  chatTeamBot, chatTeamGroup, teamShotUrl, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup,
   type TBot, type TBotFull, type TGroup, type TGroupFull, type TeamStatus,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -324,7 +324,10 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string; 
         <div className="flex flex-col gap-2">
           {bot.chat.map((m, i) =>
             m.w === "ev" ? (
-              <div key={i} className="self-center rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{m.t} · {fmt(m.at)}</div>
+              <div key={i} className="flex flex-col items-center gap-1 self-center">
+                <div className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{m.t} · {fmt(m.at)}</div>
+                {m.img && <Shot id={m.img} />}
+              </div>
             ) : (
               <div key={i} className={cn("max-w-[85%] whitespace-pre-wrap rounded-2xl px-3 py-2 text-[15px] leading-relaxed", m.w === "me" ? "self-start bg-primary text-primary-foreground" : "self-end bg-muted")}>
                 {m.t}
@@ -533,7 +536,12 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
         <div className="flex flex-col gap-2">
           {chat.map((m, i) => {
             const who = byName(m.who);
-            if (m.w === "ev") return <div key={i} className="self-center rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{m.who ? `${m.who}: ` : ""}{m.t} · {fmt(m.at)}</div>;
+            if (m.w === "ev") return (
+              <div key={i} className="flex flex-col items-center gap-1 self-center">
+                <div className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{m.who ? `${m.who}: ` : ""}{m.t} · {fmt(m.at)}</div>
+                {m.img && <Shot id={m.img} />}
+              </div>
+            );
             if (m.w === "me") return (
               <div key={i} className="max-w-[85%] self-start whitespace-pre-wrap rounded-2xl bg-primary px-3 py-2 text-[15px] leading-relaxed text-primary-foreground">
                 {m.t}<div className="mt-1 text-[10px] opacity-60">{fmt(m.at)}</div>
@@ -566,5 +574,22 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
         </div>
       </div>
     </div>
+  );
+}
+
+function Shot({ id }: { id: string }) {
+  const [big, setBig] = useState(false);
+  const src = teamShotUrl(id);
+  return (
+    <>
+      <button onClick={() => setBig(true)} className="overflow-hidden rounded-lg border border-border" aria-label="הגדל צילום מסך">
+        <img src={src} alt="צילום מסך מהדפדפן של הבוט" loading="lazy" className="h-28 w-auto max-w-[70vw] object-cover object-top" />
+      </button>
+      {big && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-3" onClick={() => setBig(false)}>
+          <img src={src} alt="צילום מסך מהדפדפן של הבוט" className="max-h-full max-w-full rounded-lg" />
+        </div>
+      )}
+    </>
   );
 }
