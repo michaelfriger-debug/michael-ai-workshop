@@ -3,8 +3,8 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent as RMouseEven
 import { toast } from "sonner";
 import { Activity, ArrowRight, Crown, Globe, Loader2, MessagesSquare, Plus, Send, Settings, Trash2, UsersRound, X } from "lucide-react";
 import {
-  chatTeamBot, chatTeamGroup, getActivity, getLiveInfo, liveClose, liveFrameUrl, liveInput, teamShotUrl, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup, runTeamGroup,
-  type TActBot, type TActEntry, type TBot, type TBotFull, type TGroup, type TGroupFull, type TeamStatus,
+  chatTeamBot, chatTeamGroup, getActivity, getLiveInfo, liveClose, liveFrameUrl, liveInput, teamShotUrl, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup, runTeamGroup, getIssues, setIssueStatus, deleteIssue,
+  type TActBot, type TActEntry, type TIssue, type TBot, type TBotFull, type TGroup, type TGroupFull, type TeamStatus,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -769,12 +769,66 @@ function LiveScreen({ id, url, busy, onClosed }: { id: string; url: string; busy
 }
 
 // ---------- activity of everyone ----------
+function IssuesPane({ issues, onChanged, onBig }: { issues: TIssue[]; onChanged: () => void; onBig: (id: string) => void }) {
+  const [all, setAll] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  const shown = issues.filter((x) => all || x.st === "new");
+  const sevCls = { high: "bg-destructive/15 text-destructive", medium: "bg-amber-500/15 text-amber-500", low: "bg-muted text-muted-foreground" } as const;
+  const sevLbl = { high: "גבוהה", medium: "בינונית", low: "נמוכה" } as const;
+  const copy = async (it: TIssue) => {
+    try { await navigator.clipboard.writeText(it.prompt); toast.success("הפרומט הועתק"); }
+    catch { setOpen(it.id); toast.info("סמן את הפרומט והעתק ידנית"); }
+  };
+  const st = async (it: TIssue, v: TIssue["st"]) => { try { await setIssueStatus(it.id, v); onChanged(); } catch (e) { toast.error(e instanceof Error ? e.message : "שגיאה"); } };
+  const del = async (it: TIssue) => { try { await deleteIssue(it.id); onChanged(); } catch (e) { toast.error(e instanceof Error ? e.message : "שגיאה"); } };
+  return (
+    <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-3 pb-24 pt-2">
+      <label className="mb-2 flex min-h-9 items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" className="size-4" checked={all} onChange={(e) => setAll(e.target.checked)} />הצג גם טופלו והתעלמתי</label>
+      {shown.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">אין בעיות פתוחות. כשבוט בודק ימצא בעיה באתר, יופיע כאן כרטיס עם פרומט מוכן לתיקון.</p>}
+      <div className="flex flex-col gap-3">
+        {shown.map((it) => (
+          <div key={it.id} className={cn("rounded-xl border border-border bg-card p-3", it.st !== "new" && "opacity-60")}>
+            <div className="flex items-start gap-2">
+              <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[11px]", sevCls[it.sev])}>{sevLbl[it.sev]}</span>
+              <div className="min-w-0 flex-1 font-medium">{it.title}</div>
+            </div>
+            <div className="mt-1 text-xs text-muted-foreground">{it.bot} · {new Date(it.at).toLocaleString("he-IL", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}{it.device ? ` · ${it.device}` : ""}</div>
+            {it.page && <div className="mt-1 truncate text-xs text-muted-foreground" dir="ltr">{it.page}</div>}
+            {it.img && <button onClick={() => onBig(it.img)} className="mt-2 overflow-hidden rounded border border-border"><img src={teamShotUrl(it.img)} alt="" loading="lazy" className="h-20 w-auto" /></button>}
+            {(it.steps || it.expected || it.actual) && (
+              <div className="mt-2 space-y-1 text-sm">
+                {it.steps && <div><span className="text-xs text-muted-foreground">צעדים: </span><span className="whitespace-pre-wrap">{it.steps}</span></div>}
+                {it.expected && <div><span className="text-xs text-muted-foreground">צריך להיות: </span>{it.expected}</div>}
+                {it.actual && <div><span className="text-xs text-muted-foreground">קורה: </span>{it.actual}</div>}
+              </div>
+            )}
+            {open === it.id && <textarea readOnly rows={5} value={it.prompt} onFocus={(e) => e.currentTarget.select()} className="mt-2 w-full rounded-lg border border-border bg-background p-2 text-sm" />}
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button onClick={() => void copy(it)} className="min-h-10 flex-1 rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground">העתק פרומט</button>
+              <button onClick={() => setOpen(open === it.id ? null : it.id)} className="min-h-10 rounded-lg border border-border px-3 text-sm">{open === it.id ? "הסתר" : "הצג"}</button>
+              {it.st === "new" ? (<>
+                <button onClick={() => void st(it, "done")} className="min-h-10 rounded-lg border border-border px-3 text-sm">טופל</button>
+                <button onClick={() => void st(it, "ignored")} className="min-h-10 rounded-lg border border-border px-3 text-sm">התעלם</button>
+              </>) : (
+                <button onClick={() => void st(it, "new")} className="min-h-10 rounded-lg border border-border px-3 text-sm">פתח מחדש</button>
+              )}
+              <button onClick={() => void del(it)} aria-label="מחק" className="grid min-h-10 place-items-center rounded-lg border border-destructive/50 px-3 text-destructive"><Trash2 className="size-4" /></button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function ActivityScreen({ onBack, onOpenBot }: { onBack: () => void; onOpenBot: (id: string) => void }) {
   const [bots, setBots] = useState<TActBot[]>([]);
   const [act, setAct] = useState<TActEntry[]>([]);
   const [filter, setFilter] = useState<string | null>(null);
   const [big, setBig] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [tab, setTab] = useState<"act" | "issues">("act");
+  const [issues, setIssues] = useState<TIssue[]>([]);
   const since = useRef(0);
 
   useEffect(() => {
@@ -794,6 +848,7 @@ function ActivityScreen({ onBack, onOpenBot }: { onBack: () => void; onOpenBot: 
         }
         setLoaded(true);
       } catch { /* keep */ }
+      try { const is = await getIssues(); if (!stop) setIssues(is); } catch { /* keep */ }
     };
     void tick();
     const t = setInterval(() => void tick(), 2500);
@@ -811,6 +866,12 @@ function ActivityScreen({ onBack, onOpenBot }: { onBack: () => void; onOpenBot: 
         <button onClick={onBack} aria-label="חזרה" className="grid size-10 place-items-center rounded-full"><ArrowRight className="size-5" /></button>
         <div className="min-w-0 flex-1"><div className="font-medium">פעילות הצוות</div><div className="text-xs text-muted-foreground">עלות מצטברת ${total.toFixed(3)} · מתעדכן אוטומטית</div></div>
       </div>
+      <div className="flex gap-2 border-b border-border p-2">
+        <button onClick={() => setTab("act")} className={cn("min-h-10 flex-1 rounded-lg border text-sm", tab === "act" ? "border-primary bg-primary/10 font-medium" : "border-border")}>פעילות</button>
+        <button onClick={() => setTab("issues")} className={cn("min-h-10 flex-1 rounded-lg border text-sm", tab === "issues" ? "border-primary bg-primary/10 font-medium" : "border-border")}>בעיות{issues.filter((x) => x.st === "new").length ? ` (${issues.filter((x) => x.st === "new").length})` : ""}</button>
+      </div>
+      {tab === "issues" && <IssuesPane issues={issues} onChanged={async () => { try { setIssues(await getIssues()); } catch { /* keep */ } }} onBig={setBig} />}
+      {tab === "act" && (<>
       <div className="flex gap-2 overflow-x-auto border-b border-border p-2">
         {bots.map((b) => (
           <button key={b.id} onClick={() => onOpenBot(b.id)} className="flex w-44 shrink-0 items-center gap-2 rounded-lg border border-border p-2 text-start">
@@ -847,6 +908,7 @@ function ActivityScreen({ onBack, onOpenBot }: { onBack: () => void; onOpenBot: 
           })}
         </div>
       </div>
+      </>)}
       {big && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-3" onClick={() => setBig(null)}>
           <img src={teamShotUrl(big)} alt="" className="max-h-full max-w-full rounded-lg" />
