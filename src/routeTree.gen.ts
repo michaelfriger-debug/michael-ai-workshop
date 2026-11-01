@@ -10,7 +10,14 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as BotsRouteImport } from './routes/bots'
+import { Route as GroupsRouteImport } from './routes/groups'
+import { Route as ManagerRouteImport } from './routes/manager'
+import { Route as MemoryRouteImport } from './routes/memory'
+import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as StoryRouteImport } from './routes/story'
+import { Route as VideoRouteImport } from './routes/video'
 import { Route as AgentAgentIdRouteImport } from './routes/agent.$agentId'
 import { Route as ChatChatIdRouteImport } from './routes/chat.$chatId'
 import { Route as WWorkspaceIdRouteImport } from './routes/w.$workspaceId'
@@ -23,9 +30,44 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const BotsRoute = BotsRouteImport.update({
+  id: '/bots',
+  path: '/bots',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GroupsRoute = GroupsRouteImport.update({
+  id: '/groups',
+  path: '/groups',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ManagerRoute = ManagerRouteImport.update({
+  id: '/manager',
+  path: '/manager',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MemoryRoute = MemoryRouteImport.update({
+  id: '/memory',
+  path: '/memory',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const NotificationsRoute = NotificationsRouteImport.update({
+  id: '/notifications',
+  path: '/notifications',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const StoryRoute = StoryRouteImport.update({
+  id: '/story',
+  path: '/story',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VideoRoute = VideoRouteImport.update({
+  id: '/video',
+  path: '/video',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AgentAgentIdRoute = AgentAgentIdRouteImport.update({
@@ -62,7 +104,14 @@ const WWorkspaceIdAgentsAgentIdRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/bots': typeof BotsRoute
+  '/groups': typeof GroupsRoute
+  '/manager': typeof ManagerRoute
+  '/memory': typeof MemoryRoute
+  '/notifications': typeof NotificationsRoute
   '/settings': typeof SettingsRoute
+  '/story': typeof StoryRoute
+  '/video': typeof VideoRoute
   '/agent/$agentId': typeof AgentAgentIdRoute
   '/chat/$chatId': typeof ChatChatIdRoute
   '/w/$workspaceId': typeof WWorkspaceIdRoute
@@ -72,7 +121,14 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/bots': typeof BotsRoute
+  '/groups': typeof GroupsRoute
+  '/manager': typeof ManagerRoute
+  '/memory': typeof MemoryRoute
+  '/notifications': typeof NotificationsRoute
   '/settings': typeof SettingsRoute
+  '/story': typeof StoryRoute
+  '/video': typeof VideoRoute
   '/agent/$agentId': typeof AgentAgentIdRoute
   '/chat/$chatId': typeof ChatChatIdRoute
   '/w/$workspaceId': typeof WWorkspaceIdRoute
@@ -83,7 +139,14 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/bots': typeof BotsRoute
+  '/groups': typeof GroupsRoute
+  '/manager': typeof ManagerRoute
+  '/memory': typeof MemoryRoute
+  '/notifications': typeof NotificationsRoute
   '/settings': typeof SettingsRoute
+  '/story': typeof StoryRoute
+  '/video': typeof VideoRoute
   '/agent/$agentId': typeof AgentAgentIdRoute
   '/chat/$chatId': typeof ChatChatIdRoute
   '/w/$workspaceId': typeof WWorkspaceIdRoute
@@ -95,7 +158,14 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/bots'
+    | '/groups'
+    | '/manager'
+    | '/memory'
+    | '/notifications'
     | '/settings'
+    | '/story'
+    | '/video'
     | '/agent/$agentId'
     | '/chat/$chatId'
     | '/w/$workspaceId'
@@ -105,7 +175,14 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/bots'
+    | '/groups'
+    | '/manager'
+    | '/memory'
+    | '/notifications'
     | '/settings'
+    | '/story'
+    | '/video'
     | '/agent/$agentId'
     | '/chat/$chatId'
     | '/w/$workspaceId'
@@ -115,7 +192,14 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/bots'
+    | '/groups'
+    | '/manager'
+    | '/memory'
+    | '/notifications'
     | '/settings'
+    | '/story'
+    | '/video'
     | '/agent/$agentId'
     | '/chat/$chatId'
     | '/w/$workspaceId'
@@ -126,7 +210,14 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  BotsRoute: typeof BotsRoute
+  GroupsRoute: typeof GroupsRoute
+  ManagerRoute: typeof ManagerRoute
+  MemoryRoute: typeof MemoryRoute
+  NotificationsRoute: typeof NotificationsRoute
   SettingsRoute: typeof SettingsRoute
+  StoryRoute: typeof StoryRoute
+  VideoRoute: typeof VideoRoute
   AgentAgentIdRoute: typeof AgentAgentIdRoute
   ChatChatIdRoute: typeof ChatChatIdRoute
   WWorkspaceIdRoute: typeof WWorkspaceIdRoute
@@ -144,11 +235,60 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/bots': {
+      id: '/bots'
+      path: '/bots'
+      fullPath: '/bots'
+      preLoaderRoute: typeof BotsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/groups': {
+      id: '/groups'
+      path: '/groups'
+      fullPath: '/groups'
+      preLoaderRoute: typeof GroupsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/manager': {
+      id: '/manager'
+      path: '/manager'
+      fullPath: '/manager'
+      preLoaderRoute: typeof ManagerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/memory': {
+      id: '/memory'
+      path: '/memory'
+      fullPath: '/memory'
+      preLoaderRoute: typeof MemoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/notifications': {
+      id: '/notifications'
+      path: '/notifications'
+      fullPath: '/notifications'
+      preLoaderRoute: typeof NotificationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings': {
       id: '/settings'
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/story': {
+      id: '/story'
+      path: '/story'
+      fullPath: '/story'
+      preLoaderRoute: typeof StoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/video': {
+      id: '/video'
+      path: '/video'
+      fullPath: '/video'
+      preLoaderRoute: typeof VideoRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/agent/$agentId': {
@@ -198,7 +338,14 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  BotsRoute: BotsRoute,
+  GroupsRoute: GroupsRoute,
+  ManagerRoute: ManagerRoute,
+  MemoryRoute: MemoryRoute,
+  NotificationsRoute: NotificationsRoute,
   SettingsRoute: SettingsRoute,
+  StoryRoute: StoryRoute,
+  VideoRoute: VideoRoute,
   AgentAgentIdRoute: AgentAgentIdRoute,
   ChatChatIdRoute: ChatChatIdRoute,
   WWorkspaceIdRoute: WWorkspaceIdRoute,
