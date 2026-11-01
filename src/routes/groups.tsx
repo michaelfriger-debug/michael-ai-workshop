@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent as RMouseEven
 import { toast } from "sonner";
 import { Activity, ArrowRight, Crown, FlaskConical, Globe, Loader2, MessagesSquare, Plus, Send, Settings, Trash2, UsersRound, X } from "lucide-react";
 import {
-  chatTeamBot, chatTeamGroup, getActivity, getLiveInfo, liveClose, liveFrameUrl, liveInput, teamShotUrl, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup, runTeamGroup, getIssues, setIssueStatus, deleteIssue, startUserTest,
+  chatTeamBot, chatTeamGroup, getActivity, getLiveInfo, liveClose, liveFrameUrl, liveInput, teamShotUrl, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup, runTeamGroup, getIssues, setIssueStatus, deleteIssue, startUserTest, createTeamProject,
   type TActBot, type TActEntry, type TIssue, type TBot, type TBotFull, type TGroup, type TGroupFull, type TeamStatus,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -177,14 +177,36 @@ function TeamPage() {
           </button>
         ))}
       </div>
-      {adding && <AddSheet bots={bots} groups={groups} onClose={() => setAdding(false)} onDone={() => { setAdding(false); void refresh(); }} />}
+      {adding && <AddSheet bots={bots} groups={groups} onClose={() => setAdding(false)} onDone={() => { setAdding(false); void refresh(); }} onProject={async (id) => { await refresh(); setAdding(false); setView({ k: "gchat", id }); }} />}
     </div>
   );
 }
 
 // ---------- add sheet ----------
-function AddSheet({ bots, groups, onClose, onDone }: { bots: TBot[]; groups: TGroup[]; onClose: () => void; onDone: () => void }) {
-  const [tab, setTab] = useState<"bot" | "group">("bot");
+function ProjectForm({ onCreated }: { onCreated: (id: string) => void | Promise<void> }) {
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [brief, setBrief] = useState("");
+  const [busy1, setBusy1] = useState(false);
+  const go = async () => {
+    if (!name.trim() || !brief.trim()) return toast.error("חסר שם או תיאור משימה");
+    setBusy1(true);
+    try { const r = await createTeamProject({ name: name.trim(), url: url.trim() || undefined, brief: brief.trim() }); await onCreated(r.id); }
+    catch (e) { toast.error(e instanceof Error ? e.message : "שגיאה"); setBusy1(false); }
+  };
+  return (
+    <div className="flex flex-col gap-3">
+      <input className={field} placeholder="שם הפרויקט" value={name} onChange={(e) => setName(e.target.value)} />
+      <input dir="ltr" className={field} placeholder="כתובת אתר (אם יש)" value={url} onChange={(e) => setUrl(e.target.value)} />
+      <textarea className={area} rows={5} placeholder="מה המשימה? תאר במילים שלך מה אתה רוצה שייבדק, ייחקר או ינותח" value={brief} onChange={(e) => setBrief(e.target.value)} />
+      <p className="text-xs text-muted-foreground">נוצר מנהל אחד לפרויקט. הוא מנתח את המשימה, יוצר את העובדים שהוא צריך, מפעיל אותם ובודק את העבודה שלהם, ובסוף מגיש לך דוח. אתה מדבר רק איתו. עלות עד כ-$2 לריצה.</p>
+      <button onClick={() => void go()} disabled={busy1} className="min-h-12 rounded-lg bg-primary font-medium text-primary-foreground disabled:opacity-60">{busy1 ? "יוצר…" : "צור פרויקט והתחל"}</button>
+    </div>
+  );
+}
+
+function AddSheet({ bots, groups, onClose, onDone, onProject }: { bots: TBot[]; groups: TGroup[]; onClose: () => void; onDone: () => void; onProject: (id: string) => void | Promise<void> }) {
+  const [tab, setTab] = useState<"project" | "bot" | "group">("project");
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
   const [web, setWeb] = useState(false);
@@ -217,13 +239,14 @@ function AddSheet({ bots, groups, onClose, onDone }: { bots: TBot[]; groups: TGr
       <div className="mx-auto max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-t-2xl border border-border bg-card p-4 pb-8" onClick={(e) => e.stopPropagation()}>
         <div className="mb-3 flex items-center justify-between">
           <div className="flex gap-1 rounded-lg bg-muted p-1">
-            {(["bot", "group"] as const).map((t) => (
-              <button key={t} onClick={() => setTab(t)} className={cn("min-h-9 rounded-md px-4 text-sm", tab === t ? "bg-background font-medium" : "text-muted-foreground")}>{t === "bot" ? "בוט" : "קבוצה"}</button>
+            {(["project", "bot", "group"] as const).map((t) => (
+              <button key={t} onClick={() => setTab(t)} className={cn("min-h-9 rounded-md px-4 text-sm", tab === t ? "bg-background font-medium" : "text-muted-foreground")}>{t === "project" ? "פרויקט" : t === "bot" ? "בוט" : "קבוצה"}</button>
             ))}
           </div>
           <button onClick={onClose} aria-label="סגירה" className="grid size-10 place-items-center rounded-full"><X className="size-5" /></button>
         </div>
-        <div className="flex flex-col gap-3">
+        {tab === "project" && <ProjectForm onCreated={onProject} />}
+        <div className={cn("flex flex-col gap-3", tab === "project" && "hidden")}>
           <input className={field} placeholder={tab === "bot" ? "שם הבוט" : "שם הקבוצה"} value={name} onChange={(e) => setName(e.target.value)} />
           {tab === "bot" ? (
             <>
@@ -611,11 +634,11 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
         <div ref={endRef} />
       </div>
       <div className="border-t border-border p-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom, 0px))" }}>
-        <div className="mb-2 flex gap-1.5 overflow-x-auto">
+        <div className={cn("mb-2 flex gap-1.5 overflow-x-auto", g.project && "hidden")}>
           {members.map((m, i) => (<button key={m.id} onClick={() => setText((t) => `@${m.name} ${t}`)} className="flex min-h-8 shrink-0 items-center gap-1 rounded-full border border-border px-2 text-xs">{i === 0 && <Crown className="size-3 text-amber-400" />}@{m.name}</button>))}
         </div>
         <div className="flex items-end gap-2">
-          <textarea className={cn(area, "max-h-32 min-h-11 resize-none")} rows={1} placeholder="כתוב לקבוצה (המנהל יענה)" value={text} onChange={(e) => setText(e.target.value)}
+          <textarea className={cn(area, "max-h-32 min-h-11 resize-none")} rows={1} placeholder={g.project ? "כתוב למנהל הפרויקט" : "כתוב לקבוצה (המנהל יענה)"} value={text} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
           <button onClick={send} disabled={sending || !text.trim()} aria-label="שליחה" className="grid size-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground disabled:opacity-50">
             {sending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4 -scale-x-100" />}
