@@ -549,6 +549,7 @@ export async function getVideoModels(): Promise<VideoModel[]> {
 export async function createVideo(body: {
   model: string; prompt?: string; duration?: number; aspect_ratio?: string; resolution?: string; generate_audio?: boolean;
   frame_images?: { type: "image_url"; image_url: { url: string }; frame_type: "first_frame" | "last_frame" }[];
+  input_references?: { type: "image_url"; image_url: { url: string } }[];
 }): Promise<VideoJob> {
   if (isMockMode()) {
     const id = `gen-vid-${Date.now()}-${"x".repeat(20)}`;
@@ -762,13 +763,14 @@ export async function getVideoLastFrame(id: string): Promise<string> {
 }
 
 /** Splits a story into short, self-contained video prompts (one per scene). */
-export async function planStoryScenes(story: string, count: number, seconds: number | null, opts?: { start?: boolean; end?: boolean }, signal?: AbortSignal): Promise<string[]> {
+export async function planStoryScenes(story: string, count: number, seconds: number | null, opts?: { start?: boolean; end?: boolean; char?: boolean }, signal?: AbortSignal): Promise<string[]> {
   const sys =
     "You are a film director's assistant. Split the user's story into exactly " + count + " consecutive scenes for an AI video model" +
     (seconds ? ", each about " + seconds + " seconds long" : "") + ". " +
     "Write every scene prompt in English. Each prompt must be fully self-contained: repeat the main characters' look (for example 'orange tabby cat') and the setting, " +
     "describe one clear action and the camera, keep the same visual style in all scenes. No dialogue text, no on-screen text. " +
     (opts?.start ? "The first scene starts from a reference image the user provides, so describe motion that continues from it. " : "") +
+    (opts?.char ? "The main character appears in a reference image attached to every scene, so always describe the same character with the same short description and do not invent a different look. " : "") +
     (opts?.end ? "The last scene ends on a reference image the user provides, so build toward a final moment that settles into it. " : "") +
     "Answer with ONLY a JSON array of " + count + " strings, nothing else.";
   const raw = await streamChat(
