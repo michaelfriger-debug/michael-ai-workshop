@@ -679,6 +679,17 @@ export async function updateNotifications(ids: string[], action: "read" | "unrea
   if (isMockMode()) return;
   await request("/api/notifications/update", postJson({ ids, action }));
 }
+/** Edit title/body of an existing notification. */
+export async function editNotification(id: string, patch: { title: string; body: string }): Promise<void> {
+  if (isMockMode()) return;
+  await request("/api/notifications/edit", postJson({ id, ...patch }));
+}
+/** Add a manual note/notification to the center. */
+export async function addNotification(n: { title: string; body: string }): Promise<AppNotification> {
+  if (isMockMode()) return { id: String(Date.now()), title: n.title, body: n.body, url: "/notifications", source: "system", at: Date.now(), read: true };
+  const r = await json<{ item: AppNotification }>("/api/notifications/add", postJson(n));
+  return r.item;
+}
 export async function clearNotifications(): Promise<void> {
   if (isMockMode()) return;
   await request("/api/notifications/clear", postJson({}));
