@@ -1,440 +1,452 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ArrowRight, Building2, Globe, Loader2, Plus, Send, Trash2, User, Users } from "lucide-react";
-import { PageHeader } from "@/components/app/PageHeader";
+import { ArrowRight, Crown, Globe, Loader2, Plus, Send, Settings, Trash2, UsersRound, X } from "lucide-react";
 import {
-  addGroupBot, chatBotGroup, clearBotGroup, createBotGroup, deleteBotGroup, deleteGroupBot, getBotGroup, listBotGroups, patchBotGroup, patchGroupBot,
-  type BotGroup, type BotGroupSummary, type GroupBot, type NewGroupBot,
+  chatTeamBot, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, patchTeamBot, patchTeamGroup,
+  type TBot, type TBotFull, type TGroup, type TeamStatus,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/groups")({
-  head: () => ({ meta: [{ title: "חברות בוטים · Michael AI" }, { name: "description", content: "חברות של בוטים עם זיכרון קבוע" }] }),
-  component: GroupsPage,
+  head: () => ({ meta: [{ title: "הצוות שלי · Michael AI" }, { name: "description", content: "בוטים וקבוצות עם זיכרון קבוע" }] }),
+  component: TeamPage,
 });
 
-const usd = (n: number) => `$${n < 0.1 ? n.toFixed(3) : n.toFixed(2)}`;
-const field = "min-h-11 rounded-lg border border-border bg-background px-3 text-base outline-none focus:ring-1 focus:ring-ring";
+// ---------- characters (original flat-shaded busts) ----------
+const LOOKS = [
+  { c: "#6d5efc", head: 0, eyes: 0, acc: 0 },
+  { c: "#14b8a6", head: 1, eyes: 1, acc: 1 },
+  { c: "#f59e0b", head: 2, eyes: 2, acc: 2 },
+  { c: "#ec4899", head: 0, eyes: 1, acc: 3 },
+  { c: "#3b82f6", head: 1, eyes: 2, acc: 4 },
+  { c: "#22c55e", head: 2, eyes: 0, acc: 0 },
+];
+const lookOf = (i: number) => LOOKS[((i % LOOKS.length) + LOOKS.length) % LOOKS.length];
+
+function Art({ look }: { look: number }) {
+  const L = lookOf(look);
+  const skin = "#e9d8c4";
+  const shade = "rgba(0,0,0,.18)";
+  return (
+    <svg viewBox="0 0 100 100" className="size-full" aria-hidden>
+      <rect width="100" height="100" fill={L.c} opacity=".28" />
+      <path d="M12 100c2-22 18-32 38-32s36 10 38 32z" fill={L.c} />
+      <path d="M50 68v-8" stroke={shade} strokeWidth="10" />
+      {L.acc === 4 && <line x1="50" y1="12" x2="50" y2="24" stroke={L.c} strokeWidth="3" />}
+      {L.acc === 4 && <circle cx="50" cy="11" r="4" fill={L.c} />}
+      {L.acc === 1 && (<><circle cx="27" cy="38" r="8" fill={L.c} /><circle cx="73" cy="38" r="8" fill={L.c} /></>)}
+      {L.head === 0 && <ellipse cx="50" cy="42" rx="22" ry="25" fill={skin} />}
+      {L.head === 1 && <rect x="28" y="18" width="44" height="50" rx="9" fill={skin} />}
+      {L.head === 2 && <path d="M50 16l22 12v28L50 68 28 56V28z" fill={skin} />}
+      <path d="M50 16c14 0 22 10 22 26h-6c0-10-6-16-16-16z" fill={shade} opacity=".5" />
+      {L.acc === 2 && <ellipse cx="50" cy="20" rx="28" ry="6" fill="none" stroke="#fde68a" strokeWidth="3" />}
+      {L.acc === 3 && (<><path d="M30 40a20 20 0 0 1 40 0" fill="none" stroke="#1f2937" strokeWidth="4" /><rect x="24" y="38" width="7" height="12" rx="3" fill="#1f2937" /><rect x="69" y="38" width="7" height="12" rx="3" fill="#1f2937" /></>)}
+      {L.acc === 0 && <path d="M28 30c4-14 40-14 44 0l-4 2c-6-9-30-9-36 0z" fill="#374151" />}
+      {L.eyes === 0 && <rect x="34" y="38" width="32" height="9" rx="4.5" fill="#111827" />}
+      {L.eyes === 0 && <rect x="38" y="40" width="10" height="3" rx="1.5" fill="#67e8f9" />}
+      {L.eyes === 1 && (<><circle cx="40" cy="42" r="7" fill="none" stroke="#111827" strokeWidth="2.5" /><circle cx="60" cy="42" r="7" fill="none" stroke="#111827" strokeWidth="2.5" /><line x1="47" y1="42" x2="53" y2="42" stroke="#111827" strokeWidth="2.5" /><circle cx="40" cy="42" r="2.2" fill="#111827" /><circle cx="60" cy="42" r="2.2" fill="#111827" /></>)}
+      {L.eyes === 2 && (<><circle cx="41" cy="42" r="3.2" fill="#111827" /><circle cx="59" cy="42" r="3.2" fill="#111827" /></>)}
+      <path d="M42 56q8 6 16 0" fill="none" stroke="#9a6b4f" strokeWidth="2.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+const ST: Record<TeamStatus, { label: string; dot: string; chip: string }> = {
+  idle: { label: "ממתין", dot: "bg-zinc-500", chip: "text-zinc-400" },
+  work: { label: "עובד", dot: "bg-amber-400 animate-pulse", chip: "text-amber-400" },
+  think: { label: "חושב", dot: "bg-violet-400 animate-pulse", chip: "text-violet-400" },
+  done: { label: "סיים", dot: "bg-emerald-400", chip: "text-emerald-400" },
+};
+
+function Avatar({ look, status, size = 48 }: { look: number; status?: TeamStatus; size?: number }) {
+  return (
+    <div className="relative shrink-0" style={{ width: size, height: size }}>
+      <div className="size-full overflow-hidden rounded-full border border-border bg-muted"><Art look={look} /></div>
+      {status && <span className={cn("absolute bottom-0 end-0 size-3 rounded-full border-2 border-background", ST[status].dot)} />}
+    </div>
+  );
+}
+
+function fmt(at: number) {
+  if (!at) return "";
+  const d = new Date(at);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleDateString("he-IL", { day: "numeric", month: "short" });
+}
+const busy = (s: TeamStatus) => s === "work" || s === "think";
+const field = "min-h-11 w-full rounded-lg border border-border bg-background px-3 text-base outline-none focus:ring-1 focus:ring-ring";
 const area = "w-full resize-y rounded-lg border border-border bg-background px-3 py-2 text-base outline-none focus:ring-1 focus:ring-ring";
 
-const DEPTS = ["הנהלה", "שיווק", "מכירות", "תמיכה", "מוצר", "תפעול", "כספים"];
-const CEO_ROLE = "אתה המנהל הראשי. אתה מקבל משימות מהבעלים, מפרק אותן, מעביר לכפופים הישירים שלך, ומחזיר תשובה מסכמת עם המלצה אחת ברורה.";
+type View = { k: "list" } | { k: "bot"; id: string; gid?: string } | { k: "group"; id: string };
 
-// boss = index of the manager in the same array (-1 = reports to the owner)
-const TEAM5: NewGroupBot[] = [
-  { name: "מנכ״ל", role: CEO_ROLE, web: false, dept: "הנהלה", boss: -1 },
-  { name: "שיווק ומכירות", role: "אתה אחראי על שיווק, תוכן, קמפיינים, לקוחות פוטנציאליים ומכירות.", web: true, dept: "שיווק", boss: 0 },
-  { name: "תמיכה ושירות", role: "אתה אחראי על שירות לקוחות: פניות, שאלות נפוצות ושביעות רצון.", web: false, dept: "תמיכה", boss: 0 },
-  { name: "מוצר ופיתוח", role: "אתה אחראי על המוצר: דרישות, תכונות וסדרי עדיפויות.", web: false, dept: "מוצר", boss: 0 },
-  { name: "תפעול וכספים", role: "אתה אחראי על תפעול, תמחור, עלויות ותזרים.", web: false, dept: "תפעול", boss: 0 },
-];
+// ---------- page ----------
+function TeamPage() {
+  const [bots, setBots] = useState<TBot[]>([]);
+  const [groups, setGroups] = useState<TGroup[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [view, setView] = useState<View>({ k: "list" });
+  const [adding, setAdding] = useState(false);
 
-interface Preset { key: string; label: string; name: string; context: string; bots: NewGroupBot[] }
-const PRESETS: Preset[] = [
-  {
-    key: "droppy", label: "Droppy", name: "Droppy",
-    context: "Droppy (droppy.co.il) היא מערכת SaaS לניהול משלוחים לשליחים בישראל, ממוצבת כ\"המעגל הישראלי\": עברית ו-RTL, דיוק בכתובות בעברית, תמחור ישראלי ותמיכה אישית. כרגע חינמית, בלי משתמשים פעילים. השליחים היעד משתמשים היום ב-Circuit. יש סידור מסלול, התראות פנייה חכמות, הוכחת מסירה ועוזר קולי בפיתוח. הבעלים: מיכאל. פועלים בקצרה, בעברית ובצעדים קטנים.",
-    bots: [
-      { name: "מנכ״ל Droppy", role: CEO_ROLE, web: false, dept: "הנהלה", boss: -1 },
-      { name: "מנהל שיווק", role: "אתה מנהל השיווק: משיג שליחים ראשונים, מחלק מחקר ותוכן לכפופים שלך ומחזיר תוכנית.", web: false, dept: "שיווק", boss: 0 },
-      { name: "גיוס שליחים", role: "אתה מוצא קהילות וקבוצות שליחים, מנסח פניות ותוכנית שגרירים, ובודק למה שליחים נשארים ב-Circuit.", web: true, dept: "שיווק", boss: 1 },
-      { name: "מתחרים ושוק", role: "אתה חוקר את Circuit ומתחרים אחרים: מחירים, יתרונות וחולשות, ומציע בידול ישראלי.", web: true, dept: "שיווק", boss: 1 },
-      { name: "מנהל מוצר", role: "אתה מתרגם בעיות של שליחים לתכונות, קובע עדיפויות וכותב פרומטים קצרים ל-Lovable בקבוצות קטנות לפי רמת סיכון.", web: false, dept: "מוצר", boss: 0 },
-      { name: "תמיכה ותוכן", role: "אתה כותב שאלות נפוצות, מדריכים קצרים והודעות לוואטסאפ, ועונה לשליחים בעברית פשוטה.", web: false, dept: "תמיכה", boss: 0 },
-    ],
-  },
-  {
-    key: "nightly", label: "לילה קלאב", name: "לילה קלאב",
-    context: "לילה קלאב (Nightly, laylaclub.app) היא מועדון/בר וירטואלי למובייל: אנשים אמיתיים יושבים ליד שולחנות, צ'אט חדר וצ'אט פרטי, אירועים מתוזמנים עם מארח אנושי. אין משתמשים מזויפים. בונים עם Lovable ו-Supabase עצמאי, בלי תקציב גדול, אווטרים תלת-ממדיים ומארחת AI בשם מיה. קהל ישראלי. עכשיו בשלב בדיקות עם חברים.",
-    bots: [
-      { name: "מנכ״ל לילה קלאב", role: CEO_ROLE, web: false, dept: "הנהלה", boss: -1 },
-      { name: "קהילה ואירועים", role: "אתה מתכנן אירועי ערב: נושאים, מארחים והזמנות, בלי להמציא פעילות או משתמשים.", web: true, dept: "קהילה", boss: 0 },
-      { name: "שיווק", role: "אתה אחראי על קמפיינים ותוכן לרשתות לקהל ישראלי צעיר ללא תקציב.", web: true, dept: "שיווק", boss: 0 },
-      { name: "מוצר ו-UX", role: "אתה מנהל המוצר: חוויית מובייל, חדר, אווטרים ופרטיות, וכותב פרומטים קצרים ל-Lovable.", web: false, dept: "מוצר", boss: 0 },
-      { name: "מיה - תסריטים", role: "אתה כותב את האישיות והתסריטים של מיה, המארחת בעברית טבעית. היא תמיד מסומנת כ-AI.", web: false, dept: "מוצר", boss: 3 },
-    ],
-  },
-  {
-    key: "ivrit", label: "ivrit4ru", name: "ivrit4ru",
-    context: "ivrit4ru.app היא אפליקציה ללימוד עברית לדוברי רוסית (React, Lovable, Supabase). 14 רמות אוצר מילים, כרטיסיות, מורה AI בשם מאיה, הקראה, מצב אורח. השגת משתמשים דרך קבוצות פייסבוק בשפה הרוסית. נגישות ת״י 5568.",
-    bots: [
-      { name: "מנכ״ל ivrit4ru", role: CEO_ROLE, web: false, dept: "הנהלה", boss: -1 },
-      { name: "שיווק ברוסית", role: "אתה כותב פוסטים והודעות ברוסית לקבוצות פייסבוק של דוברי רוסית בישראל, ומציע רעיונות לסרטונים.", web: true, dept: "שיווק", boss: 0 },
-      { name: "תוכן ופדגוגיה", role: "אתה מתכנן שיעורים, מילים ודקדוק לדוברי רוסית בסדר לימוד הגיוני.", web: false, dept: "תוכן", boss: 0 },
-      { name: "מוצר", role: "אתה מנהל המוצר: שימור, מצב אורח, וכתיבת פרומטים קצרים ל-Lovable.", web: false, dept: "מוצר", boss: 0 },
-      { name: "SEO ואנליטיקה", role: "אתה אחראי על SEO, דפי נחיתה ובדיקת נתוני כניסה והמרה.", web: true, dept: "שיווק", boss: 1 },
-    ],
-  },
-];
-const SOLO: NewGroupBot[] = [{ name: "עוזר", role: "אתה עוזר אישי ומומחה בתחום שהוגדר לך. ענה בעברית, בקצרה ובדיוק.", web: true, dept: "", boss: -1 }];
+  const refresh = useCallback(async () => {
+    try {
+      const t = await getTeam();
+      setBots(t.bots);
+      setGroups(t.groups);
+    } catch {
+      /* keep the last known state */
+    } finally {
+      setLoaded(true);
+    }
+  }, []);
 
-// ---- small shared helpers ----
-function DeptInput({ value, onChange, list }: { value: string; onChange: (v: string) => void; list: string[] }) {
-  const id = "depts-" + list.length;
-  return (
-    <>
-      <input list={id} value={value} onChange={(e) => onChange(e.target.value)} placeholder="מחלקה" aria-label="מחלקה" className={cn(field, "w-full text-sm")} />
-      <datalist id={id}>{[...new Set([...DEPTS, ...list])].map((d) => <option key={d} value={d} />)}</datalist>
-    </>
-  );
-}
+  const anyBusy = bots.some((b) => busy(b.status));
+  useEffect(() => {
+    void refresh();
+    const id = setInterval(() => void refresh(), anyBusy ? 3000 : 15000);
+    return () => clearInterval(id);
+  }, [refresh, anyBusy]);
 
-function GroupsPage() {
-  const [groups, setGroups] = useState<BotGroupSummary[]>([]);
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
-  const load = async () => { try { setGroups(await listBotGroups()); } catch { /* ignore */ } };
-  useEffect(() => { void load(); }, []);
+  const botById = (id: string) => bots.find((b) => b.id === id);
 
-  if (creating) return <CreateGroup onCancel={() => setCreating(false)} onDone={(id) => { setCreating(false); setOpenId(id); void load(); }} />;
-  if (openId) return <GroupView id={openId} onBack={() => { setOpenId(null); void load(); }} />;
+  if (view.k === "bot")
+    return <ChatScreen id={view.id} gid={view.gid} onBack={() => { setView(view.gid ? { k: "group", id: view.gid } : { k: "list" }); void refresh(); }} onChanged={refresh} />;
+  if (view.k === "group") {
+    const g = groups.find((x) => x.id === view.id);
+    if (!g) return <div className="p-6 text-sm text-muted-foreground">הקבוצה לא נמצאה. <button className="underline" onClick={() => setView({ k: "list" })}>חזרה</button></div>;
+    return <GroupScreen g={g} bots={bots} onBack={() => setView({ k: "list" })} onOpen={(id) => setView({ k: "bot", id, gid: g.id })} onChanged={refresh} />;
+  }
 
   return (
-    <>
-      <PageHeader title="חברות בוטים" />
-      <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl space-y-4 p-4 md:p-6">
-          <div className="flex flex-wrap gap-2">
-            <button onClick={() => setCreating(true)} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 font-medium text-primary-foreground">
-              <Building2 className="size-4" /> הקמת קבוצה
-            </button>
-            <button onClick={() => setCreating(true)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-4 font-medium">
-              <Plus className="size-4" /> הקמת בוט
-            </button>
-          </div>
-          <p className="text-sm text-muted-foreground">אתה קובע מי מנהל את מי ובאיזו מחלקה כל בוט. נותנים משימה למנהל, והוא מפרק אותה לכפופים וחוזר אליך עם תשובה. כל בוט זוכר, ובוטים עם גלישה פותחים אתרים בדפדפן בענן.</p>
-          {groups.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border p-8 text-center text-muted-foreground">עדיין אין קבוצות. הקם את הראשונה, למשל Droppy.</div>
-          ) : (
-            <ul className="space-y-2">
-              {groups.map((g) => (
-                <li key={g.id}>
-                  <button onClick={() => setOpenId(g.id)} className="flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-card p-4 text-start hover:bg-accent">
-                    <span className="flex items-center gap-3"><Users className="size-5 text-muted-foreground" /><span className="font-medium">{g.name}</span></span>
-                    <span className="text-sm text-muted-foreground">{g.bots} בוטים · {usd(g.cost)}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col">
+      <div className="flex items-center justify-between px-4 py-3">
+        <h1 className="text-lg font-semibold">הצוות שלי</h1>
+        <button onClick={() => setAdding(true)} aria-label="הוספה" className="grid size-11 place-items-center rounded-full bg-primary text-primary-foreground">
+          <Plus className="size-5" />
+        </button>
       </div>
-    </>
+      <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain pb-24">
+        {!loaded && <div className="flex justify-center p-8"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>}
+        {loaded && bots.length === 0 && groups.length === 0 && (
+          <p className="px-6 py-10 text-center text-sm text-muted-foreground">עוד אין בוטים. לחץ על + כדי להוסיף את הראשון.</p>
+        )}
+        {groups.length > 0 && <div className="px-4 pb-1 pt-2 text-xs font-medium text-muted-foreground">קבוצות</div>}
+        {groups.map((g) => {
+          const ms = g.members.map(botById).filter(Boolean) as TBot[];
+          const mgr = ms[0];
+          return (
+            <button key={g.id} onClick={() => setView({ k: "group", id: g.id })} className="flex min-h-16 w-full items-center gap-3 border-b border-border/50 px-4 py-2.5 text-start">
+              <div className="flex shrink-0 -space-x-3 space-x-reverse" style={{ width: 56 }}>
+                {ms.slice(0, 3).map((m) => (<div key={m.id} className="size-8 overflow-hidden rounded-full border-2 border-background bg-muted"><Art look={m.look} /></div>))}
+                {ms.length === 0 && <div className="grid size-10 place-items-center rounded-full bg-muted"><UsersRound className="size-5" /></div>}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2"><span className="truncate font-medium">{g.name}</span><span className="shrink-0 text-xs text-muted-foreground">{ms.length} בוטים</span></div>
+                <div className="truncate text-sm text-muted-foreground">{mgr ? `מנהל: ${mgr.name}` : "אין חברים"}{g.context ? ` · ${g.context}` : ""}</div>
+              </div>
+            </button>
+          );
+        })}
+        {bots.length > 0 && <div className="px-4 pb-1 pt-4 text-xs font-medium text-muted-foreground">בוטים</div>}
+        {bots.map((b) => (
+          <button key={b.id} onClick={() => setView({ k: "bot", id: b.id })} className="flex min-h-16 w-full items-center gap-3 border-b border-border/50 px-4 py-2.5 text-start">
+            <Avatar look={b.look} status={b.status} />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate font-medium">{b.name}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">{fmt(b.lastAt)}</span>
+              </div>
+              <div className="flex items-center gap-2 text-xs"><span className={ST[b.status].chip}>{ST[b.status].label}</span><span className="truncate text-muted-foreground">{b.role}</span></div>
+              <div className="truncate text-sm text-muted-foreground">{b.last ? (b.last.w === "me" ? "אני: " : b.last.w === "ev" ? "• " : "") + b.last.t : "אין הודעות עדיין"}</div>
+            </div>
+          </button>
+        ))}
+      </div>
+      {adding && <AddSheet bots={bots} onClose={() => setAdding(false)} onDone={() => { setAdding(false); void refresh(); }} />}
+    </div>
   );
 }
 
-// ---------- create ----------
-function descendants(bots: NewGroupBot[], i: number): Set<number> {
-  const out = new Set<number>();
-  const walk = (x: number) => bots.forEach((b, j) => { if (b.boss === x && !out.has(j)) { out.add(j); walk(j); } });
-  walk(i);
-  return out;
-}
-
-function CreateGroup({ onCancel, onDone }: { onCancel: () => void; onDone: (id: string) => void }) {
-  const [kind, setKind] = useState<"team" | "solo">("team");
+// ---------- add sheet ----------
+function AddSheet({ bots, onClose, onDone }: { bots: TBot[]; onClose: () => void; onDone: () => void }) {
+  const [tab, setTab] = useState<"bot" | "group">("bot");
   const [name, setName] = useState("");
+  const [role, setRole] = useState("");
+  const [web, setWeb] = useState(false);
+  const [look, setLook] = useState(0);
   const [context, setContext] = useState("");
-  const [bots, setBots] = useState<NewGroupBot[]>(TEAM5);
-  const [busy, setBusy] = useState(false);
+  const [sel, setSel] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
 
-  const pick = (k: "team" | "solo") => { setKind(k); setBots(k === "team" ? TEAM5 : SOLO); };
-  const usePreset = (p: Preset) => { setKind("team"); setName(p.name); setContext(p.context); setBots(p.bots.map((b) => ({ ...b }))); };
-  const upd = (i: number, p: Partial<NewGroupBot>) => setBots((b) => b.map((x, j) => (j === i ? { ...x, ...p } : x)));
-  const remove = (i: number) => setBots((arr) => {
-    const shift = (x: number) => (x < 0 ? -1 : x > i ? x - 1 : x);
-    return arr.filter((_, j) => j !== i)
-      .map((b) => ({ ...b, boss: shift(b.boss === i ? (arr[i].boss ?? -1) : (b.boss ?? -1)) }))
-      .map((b, j) => ({ ...b, boss: b.boss === j ? -1 : b.boss }));
-  });
-  const add = (manager: boolean) => setBots((x) => [...x, { name: manager ? "מנהל חדש" : "עובד חדש", role: "", web: false, dept: "", boss: manager ? -1 : 0 }]);
-  const depts = [...new Set(bots.map((b) => b.dept || "").filter(Boolean))];
-  const reports = (i: number) => bots.filter((b) => b.boss === i).length;
+  const toggle = (id: string) => setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
 
-  const submit = async () => {
-    if (!name.trim()) return toast.error("תן שם לקבוצה");
-    if (bots.some((b) => !b.name.trim() || !b.role.trim())) return toast.error("לכל בוט צריך שם ותפקיד");
-    setBusy(true);
-    try { const r = await createBotGroup({ name: name.trim(), context: context.trim(), bots }); toast.success("הקבוצה הוקמה"); onDone(r.id); }
-    catch (e) { toast.error(e instanceof Error ? e.message : "ההקמה נכשלה"); }
-    finally { setBusy(false); }
+  const save = async () => {
+    if (!name.trim()) return toast.error("חסר שם");
+    if (tab === "group" && sel.length === 0) return toast.error("בחר לפחות בוט אחד");
+    setSaving(true);
+    try {
+      if (tab === "bot") await createTeamBot({ name: name.trim(), role: role.trim(), web, look });
+      else await createTeamGroup({ name: name.trim(), context: context.trim(), members: sel });
+      onDone();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "שגיאה בשמירה");
+      setSaving(false);
+    }
   };
 
   return (
-    <>
-      <PageHeader title="הקמה" />
-      <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl space-y-4 p-4 md:p-6">
-          <button onClick={onCancel} className="inline-flex items-center gap-1 text-sm text-muted-foreground"><ArrowRight className="size-4" /> חזרה</button>
-          <div className="grid grid-cols-2 gap-2">
-            {([["team", "חברה", Building2], ["solo", "בוט בודד", User]] as const).map(([k, t, Icon]) => (
-              <button key={k} onClick={() => pick(k)} className={cn("flex min-h-11 items-center justify-center gap-2 rounded-lg border px-3 font-medium", kind === k ? "border-primary bg-primary/10" : "border-border")}>
-                <Icon className="size-4" /> {t}
-              </button>
+    <div className="fixed inset-0 z-50 flex items-end bg-black/60" onClick={onClose}>
+      <div className="mx-auto max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-t-2xl border border-border bg-card p-4 pb-8" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-3 flex items-center justify-between">
+          <div className="flex gap-1 rounded-lg bg-muted p-1">
+            {(["bot", "group"] as const).map((t) => (
+              <button key={t} onClick={() => setTab(t)} className={cn("min-h-9 rounded-md px-4 text-sm", tab === t ? "bg-background font-medium" : "text-muted-foreground")}>{t === "bot" ? "בוט" : "קבוצה"}</button>
             ))}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm text-muted-foreground">תבנית מוכנה:</span>
-            {PRESETS.map((p) => (
-              <button key={p.key} onClick={() => usePreset(p)} className="min-h-9 rounded-full border border-border px-3 text-sm hover:bg-accent">{p.label}</button>
-            ))}
-          </div>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="שם (למשל Droppy)" aria-label="שם הקבוצה" className={cn(field, "w-full")} />
-          <textarea value={context} onChange={(e) => setContext(e.target.value)} rows={4} aria-label="הקשר משותף"
-            placeholder="מה החברה עושה? קהל יעד, מוצר, טון דיבור, מטרות. כל הבוטים יכירו את זה תמיד."
-            className={area} />
-          <div className="space-y-3">
-            {bots.map((b, i) => {
-              const bad = descendants(bots, i);
-              return (
-                <div key={i} className="rounded-xl border border-border bg-card p-3">
-                  <div className="flex items-center gap-2">
-                    <input value={b.name} onChange={(e) => upd(i, { name: e.target.value })} aria-label="שם הבוט" className={cn(field, "min-w-0 flex-1")} />
-                    {reports(i) > 0 && <span className="shrink-0 rounded-full bg-primary/10 px-2 py-1 text-xs">מנהל · {reports(i)}</span>}
-                    <label className="flex shrink-0 items-center gap-1 text-sm" title="גלישה ברשת ובדפדפן בענן"><input type="checkbox" checked={!!b.web} onChange={(e) => upd(i, { web: e.target.checked })} /> <Globe className="size-4" /></label>
-                    {bots.length > 1 && (
-                      <button onClick={() => remove(i)} aria-label="הסר בוט" className="grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent"><Trash2 className="size-4" /></button>
-                    )}
-                  </div>
-                  <div className="mt-2 grid grid-cols-2 gap-2">
-                    <label className="text-xs text-muted-foreground">מדווח ל
-                      <select value={b.boss ?? -1} onChange={(e) => upd(i, { boss: Number(e.target.value) })} className={cn(field, "mt-1 w-full text-sm")}>
-                        <option value={-1}>אני (בלי מנהל)</option>
-                        {bots.map((o, j) => (j === i || bad.has(j) ? null : <option key={j} value={j}>{o.name}</option>))}
-                      </select>
-                    </label>
-                    <label className="text-xs text-muted-foreground">מחלקה
-                      <div className="mt-1"><DeptInput value={b.dept ?? ""} onChange={(v) => upd(i, { dept: v })} list={depts} /></div>
-                    </label>
-                  </div>
-                  <textarea value={b.role} onChange={(e) => upd(i, { role: e.target.value })} rows={3} aria-label="תפקיד" className={cn(area, "mt-2 text-sm")} />
-                </div>
-              );
-            })}
-            {bots.length < 12 && (
-              <div className="flex flex-wrap gap-2">
-                <button onClick={() => add(false)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-dashed border-border px-4 text-sm"><Plus className="size-4" /> הוסף עובד</button>
-                <button onClick={() => add(true)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-dashed border-border px-4 text-sm"><Plus className="size-4" /> הוסף מנהל</button>
+          <button onClick={onClose} aria-label="סגירה" className="grid size-10 place-items-center rounded-full"><X className="size-5" /></button>
+        </div>
+        <div className="flex flex-col gap-3">
+          <input className={field} placeholder={tab === "bot" ? "שם הבוט" : "שם הקבוצה"} value={name} onChange={(e) => setName(e.target.value)} />
+          {tab === "bot" ? (
+            <>
+              <textarea className={area} rows={3} placeholder="תפקיד: מה הבוט עושה" value={role} onChange={(e) => setRole(e.target.value)} />
+              <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" className="size-5" checked={web} onChange={(e) => setWeb(e.target.checked)} /><Globe className="size-4" /> גלישה באינטרנט</label>
+              <div className="grid grid-cols-6 gap-2">
+                {LOOKS.map((_, i) => (
+                  <button key={i} onClick={() => setLook(i)} className={cn("rounded-full p-0.5", look === i ? "ring-2 ring-primary" : "opacity-70")}><Avatar look={i} size={44} /></button>
+                ))}
               </div>
-            )}
-          </div>
-          <button onClick={submit} disabled={busy} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-primary font-medium text-primary-foreground disabled:opacity-50">
-            {busy ? <Loader2 className="size-4 animate-spin" /> : <Building2 className="size-4" />} הקם
+            </>
+          ) : (
+            <>
+              <textarea className={area} rows={2} placeholder="הקשר: על מה הקבוצה עובדת" value={context} onChange={(e) => setContext(e.target.value)} />
+              <div className="text-xs text-muted-foreground">בחר בוטים. הראשון שנבחר הוא המנהל.</div>
+              {bots.length === 0 && <p className="text-sm text-muted-foreground">אין עדיין בוטים. הוסף בוט קודם.</p>}
+              <div className="flex flex-col gap-1">
+                {bots.map((b) => {
+                  const i = sel.indexOf(b.id);
+                  return (
+                    <button key={b.id} onClick={() => toggle(b.id)} className={cn("flex min-h-12 items-center gap-3 rounded-lg border px-3 text-start", i >= 0 ? "border-primary bg-primary/10" : "border-border")}>
+                      <Avatar look={b.look} size={36} />
+                      <span className="flex-1 truncate">{b.name}</span>
+                      {i === 0 && <span className="flex items-center gap-1 text-xs text-amber-400"><Crown className="size-3.5" /> מנהל</span>}
+                      {i > 0 && <span className="text-xs text-muted-foreground">{i + 1}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+          <button onClick={save} disabled={saving} className="mt-1 flex min-h-12 items-center justify-center gap-2 rounded-lg bg-primary font-medium text-primary-foreground disabled:opacity-60">
+            {saving && <Loader2 className="size-4 animate-spin" />} {tab === "bot" ? "הוסף בוט" : "צור קבוצה"}
           </button>
         </div>
-      </div>
-    </>
-  );
-}
-
-// ---------- open group ----------
-function sortedBots(g: BotGroup): GroupBot[] {
-  // managers (with reports or no boss) first, then workers, grouped by dept
-  const isMgr = (b: GroupBot) => !b.boss || g.bots.some((x) => x.boss === b.id);
-  return [...g.bots].sort((a, b) => Number(isMgr(b)) - Number(isMgr(a)) || (a.dept || "").localeCompare(b.dept || "", "he"));
-}
-
-function GroupView({ id, onBack }: { id: string; onBack: () => void }) {
-  const [g, setG] = useState<BotGroup | null>(null);
-  const [target, setTarget] = useState<string>("");
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<"chat" | "org">("chat");
-  const [pending, setPending] = useState<string | null>(null);
-  const endRef = useRef<HTMLDivElement>(null);
-
-  const reload = async () => { try { setG(await getBotGroup(id)); } catch (e) { toast.error(e instanceof Error ? e.message : "הטעינה נכשלה"); } };
-  useEffect(() => { void reload(); }, [id]);
-
-  const bot = g ? g.bots.find((b) => b.id === target) ?? g.bots.find((b) => !b.boss) ?? g.bots[0] : undefined;
-  const msgs = bot?.history ?? [];
-  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [msgs.length, pending, bot?.id]);
-
-  const send = async () => {
-    const t = text.trim();
-    if (!t || busy || !g || !bot) return;
-    setBusy(true); setPending(t); setText("");
-    try { await chatBotGroup(g.id, t, bot.id); await reload(); }
-    catch (e) { toast.error(e instanceof Error ? e.message : "השליחה נכשלה"); setText(t); }
-    finally { setBusy(false); setPending(null); }
-  };
-  const clear = async () => {
-    if (!g || !bot || !window.confirm(`למחוק את היסטוריית השיחה עם ${bot.name}? הזיכרון הקבוע נשאר.`)) return;
-    try { await clearBotGroup(g.id, bot.id); await reload(); } catch (e) { toast.error(e instanceof Error ? e.message : "המחיקה נכשלה"); }
-  };
-  const removeGroup = async () => {
-    if (!g || !window.confirm(`למחוק את "${g.name}" עם כל הבוטים והזיכרון שלהם?`)) return;
-    try { await deleteBotGroup(g.id); onBack(); } catch (e) { toast.error(e instanceof Error ? e.message : "המחיקה נכשלה"); }
-  };
-
-  if (!g || !bot) return (<><PageHeader title="חברות בוטים" /><div className="grid flex-1 place-items-center"><Loader2 className="size-6 animate-spin" /></div></>);
-  const reportsCount = g.bots.filter((x) => x.boss === bot.id).length;
-
-  return (
-    <>
-      <PageHeader title={g.name} />
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-2 px-4 pt-3">
-          <button onClick={onBack} className="inline-flex items-center gap-1 text-sm text-muted-foreground"><ArrowRight className="size-4" /> כל הקבוצות</button>
-          <span className="text-sm text-muted-foreground">עלות כוללת {usd(g.cost)}</span>
-        </div>
-        <div className="mx-auto mt-2 grid w-full max-w-3xl grid-cols-2 gap-2 px-4">
-          {([["chat", "שיחה"], ["org", "מבנה ובוטים"]] as const).map(([k, t]) => (
-            <button key={k} onClick={() => setTab(k)} className={cn("min-h-11 rounded-lg border font-medium", tab === k ? "border-primary bg-primary/10" : "border-border")}>{t}</button>
-          ))}
-        </div>
-
-        {tab === "chat" ? (
-          <>
-            <div className="mx-auto mt-2 w-full max-w-3xl px-4">
-              <label className="text-xs text-muted-foreground">מדבר עם</label>
-              <select value={bot.id} onChange={(e) => setTarget(e.target.value)} className={cn(field, "mt-1 w-full")}>
-                {sortedBots(g).map((b) => (
-                  <option key={b.id} value={b.id}>{b.name}{b.dept ? ` · ${b.dept}` : ""}{g.bots.some((x) => x.boss === b.id) ? " (מנהל)" : ""}</option>
-                ))}
-              </select>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {reportsCount > 0 ? `מנהל של ${g.bots.filter((x) => x.boss === bot.id).map((x) => x.name).join(", ")}. נותנים לו משימה והוא מפרק אותה.` : "עובד. עונה בעצמו."}
-              </p>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <div className="mx-auto max-w-3xl space-y-3 p-4">
-                {msgs.length === 0 && !pending && <p className="text-center text-sm text-muted-foreground">כתוב ל{bot.name} את המשימה.</p>}
-                {msgs.map((m, i) => (
-                  <div key={i} className={cn("max-w-[90%] whitespace-pre-wrap rounded-2xl px-4 py-2", m.role === "user" ? "ms-auto bg-primary text-primary-foreground" : "bg-muted")}>
-                    {m.steps && m.steps.length > 0 && (
-                      <div className="mb-2 space-y-1 border-b border-border pb-2 text-xs text-muted-foreground">
-                        {m.steps.map((s, j) => <div key={j}>{s.from ? `${s.from} ← ` : ""}{s.bot}: {s.task}</div>)}
-                      </div>
-                    )}
-                    {m.content}
-                  </div>
-                ))}
-                {pending && <div className="ms-auto max-w-[90%] whitespace-pre-wrap rounded-2xl bg-primary px-4 py-2 text-primary-foreground">{pending}</div>}
-                {busy && <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> {reportsCount > 0 ? "הצוות עובד…" : `${bot.name} עונה…`}</div>}
-                <div ref={endRef} />
-              </div>
-            </div>
-            <div className="border-t border-border p-3">
-              <div className="mx-auto flex max-w-3xl items-end gap-2">
-                <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} aria-label="הודעה" placeholder={`משימה ל${bot.name}`}
-                  onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void send(); }}
-                  className={cn(area, "min-w-0 flex-1")} />
-                <button onClick={send} disabled={busy || !text.trim()} aria-label="שלח" className="grid size-11 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground disabled:opacity-50"><Send className="size-4" /></button>
-              </div>
-              <div className="mx-auto mt-1 max-w-3xl text-end"><button onClick={clear} className="text-xs text-muted-foreground underline">נקה היסטוריה</button></div>
-            </div>
-          </>
-        ) : (
-          <OrgTab g={g} reload={reload} onDelete={removeGroup} />
-        )}
-      </div>
-    </>
-  );
-}
-
-function TreeNode({ g, b, lvl }: { g: BotGroup; b: GroupBot; lvl: number }) {
-  const kids = g.bots.filter((x) => x.boss === b.id);
-  return (
-    <>
-      <div className="flex items-center gap-2 py-1" style={{ marginInlineStart: lvl * 18 }}>
-        {kids.length > 0 ? <Users className="size-4 text-muted-foreground" /> : <User className="size-4 text-muted-foreground" />}
-        <span className={kids.length ? "font-medium" : ""}>{b.name}</span>
-        {b.dept && <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">{b.dept}</span>}
-        {b.web && <Globe className="size-3.5 text-muted-foreground" />}
-      </div>
-      {kids.map((k) => <TreeNode key={k.id} g={g} b={k} lvl={lvl + 1} />)}
-    </>
-  );
-}
-
-function OrgTab({ g, reload, onDelete }: { g: BotGroup; reload: () => Promise<void>; onDelete: () => void }) {
-  const [name, setName] = useState(g.name);
-  const [context, setContext] = useState(g.context);
-  const tops = g.bots.filter((b) => !b.boss);
-  const mgrs = g.bots.filter((b) => g.bots.some((x) => x.boss === b.id)).length;
-  const depts = [...new Set(g.bots.map((b) => b.dept).filter(Boolean))];
-  const saveGroup = async () => {
-    try { await patchBotGroup(g.id, { name, context }); toast.success("נשמר"); await reload(); } catch (e) { toast.error(e instanceof Error ? e.message : "השמירה נכשלה"); }
-  };
-  const add = async (manager: boolean) => {
-    try { await addGroupBot(g.id, { name: manager ? "מנהל חדש" : "עובד חדש", role: "תאר כאן את התפקיד", boss: manager ? "" : tops[0]?.id }); await reload(); } catch (e) { toast.error(e instanceof Error ? e.message : "ההוספה נכשלה"); }
-  };
-  return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-3xl space-y-4 p-4">
-        <section className="rounded-xl border border-border bg-card p-3">
-          <div className="mb-2 flex items-center gap-2 rounded-lg bg-primary/10 px-2 py-1 text-sm"><User className="size-4" /> אתה</div>
-          {tops.map((b) => <TreeNode key={b.id} g={g} b={b} lvl={1} />)}
-          <p className="mt-2 text-xs text-muted-foreground">{g.bots.length} בוטים · {mgrs} מנהלים · {g.bots.length - mgrs} עובדים · {depts.length} מחלקות · {tops.length} מדווחים אליך ישירות</p>
-        </section>
-        <section className="space-y-2 rounded-xl border border-border bg-card p-3">
-          <input value={name} onChange={(e) => setName(e.target.value)} aria-label="שם הקבוצה" className={cn(field, "w-full")} />
-          <textarea value={context} onChange={(e) => setContext(e.target.value)} rows={4} aria-label="הקשר משותף" placeholder="הקשר משותף לכל הבוטים" className={area} />
-          <button onClick={saveGroup} className="min-h-11 rounded-lg bg-primary px-4 font-medium text-primary-foreground">שמור</button>
-        </section>
-        {g.bots.map((b) => <BotCard key={b.id} g={g} b={b} depts={depts} reload={reload} />)}
-        {g.bots.length < 12 && (
-          <div className="flex flex-wrap gap-2">
-            <button onClick={() => add(false)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-dashed border-border px-4 text-sm"><Plus className="size-4" /> הוסף עובד</button>
-            <button onClick={() => add(true)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-dashed border-border px-4 text-sm"><Plus className="size-4" /> הוסף מנהל</button>
-          </div>
-        )}
-        <div><button onClick={onDelete} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-destructive px-4 text-sm text-destructive"><Trash2 className="size-4" /> מחק את הקבוצה</button></div>
       </div>
     </div>
   );
 }
 
-function BotCard({ g, b, depts, reload }: { g: BotGroup; b: GroupBot; depts: string[]; reload: () => Promise<void> }) {
-  const [name, setName] = useState(b.name);
-  const [role, setRole] = useState(b.role);
-  const [web, setWeb] = useState(b.web);
-  const [dept, setDept] = useState(b.dept);
-  const [boss, setBoss] = useState(b.boss);
-  const [memory, setMemory] = useState(b.memory);
-  useEffect(() => { setMemory(b.memory); setBoss(b.boss); setName(b.name); setDept(b.dept); }, [b.memory, b.boss, b.name, b.dept]);
+// ---------- chat ----------
+function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string; onBack: () => void; onChanged: () => void }) {
+  const [bot, setBot] = useState<TBotFull | null>(null);
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const [edit, setEdit] = useState(false);
+  const endRef = useRef<HTMLDivElement>(null);
+  const lastLen = useRef(0);
 
-  // a bot can't report to itself or to anyone below it
-  const below = new Set<string>();
-  const walk = (id: string) => g.bots.forEach((x) => { if (x.boss === id && !below.has(x.id)) { below.add(x.id); walk(x.id); } });
-  walk(b.id);
-  const reports = g.bots.filter((x) => x.boss === b.id).length;
+  const load = useCallback(async () => {
+    try { setBot(await getTeamBot(id)); } catch { /* keep */ }
+  }, [id]);
+
+  const isBusy = bot ? busy(bot.status) : false;
+  useEffect(() => {
+    void load();
+    const t = setInterval(() => void load(), isBusy ? 2500 : 10000);
+    return () => clearInterval(t);
+  }, [load, isBusy]);
+
+  useEffect(() => {
+    const n = bot?.chat.length ?? 0;
+    if (n !== lastLen.current) { lastLen.current = n; endRef.current?.scrollIntoView({ block: "end" }); }
+  }, [bot]);
+
+  const send = async () => {
+    const t = text.trim();
+    if (!t || sending) return;
+    setSending(true);
+    try {
+      await chatTeamBot(id, t, gid);
+      setText("");
+      await load();
+      onChanged();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "השליחה נכשלה");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  if (!bot) return <div className="grid h-full place-items-center"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>;
+
+  return (
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col">
+      <div className="flex items-center gap-3 border-b border-border px-3 py-2">
+        <button onClick={onBack} aria-label="חזרה" className="grid size-10 place-items-center rounded-full"><ArrowRight className="size-5" /></button>
+        <Avatar look={bot.look} status={bot.status} size={40} />
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-medium">{bot.name}</div>
+          <div className={cn("text-xs", ST[bot.status].chip)}>{ST[bot.status].label}{bot.web ? " · גלישה פעילה" : ""}</div>
+        </div>
+        <button onClick={() => setEdit((v) => !v)} aria-label="הגדרות" className="grid size-10 place-items-center rounded-full"><Settings className="size-5" /></button>
+      </div>
+      {edit && <EditPanel bot={bot} onSaved={() => { void load(); onChanged(); }} onDeleted={() => { onChanged(); onBack(); }} />}
+      <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-3 py-3">
+        {bot.chat.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">אין הודעות עדיין. כתוב משימה ראשונה.</p>}
+        <div className="flex flex-col gap-2">
+          {bot.chat.map((m, i) =>
+            m.w === "ev" ? (
+              <div key={i} className="self-center rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{m.t} · {fmt(m.at)}</div>
+            ) : (
+              <div key={i} className={cn("max-w-[85%] whitespace-pre-wrap rounded-2xl px-3 py-2 text-[15px] leading-relaxed", m.w === "me" ? "self-start bg-primary text-primary-foreground" : "self-end bg-muted")}>
+                {m.t}
+                <div className="mt-1 text-[10px] opacity-60">{fmt(m.at)}</div>
+              </div>
+            ),
+          )}
+          {isBusy && <div className="flex items-center gap-2 self-end text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> {bot.name} {ST[bot.status].label}…</div>}
+        </div>
+        <div ref={endRef} />
+      </div>
+      <div className="flex items-end gap-2 border-t border-border p-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom, 0px))" }}>
+        <textarea className={cn(area, "max-h-32 min-h-11 resize-none")} rows={1} placeholder={isBusy ? "הבוט עובד…" : "כתוב הודעה"} value={text} onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
+        <button onClick={send} disabled={sending || !text.trim() || isBusy} aria-label="שליחה" className="grid size-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground disabled:opacity-50">
+          {sending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4 -scale-x-100" />}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function EditPanel({ bot, onSaved, onDeleted }: { bot: TBotFull; onSaved: () => void; onDeleted: () => void }) {
+  const [name, setName] = useState(bot.name);
+  const [role, setRole] = useState(bot.role);
+  const [web, setWeb] = useState(bot.web);
+  const [look, setLook] = useState(bot.look);
+  const [memory, setMemory] = useState(bot.memory);
+  const [confirmDel, setConfirmDel] = useState(false);
 
   const save = async () => {
-    try { await patchGroupBot(g.id, b.id, { name, role, web, dept, boss, memory }); toast.success("נשמר"); await reload(); } catch (e) { toast.error(e instanceof Error ? e.message : "השמירה נכשלה"); }
+    try { await patchTeamBot(bot.id, { name: name.trim(), role: role.trim(), web, look, memory }); toast.success("נשמר"); onSaved(); }
+    catch (e) { toast.error(e instanceof Error ? e.message : "שגיאה בשמירה"); }
   };
-  const remove = async () => {
-    if (!window.confirm(`להסיר את ${b.name}?${reports ? " הכפופים שלו יעברו למנהל שמעליו." : ""}`)) return;
-    try { await deleteGroupBot(g.id, b.id); await reload(); } catch (e) { toast.error(e instanceof Error ? e.message : "ההסרה נכשלה"); }
+  const clear = async () => {
+    try { await clearTeamBot(bot.id); toast.success("הצ׳אט נוקה"); onSaved(); } catch (e) { toast.error(e instanceof Error ? e.message : "שגיאה"); }
   };
+  const del = async () => {
+    try { await deleteTeamBot(bot.id); onDeleted(); } catch (e) { toast.error(e instanceof Error ? e.message : "שגיאה"); }
+  };
+
   return (
-    <section className="space-y-2 rounded-xl border border-border bg-card p-3">
-      <div className="flex items-center gap-2">
-        <input value={name} onChange={(e) => setName(e.target.value)} aria-label="שם הבוט" className={cn(field, "min-w-0 flex-1")} />
-        {reports > 0 && <span className="shrink-0 rounded-full bg-primary/10 px-2 py-1 text-xs">מנהל · {reports}</span>}
-        <label className="flex shrink-0 items-center gap-1 text-sm" title="גלישה ברשת ובדפדפן בענן"><input type="checkbox" checked={web} onChange={(e) => setWeb(e.target.checked)} /> <Globe className="size-4" /></label>
-        <span className="shrink-0 text-xs text-muted-foreground">{usd(b.cost)}</span>
+    <div className="max-h-[55dvh] touch-pan-y overflow-y-auto overscroll-contain border-b border-border bg-card p-3">
+      <div className="flex flex-col gap-3">
+        <input className={field} value={name} onChange={(e) => setName(e.target.value)} placeholder="שם" />
+        <textarea className={area} rows={3} value={role} onChange={(e) => setRole(e.target.value)} placeholder="תפקיד" />
+        <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" className="size-5" checked={web} onChange={(e) => setWeb(e.target.checked)} /><Globe className="size-4" /> גלישה באינטרנט</label>
+        <div className="grid grid-cols-6 gap-2">
+          {LOOKS.map((_, i) => (<button key={i} onClick={() => setLook(i)} className={cn("rounded-full p-0.5", look === i ? "ring-2 ring-primary" : "opacity-70")}><Avatar look={i} size={40} /></button>))}
+        </div>
+        <div className="text-xs text-muted-foreground">זיכרון קבוע (מתעדכן אוטומטית אחרי כל שיחה)</div>
+        <textarea className={area} rows={5} value={memory} onChange={(e) => setMemory(e.target.value)} />
+        <div className="text-xs text-muted-foreground">עלות מצטברת: ${bot.cost.toFixed(3)}</div>
+        <div className="flex flex-wrap gap-2">
+          <button onClick={save} className="min-h-11 flex-1 rounded-lg bg-primary px-4 font-medium text-primary-foreground">שמור</button>
+          <button onClick={clear} className="min-h-11 rounded-lg border border-border px-4 text-sm">נקה צ׳אט</button>
+          {!confirmDel ? (
+            <button onClick={() => setConfirmDel(true)} className="grid min-h-11 place-items-center rounded-lg border border-destructive/50 px-4 text-destructive" aria-label="מחיקה"><Trash2 className="size-4" /></button>
+          ) : (
+            <button onClick={del} className="min-h-11 rounded-lg bg-destructive px-4 text-sm font-medium text-destructive-foreground">בטוח? מחק בוט</button>
+          )}
+        </div>
       </div>
-      <div className="grid grid-cols-2 gap-2">
-        <label className="text-xs text-muted-foreground">מדווח ל
-          <select value={boss} onChange={(e) => setBoss(e.target.value)} className={cn(field, "mt-1 w-full text-sm")}>
-            <option value="">אני (בלי מנהל)</option>
-            {g.bots.map((o) => (o.id === b.id || below.has(o.id) ? null : <option key={o.id} value={o.id}>{o.name}</option>))}
-          </select>
-        </label>
-        <label className="text-xs text-muted-foreground">מחלקה
-          <div className="mt-1"><DeptInput value={dept} onChange={setDept} list={depts} /></div>
-        </label>
+    </div>
+  );
+}
+
+// ---------- group ----------
+function GroupScreen({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TBot[]; onBack: () => void; onOpen: (id: string) => void; onChanged: () => void }) {
+  const [name, setName] = useState(g.name);
+  const [context, setContext] = useState(g.context);
+  const [confirmDel, setConfirmDel] = useState(false);
+  const members = g.members.map((id) => bots.find((b) => b.id === id)).filter(Boolean) as TBot[];
+  const others = bots.filter((b) => !g.members.includes(b.id));
+
+  const patch = async (p: Partial<{ name: string; context: string; members: string[] }>, ok?: string) => {
+    try { await patchTeamGroup(g.id, p); if (ok) toast.success(ok); onChanged(); }
+    catch (e) { toast.error(e instanceof Error ? e.message : "שגיאה בשמירה"); }
+  };
+  const makeManager = (id: string) => patch({ members: [id, ...g.members.filter((x) => x !== id)] }, "המנהל עודכן");
+  const remove = (id: string) => patch({ members: g.members.filter((x) => x !== id) });
+  const add = (id: string) => patch({ members: [...g.members, id] });
+  const del = async () => {
+    try { await deleteTeamGroup(g.id); onChanged(); onBack(); } catch (e) { toast.error(e instanceof Error ? e.message : "שגיאה"); }
+  };
+
+  return (
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col">
+      <div className="flex items-center gap-3 border-b border-border px-3 py-2">
+        <button onClick={onBack} aria-label="חזרה" className="grid size-10 place-items-center rounded-full"><ArrowRight className="size-5" /></button>
+        <div className="min-w-0 flex-1"><div className="truncate font-medium">{g.name}</div><div className="text-xs text-muted-foreground">{members.length} בוטים</div></div>
       </div>
-      <textarea value={role} onChange={(e) => setRole(e.target.value)} rows={3} aria-label="תפקיד" className={cn(area, "text-sm")} />
-      <label className="block text-xs text-muted-foreground">זיכרון קבוע (הבוט מעדכן לבד, אפשר לערוך)</label>
-      <textarea value={memory} onChange={(e) => setMemory(e.target.value)} rows={4} aria-label="זיכרון" className={cn(area, "text-sm")} />
-      <div className="flex gap-2">
-        <button onClick={save} className="min-h-11 rounded-lg bg-primary px-4 font-medium text-primary-foreground">שמור</button>
-        {g.bots.length > 1 && <button onClick={remove} className="min-h-11 rounded-lg border border-border px-4 text-sm">הסר</button>}
+      <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain p-4 pb-24">
+        {members[0] && (
+          <button onClick={() => onOpen(members[0].id)} className="mb-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-primary font-medium text-primary-foreground">
+            פתח צ׳אט עם המנהל: {members[0].name}
+          </button>
+        )}
+        <div className="mb-1 text-xs font-medium text-muted-foreground">חברי הקבוצה</div>
+        <div className="flex flex-col">
+          {members.map((m, i) => (
+            <div key={m.id} className="flex min-h-16 items-center gap-3 border-b border-border/50 py-2">
+              <button onClick={() => onOpen(m.id)} className="flex min-w-0 flex-1 items-center gap-3 text-start">
+                <Avatar look={m.look} status={m.status} size={44} />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2"><span className="truncate font-medium">{m.name}</span>{i === 0 && <span className="flex items-center gap-1 text-xs text-amber-400"><Crown className="size-3.5" /> מנהל</span>}</div>
+                  <div className="truncate text-xs text-muted-foreground">{ST[m.status].label} · {m.role}</div>
+                </div>
+              </button>
+              {i > 0 && <button onClick={() => makeManager(m.id)} className="min-h-10 rounded-lg border border-border px-2 text-xs">הפוך למנהל</button>}
+              <button onClick={() => remove(m.id)} aria-label="הסר" className="grid size-10 place-items-center rounded-full text-muted-foreground"><X className="size-4" /></button>
+            </div>
+          ))}
+        </div>
+        {others.length > 0 && (
+          <>
+            <div className="mb-1 mt-5 text-xs font-medium text-muted-foreground">הוסף לקבוצה</div>
+            <div className="flex flex-wrap gap-2">
+              {others.map((b) => (
+                <button key={b.id} onClick={() => add(b.id)} className="flex min-h-11 items-center gap-2 rounded-full border border-border pe-3 ps-1"><Avatar look={b.look} size={32} /><span className="text-sm">{b.name}</span><Plus className="size-3.5" /></button>
+              ))}
+            </div>
+          </>
+        )}
+        <div className="mb-1 mt-6 text-xs font-medium text-muted-foreground">הגדרות</div>
+        <div className="flex flex-col gap-3">
+          <input className={field} value={name} onChange={(e) => setName(e.target.value)} placeholder="שם הקבוצה" />
+          <textarea className={area} rows={3} value={context} onChange={(e) => setContext(e.target.value)} placeholder="הקשר: על מה הקבוצה עובדת" />
+          <div className="flex gap-2">
+            <button onClick={() => patch({ name: name.trim() || g.name, context: context.trim() }, "נשמר")} className="min-h-11 flex-1 rounded-lg bg-primary font-medium text-primary-foreground">שמור</button>
+            {!confirmDel ? (
+              <button onClick={() => setConfirmDel(true)} aria-label="מחיקת קבוצה" className="grid min-h-11 place-items-center rounded-lg border border-destructive/50 px-4 text-destructive"><Trash2 className="size-4" /></button>
+            ) : (
+              <button onClick={del} className="min-h-11 rounded-lg bg-destructive px-4 text-sm font-medium text-destructive-foreground">בטוח? מחק קבוצה</button>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground">מחיקת קבוצה לא מוחקת את הבוטים שלה.</p>
+        </div>
       </div>
-    </section>
+    </div>
   );
 }
