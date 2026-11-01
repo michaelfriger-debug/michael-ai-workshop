@@ -7,7 +7,7 @@ import { useTheme } from "@/components/app/ThemeToggle";
 import { StatusDot } from "@/components/app/StatusDot";
 import { Btn, Card, Row, Toggle } from "@/components/app/ui";
 import { useCredits, fmtUsd, creditsColor } from "@/components/app/CreditsBadge";
-import { getAgents, getSettings, type SettingsData } from "@/lib/api";
+import { disablePush, enablePush, getAgents, getSettings, isPushEnabled, pushSupported, sendTestPush, type SettingsData } from "@/lib/api";
 import { deleteAllLocalChats, setStoredModel, useLocalChats } from "@/lib/chatStore";
 import { useApi } from "@/lib/useApi";
 import { useEffect } from "react";
@@ -45,6 +45,38 @@ function CreditsCard() {
         </>
       )}
       <Btn className="mt-3" onClick={() => { void refresh(); }}>{loading ? "מרענן…" : "רענן"}</Btn>
+    </Card>
+  );
+}
+
+function PushCard() {
+  const [on, setOn] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { void isPushEnabled().then(setOn).catch(() => setOn(false)); }, []);
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      if (on) { await disablePush(); setOn(false); toast("ההתראות כובו במכשיר הזה"); }
+      else { await enablePush(); setOn(true); toast.success("ההתראות הופעלו במכשיר הזה 🔔"); }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "הפעלת ההתראות נכשלה");
+    } finally { setBusy(false); }
+  };
+  const test = async () => {
+    try { await sendTestPush(); toast("נשלחה התראת בדיקה — אפשר לסגור את האפליקציה ולחכות לה"); }
+    catch (e) { toast.error(e instanceof Error ? e.message : "שליחת הבדיקה נכשלה"); }
+  };
+  return (
+    <Card title="🔔 התראות">
+      {!pushSupported() ? (
+        <Row meta="לא נתמך">התראות בדפדפן הזה</Row>
+      ) : (
+        <>
+          <Row meta={<Toggle label="התראות" checked={on} onChange={() => { if (!busy) void toggle(); }} />}>התראות במכשיר הזה</Row>
+          <p className="mt-1 text-xs text-muted-foreground">מגיעות גם כשהאפליקציה סגורה — למשל כשסרטון מוכן. צריך להפעיל בכל מכשיר בנפרד.</p>
+          {on && <Btn className="mt-3" onClick={() => { void test(); }}>שלח התראת בדיקה</Btn>}
+        </>
+      )}
     </Card>
   );
 }
@@ -87,6 +119,7 @@ function SettingsPage() {
             <Row meta={<Toggle label="מצב כהה" checked={dark} onChange={set} />}>מצב כהה</Row>
           </Card>
           <CreditsCard />
+          <PushCard />
           <ChatsCard />
           <Card title="סוכנים">
             {agents.map((a) => <Row key={a.id} meta={<span className="flex items-center gap-2"><StatusDot status={a.status} />{a.status === "online" ? "מחובר" : "מנותק"}</span>}>{a.name}</Row>)}
