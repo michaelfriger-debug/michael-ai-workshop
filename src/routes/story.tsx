@@ -1,10 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { AlertCircle, Check, Clapperboard, ImagePlus, Loader2, Pause, Play, Plus, RefreshCw, Trash2, Wand2 } from "lucide-react";
+import { AlertCircle, Check, Clapperboard, Download, ImagePlus, Loader2, Music, Pause, Play, Plus, RefreshCw, Trash2, Wand2 } from "lucide-react";
 import { PageHeader } from "@/components/app/PageHeader";
 import { SequenceBuilder, type SeqClip } from "@/components/app/SequenceBuilder";
-import { createVideo, getVideo, getVideoLastFrame, getVideoModels, planStoryScenes, videoPricePerSecond, type VideoModel } from "@/lib/api";
+import {
+  createVideo, getVideo, getVideoLastFrame, getVideoMerge, getVideoModels, planStoryNarration, planStoryScenes, startStoryRender,
+  STORY_VOICES, uploadStoryMusic, videoMergeFileUrl, videoPricePerSecond, type VideoModel,
+} from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/story")({
@@ -24,6 +27,7 @@ type Scene = {
   id: string; prompt: string; status: SceneStatus;
   jobId?: string | undefined; url?: string | undefined; expiresAt?: number | undefined;
   cost?: number | undefined; error?: string | undefined; startedAt?: number | undefined;
+  narration?: string | undefined;
 };
 type Story = {
   text: string; count: number; modelId: string;
@@ -31,10 +35,12 @@ type Story = {
   audio: boolean; continuity: boolean; mode: "auto" | "step"; cap: string;
   scenes: Scene[]; phase: "idle" | "running" | "paused"; extraSpent: number;
   startImage: string; endImage: string;
+  narrate: boolean; voice: string; musicId: string; musicName: string; musicVol: number; clipVol: number;
 };
 const EMPTY: Story = {
   text: "", count: 4, modelId: "", duration: null, aspect: null, resolution: null,
   audio: false, continuity: true, mode: "step", cap: "", scenes: [], phase: "idle", extraSpent: 0, startImage: "", endImage: "",
+  narrate: true, voice: "he-IL-AvriNeural", musicId: "", musicName: "", musicVol: 30, clipVol: 40,
 };
 function load(): Story {
   try {
@@ -151,8 +157,13 @@ function StoryPage() {
     try {
       const prompts = await planStoryScenes(text, Math.max(2, Math.min(12, st.count)), st.duration, { start: !!st.startImage, end: !!st.endImage });
       framesRef.current = {};
-      patch({ scenes: prompts.map((p) => ({ id: uid(), prompt: p, status: "idle" as const })), phase: "idle", extraSpent: 0 });
+      const fresh = prompts.map((p) => ({ id: uid(), prompt: p, status: "idle" as const }));
+      patch({ scenes: fresh, phase: "idle", extraSpent: 0 });
       toast.success(`הסיפור פורק ל־${prompts.length} סצנות. אפשר לערוך כל פרומפט.`);
+      try {
+        const nar = await planStoryNarration(text, prompts, st.duration);
+        setSt((s) => ({ ...s, scenes: s.scenes.map((x) => { const k = fresh.findIndex((f) => f.id === x.id); return k >= 0 ? { ...x, narration: nar[k] ?? "" } : x; }) }));
+      } catch { toast("הסצנות מוכנות, אבל לא הצלחתי להציע קריינות. אפשר לכתוב ידנית."); }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "הפירוק נכשל");
     } finally {
@@ -307,6 +318,59 @@ function StoryPage() {
     [n[i], n[j]] = [n[j]!, n[i]!];
     return n;
   });
+
+  // ---------- Narration + music render ----------
+  type Render = { status: "idle" | "working" | "done" | "failed"; step?: string; id?: string; error?: string };
+  const [render, setRender] = useState<Render>({ status: "idle" });
+  const [uploading, setUploading] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
+  const aliveRef = useRef(true);
+  useEffect(() => () => { aliveRef.current = false; }, []);
+  const STEP_TXT: Record<string, string> = {
+    starting: "מתחיל…", downloading: "מוריד את הסצנות…", joining: "מחבר את הסצנות…", narrating: "מפיק קריינות…", mixing: "מערבב קריינות, מוזיקה וסאונד…",
+  };
+
+  const suggestNarration = async () => {
+    if (!st.text.trim() || !st.scenes.length) return;
+    setSuggesting(true);
+    try {
+      const nar = await planStoryNarration(st.text, st.scenes.map((x) => x.prompt), st.duration);
+      setSt((s) => ({ ...s, scenes: s.scenes.map((x, i) => ({ ...x, narration: nar[i] ?? x.narration })) }));
+      toast.success("הוצעה קריינות חדשה לכל הסצנות");
+    } catch (e) { toast.error(e instanceof Error ? e.message : "יצירת הקריינות נכשלה"); }
+    finally { setSuggesting(false); }
+  };
+  const onMusic = async (f: File | undefined) => {
+    if (!f) return;
+    if (!f.type.startsWith("audio/")) { toast.error("אפשר להעלות רק קובץ שמע"); return; }
+    if (f.size > 25 * 1024 * 1024) { toast.error("הקובץ גדול מ־25MB"); return; }
+    setUploading(true);
+    try { const r = await uploadStoryMusic(f); patch({ musicId: r.id, musicName: f.name }); toast.success("המוזיקה הועלתה"); }
+    catch (e) { toast.error(e instanceof Error ? e.message : "ההעלאה נכשלה"); }
+    finally { setUploading(false); }
+  };
+  const makeMovie = async () => {
+    const clips = seqOrder.flatMap((id) => {
+      const sc = st.scenes.find((x) => x.id === id);
+      return sc && sc.jobId && sc.url ? [{ id: sc.jobId, text: st.narrate ? (sc.narration ?? "").trim() : "" }] : [];
+    });
+    if (!clips.length) return;
+    if (!clips.some((c) => c.text) && !st.musicId) { toast.error("כתוב קריינות לפחות לסצנה אחת, או הוסף מוזיקה"); return; }
+    setRender({ status: "working", step: "starting" });
+    try {
+      const r = await startStoryRender({ clips, voice: st.voice, ...(st.musicId ? { musicId: st.musicId } : {}), musicVolume: st.musicVol, clipVolume: st.clipVol });
+      for (;;) {
+        await new Promise((res) => setTimeout(res, 3000));
+        if (!aliveRef.current) return;
+        const s = await getVideoMerge(r.id);
+        if (s.status === "done") { setRender({ status: "done", id: r.id }); toast.success("הסרט מוכן 🎬"); return; }
+        if (s.status === "failed") { setRender({ status: "failed", error: s.error || "ההפקה נכשלה" }); return; }
+        setRender({ status: "working", step: s.step || "starting", id: r.id });
+      }
+    } catch (e) {
+      setRender({ status: "failed", error: e instanceof Error ? e.message : "ההפקה נכשלה" });
+    }
+  };
 
   const running = st.phase === "running";
 
@@ -470,6 +534,15 @@ function StoryPage() {
                       className="mt-2 w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none disabled:opacity-60"
                     />
 
+                    <textarea
+                      value={sc.narration ?? ""}
+                      onChange={(e) => patchScene(sc.id, { narration: e.target.value })}
+                      rows={1}
+                      dir="rtl"
+                      placeholder="קריינות בעברית לסצנה (לא חובה)"
+                      className="mt-2 w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none"
+                    />
+
                     {(sc.status === "review" || sc.status === "approved") && sc.url && (
                       // eslint-disable-next-line jsx-a11y/media-has-caption
                       <video src={sc.url} controls playsInline className="mt-2 max-h-72 w-full rounded-lg bg-black" />
@@ -529,6 +602,76 @@ function StoryPage() {
               const sc = st.scenes.find((x) => x.jobId === jobId);
               if (sc) setSeqOrder((p) => p.filter((x) => x !== sc.id));
             }} onClear={() => setSeqOrder([])} />
+          )}
+
+          {/* ---------- 5. Narration + music ---------- */}
+          {seqClips.length >= 1 && (
+            <section className="rounded-xl border border-border bg-card p-4">
+              <h2 className="flex items-center gap-2 text-lg font-semibold"><Music className="size-5" /> קריינות ומוזיקה</h2>
+              <p className="mt-1 text-sm text-muted-foreground">הקריינות נכתבת בכל סצנה למעלה. כאן בוחרים קול ומוזיקה ומפיקים סרט אחד.</p>
+
+              <label className="mt-3 flex min-h-11 items-center gap-2 text-sm">
+                <input type="checkbox" checked={st.narrate} onChange={(e) => patch({ narrate: e.target.checked })} className="size-4" />
+                קריינות בעברית
+              </label>
+              {st.narrate && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <select value={st.voice} onChange={(e) => patch({ voice: e.target.value })} aria-label="קול"
+                    className="h-11 rounded-lg border border-input bg-background px-3 text-base outline-none">
+                    {STORY_VOICES.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
+                  </select>
+                  <button type="button" onClick={() => { void suggestNarration(); }} disabled={suggesting}
+                    className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 text-sm hover:bg-accent disabled:opacity-60">
+                    {suggesting ? <Loader2 className="size-4 animate-spin" /> : <Wand2 className="size-4" />} הצע קריינות מחדש
+                  </button>
+                </div>
+              )}
+
+              <div className="mt-3 text-sm text-muted-foreground">מוזיקת רקע</div>
+              {st.musicId ? (
+                <div className="mt-1 flex items-center gap-2">
+                  <span className="flex-1 truncate text-sm" dir="ltr">{st.musicName || "קובץ מוזיקה"}</span>
+                  <button type="button" onClick={() => patch({ musicId: "", musicName: "" })} className="min-h-11 rounded-lg px-3 text-sm text-muted-foreground hover:bg-accent">הסר</button>
+                </div>
+              ) : (
+                <label className="mt-1 flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-border text-sm hover:bg-accent">
+                  {uploading ? <Loader2 className="size-4 animate-spin" /> : <Music className="size-4" />} {uploading ? "מעלה…" : "העלה קובץ מוזיקה (mp3)"}
+                  <input type="file" accept="audio/*" className="hidden" disabled={uploading}
+                    onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void onMusic(f); }} />
+                </label>
+              )}
+              {st.musicId && (
+                <label className="mt-2 flex items-center gap-3 text-sm text-muted-foreground">
+                  עוצמת מוזיקה
+                  <input type="range" min={0} max={100} step={5} value={st.musicVol} onChange={(e) => patch({ musicVol: Number(e.target.value) })} className="flex-1" />
+                  <bdi dir="ltr" className="w-10 text-foreground">{st.musicVol}%</bdi>
+                </label>
+              )}
+              <label className="mt-2 flex items-center gap-3 text-sm text-muted-foreground">
+                סאונד מקורי של הסרטונים
+                <input type="range" min={0} max={100} step={5} value={st.clipVol} onChange={(e) => patch({ clipVol: Number(e.target.value) })} className="flex-1" />
+                <bdi dir="ltr" className="w-10 text-foreground">{st.clipVol}%</bdi>
+              </label>
+              {st.musicId && st.narrate && <p className="mt-2 text-xs text-muted-foreground">המוזיקה יורדת בעוצמה אוטומטית בזמן שהקריין מדבר.</p>}
+
+              <button type="button" onClick={() => { void makeMovie(); }} disabled={render.status === "working"}
+                className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-60">
+                {render.status === "working" ? <Loader2 className="size-4 animate-spin" /> : <Clapperboard className="size-4" />}
+                {render.status === "working" ? (STEP_TXT[render.step ?? "starting"] ?? "מפיק…") : "הפק סרט עם קריינות ומוזיקה"}
+              </button>
+              {render.status === "failed" && (
+                <div className="mt-2 flex items-start gap-2 text-sm text-red-700"><AlertCircle className="mt-0.5 size-4 shrink-0" /> {render.error}</div>
+              )}
+              {render.status === "done" && render.id && (
+                <div className="mt-3">
+                  {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
+                  <video src={videoMergeFileUrl(render.id)} controls playsInline className="max-h-80 w-full rounded-lg bg-black" />
+                  <a href={videoMergeFileUrl(render.id)} download className="mt-2 inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-4 text-sm hover:bg-accent">
+                    <Download className="size-4" /> הורד את הסרט
+                  </a>
+                </div>
+              )}
+            </section>
           )}
         </div>
       </div>
