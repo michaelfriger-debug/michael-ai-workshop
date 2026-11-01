@@ -1,7 +1,7 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { Lock, LockOpen, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, Lock, LockOpen, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { deleteLocalChat, renameLocalChat, toggleLockLocalChat, useLocalChats } from "@/lib/chatStore";
+import { deleteLocalChat, moveLocalChat, renameLocalChat, toggleLockLocalChat, useLocalChats } from "@/lib/chatStore";
 import { cn } from "@/lib/utils";
 
 /** "⋯" menu for a regular chat: Rename, Lock/Unlock, Delete (with confirmation; refused while locked). */
@@ -14,7 +14,12 @@ export function ChatActions({ id, title, open, onOpenChange, className = "" }: {
 }) {
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
-  const locked = useLocalChats().find((c) => c.id === id)?.locked === true;
+  const all = useLocalChats();
+  const index = all.findIndex((c) => c.id === id);
+  const locked = all[index]?.locked === true;
+  const isFirst = index <= 0;
+  const isLast = index < 0 || index === all.length - 1;
+  const move = (to: "up" | "down" | "top" | "bottom") => { moveLocalChat(id, to); };
 
   const rename = () => {
     onOpenChange(false);
@@ -55,6 +60,20 @@ export function ChatActions({ id, title, open, onOpenChange, className = "" }: {
             <button role="menuitem" type="button" onClick={rename} className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-sm hover:bg-accent">
               <Pencil className="size-4" /> שינוי שם
             </button>
+            <div className="my-1 border-t border-border" />
+            <button role="menuitem" type="button" disabled={isFirst} onClick={() => move("top")} className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-sm hover:bg-accent disabled:opacity-40 disabled:hover:bg-transparent">
+              <ArrowUpToLine className="size-4" /> הצמד לראש
+            </button>
+            <button role="menuitem" type="button" disabled={isFirst} onClick={() => move("up")} className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-sm hover:bg-accent disabled:opacity-40 disabled:hover:bg-transparent">
+              <ArrowUp className="size-4" /> הזז למעלה
+            </button>
+            <button role="menuitem" type="button" disabled={isLast} onClick={() => move("down")} className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-sm hover:bg-accent disabled:opacity-40 disabled:hover:bg-transparent">
+              <ArrowDown className="size-4" /> הזז למטה
+            </button>
+            <button role="menuitem" type="button" disabled={isLast} onClick={() => move("bottom")} className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-sm hover:bg-accent disabled:opacity-40 disabled:hover:bg-transparent">
+              <ArrowDownToLine className="size-4" /> הזז לתחתית
+            </button>
+            <div className="my-1 border-t border-border" />
             <button role="menuitem" type="button" onClick={toggleLock} className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-sm hover:bg-accent">
               {locked ? <><LockOpen className="size-4" /> ביטול נעילה</> : <><Lock className="size-4" /> נעילה</>}
             </button>
