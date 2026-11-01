@@ -308,7 +308,7 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string; 
   if (!bot) return <div className="grid h-full place-items-center"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>;
 
   return (
-    <div className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col">
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-5xl flex-col">
       <div className="flex items-center gap-3 border-b border-border px-3 py-2">
         <button onClick={onBack} aria-label="חזרה" className="grid size-10 place-items-center rounded-full"><ArrowRight className="size-5" /></button>
         <Avatar look={bot.look} status={bot.status} size={40} />
@@ -319,6 +319,9 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string; 
         <button onClick={() => setEdit((v) => !v)} aria-label="הגדרות" className="grid size-10 place-items-center rounded-full"><Settings className="size-5" /></button>
       </div>
       {edit && <EditPanel bot={bot} onSaved={() => { void load(); onChanged(); }} onDeleted={() => { onChanged(); onBack(); }} />}
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <BrowserPanel items={bot.chat.map((m) => ({ who: bot.name, t: m.t, img: m.img, at: m.at }))} />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-3 py-3">
         {bot.chat.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">אין הודעות עדיין. כתוב משימה ראשונה.</p>}
         <div className="flex flex-col gap-2">
@@ -326,7 +329,6 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string; 
             m.w === "ev" ? (
               <div key={i} className="flex flex-col items-center gap-1 self-center">
                 <div className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{m.t} · {fmt(m.at)}</div>
-                {m.img && <Shot id={m.img} />}
               </div>
             ) : (
               <div key={i} className={cn("max-w-[85%] whitespace-pre-wrap rounded-2xl px-3 py-2 text-[15px] leading-relaxed", m.w === "me" ? "self-start bg-primary text-primary-foreground" : "self-end bg-muted")}>
@@ -345,6 +347,8 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string; 
         <button onClick={send} disabled={sending || !text.trim() || isBusy} aria-label="שליחה" className="grid size-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground disabled:opacity-50">
           {sending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4 -scale-x-100" />}
         </button>
+      </div>
+        </div>
       </div>
     </div>
   );
@@ -519,7 +523,7 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
   const chat = data?.chat ?? [];
 
   return (
-    <div className="mx-auto flex h-full min-h-0 w-full max-w-2xl flex-col">
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-5xl flex-col">
       <div className="flex items-center gap-3 border-b border-border px-3 py-2">
         <button onClick={onBack} aria-label="חזרה" className="grid size-10 place-items-center rounded-full"><ArrowRight className="size-5" /></button>
         <div className="min-w-0 flex-1">
@@ -530,6 +534,9 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
           {members.slice(0, 4).map((m) => (<button key={m.id} onClick={() => onOpen(m.id)} aria-label={m.name} className="size-8 overflow-hidden rounded-full border-2 border-background bg-muted"><Art look={m.look} /></button>))}
         </div>
       </div>
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <BrowserPanel items={chat.map((m) => ({ who: m.who, t: m.t, img: m.img, at: m.at }))} />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-3 py-3">
         {!data && <div className="flex justify-center p-8"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>}
         {data && chat.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">אין הודעות עדיין. כתוב משימה: המנהל יענה ויעביר לצוות. אפשר לפנות לבוט מסוים עם @שם.</p>}
@@ -539,7 +546,6 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
             if (m.w === "ev") return (
               <div key={i} className="flex flex-col items-center gap-1 self-center">
                 <div className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{m.who ? `${m.who}: ` : ""}{m.t} · {fmt(m.at)}</div>
-                {m.img && <Shot id={m.img} />}
               </div>
             );
             if (m.w === "me") return (
@@ -573,23 +579,49 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
           </button>
         </div>
       </div>
+        </div>
+      </div>
     </div>
   );
 }
 
-function Shot({ id }: { id: string }) {
+function BrowserPanel({ items }: { items: { who?: string; t: string; img?: string; at: number }[] }) {
+  const shots = items.filter((m) => m.img);
+  const [sel, setSel] = useState<string | null>(null);
   const [big, setBig] = useState(false);
-  const src = teamShotUrl(id);
+  const [open, setOpen] = useState(true);
+  const last = shots[shots.length - 1];
+  const cur = shots.find((m) => m.img === sel) ?? last;
+  if (!cur || !cur.img) {
+    return <div className="mx-3 mt-2 rounded-lg border border-dashed border-border p-3 text-center text-xs text-muted-foreground md:order-last md:m-3 md:w-[22rem] md:shrink-0">הדפדפן של הבוטים יופיע כאן כשהם יפתחו אתר</div>;
+  }
+  const src = teamShotUrl(cur.img);
   return (
-    <>
-      <button onClick={() => setBig(true)} className="overflow-hidden rounded-lg border border-border" aria-label="הגדל צילום מסך">
-        <img src={src} alt="צילום מסך מהדפדפן של הבוט" loading="lazy" className="h-28 w-auto max-w-[70vw] object-cover object-top" />
-      </button>
+    <div className="shrink-0 border-b border-border p-2 md:order-last md:w-[26rem] md:border-b-0 md:border-s md:overflow-y-auto">
+      <div className="mb-1 flex items-center justify-between gap-2 text-xs">
+        <span className="min-w-0 truncate font-medium">דפדפן · {cur.who}</span>
+        <button onClick={() => setOpen((v) => !v)} className="shrink-0 text-muted-foreground underline">{open ? "הסתר" : "הצג"}</button>
+      </div>
+      {open && (
+        <>
+          <button onClick={() => setBig(true)} className="block w-full overflow-hidden rounded-lg border border-border bg-muted" aria-label="הגדל">
+            <img src={src} alt="הדפדפן של הבוט" className="max-h-[26vh] w-full object-contain object-top md:max-h-[55vh]" />
+          </button>
+          <div className="mt-1 truncate text-xs text-muted-foreground">{cur.t} · {fmt(cur.at)}</div>
+          <div className="mt-2 flex gap-1.5 overflow-x-auto">
+            {shots.slice(-8).map((m) => (
+              <button key={m.img} onClick={() => setSel(m.img === last.img ? null : m.img ?? null)} className={cn("h-10 w-14 shrink-0 overflow-hidden rounded border", m.img === cur.img ? "border-primary" : "border-border opacity-70")}>
+                <img src={teamShotUrl(m.img!)} alt="" className="size-full object-cover object-top" loading="lazy" />
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       {big && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-3" onClick={() => setBig(false)}>
-          <img src={src} alt="צילום מסך מהדפדפן של הבוט" className="max-h-full max-w-full rounded-lg" />
+          <img src={src} alt="הדפדפן של הבוט" className="max-h-full max-w-full rounded-lg" />
         </div>
       )}
-    </>
+    </div>
   );
 }
