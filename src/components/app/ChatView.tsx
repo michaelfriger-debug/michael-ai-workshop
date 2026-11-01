@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
 import { AlertCircle, ArrowUp, ChevronDown, FileText, Globe, Image as ImageIcon, Mic, MonitorPlay, Paperclip, RefreshCw, Square, Star, X } from "lucide-react";
 import type { Attachment, Message } from "@/mocks/data";
 import { toast } from "sonner";
@@ -10,6 +10,24 @@ import { Markdown } from "./Markdown";
 import { PageHeader } from "./PageHeader";
 import { ChatActions } from "./ChatActions";
 import { cn } from "@/lib/utils";
+
+/** Shrinks big screenshots/photos before upload (max 1800px, JPEG) so they upload fast and fit model limits. */
+async function shrinkImage(file: File): Promise<File> {
+  if (!file.type.startsWith("image/") || file.type === "image/gif" || file.size < 800_000) return file;
+  try {
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, 1800 / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bmp.width * k);
+    canvas.height = Math.round(bmp.height * k);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", 0.85));
+    if (!blob || blob.size >= file.size) return file;
+    return new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
+  } catch { return file; }
+}
 
 // ---------- OpenRouter model list (public endpoint, no API key) ----------
 const OR_CACHE_KEY = "michael-ai-openrouter-models";
@@ -321,6 +339,9 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   const [model, setModelState] = useState(initialModel);
   const [text, setText] = useState("");
   const [pending, setPending] = useState<Attachment[]>([]);
+  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
   const [thinking, setThinking] = useState(false);
   const [listening, setListening] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -532,7 +553,9 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   const onFiles = async (files: File[]) => {
     setUploading(true);
     try {
-      for (const f of files) {
+      for (const original of files) {
+        if (original.type.startsWith("image/") && !isLocal) { toast.error("תמונות נתמכות רק בשיחות רגילות"); continue; }
+        const f = await shrinkImage(original);
         // legacy chatFileInput change: 20 MB limit
         if (f.size > MAX_UPLOAD_BYTES) { toast.error(f.name + " גדול מ-20 MB"); continue; }
         const key = crypto.randomUUID();
@@ -543,6 +566,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
           const att = await uploadChatAttachment(f, (v) => setProgress((p) => p.map((x) => (x.key === key ? { ...x, p: v } : x))), ctrl.signal);
           // keep the server attachment object as-is (legacy stores result.attachment)
           setPending((p) => [...p, { ...att, name: att.name || f.name }]);
+          if (f.type.startsWith("image/")) { const url = URL.createObjectURL(f); setPreviews((p) => ({ ...p, [att.id]: url })); }
         } catch (e) {
           if (!(e instanceof ApiError && e.status === 0)) toast.error(e instanceof Error ? e.message : "העלאה נכשלה");
         } finally {
@@ -551,6 +575,33 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
         }
       }
     } finally { setUploading(false); }
+  };
+
+  // Paste (Ctrl+V) screenshots/files into the message box
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(e.clipboardData?.files ?? []);
+    if (!files.length) return;
+    e.preventDefault();
+    if (thinking || uploading) return;
+    const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, "");
+    void onFiles(files.map((f, i) => (f.type.startsWith("image/") && (!f.name || /^image\.\w+$/i.test(f.name))
+      ? new File([f], `screenshot-${stamp}${files.length > 1 ? "-" + (i + 1) : ""}.${f.type.split("/")[1]?.replace("jpeg", "jpg") || "png"}`, { type: f.type })
+      : f)));
+  };
+  // Drag & drop files onto the chat
+  const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
+  const dropProps = {
+    onDragEnter: (e: DragEvent) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth.current++; setDragging(true); },
+    onDragOver: (e: DragEvent) => { if (hasFiles(e)) e.preventDefault(); },
+    onDragLeave: (e: DragEvent) => { if (!hasFiles(e)) return; dragDepth.current = Math.max(0, dragDepth.current - 1); if (dragDepth.current === 0) setDragging(false); },
+    onDrop: (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth.current = 0;
+      setDragging(false);
+      if (thinking || uploading) return;
+      void onFiles(Array.from(e.dataTransfer.files));
+    },
   };
 
   return (
@@ -563,7 +614,12 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
           )}
         </div>
       </PageHeader>
-      <div className="flex-1 overflow-y-auto overflow-x-hidden">
+      <div {...dropProps} className={cn("relative flex-1 overflow-y-auto overflow-x-hidden", dragging && "ring-2 ring-inset ring-primary")}>
+        {dragging && (
+          <div className="pointer-events-none sticky top-0 z-10 flex h-0 justify-center">
+            <div className="mt-4 rounded-xl bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-lg">שחרר כדי לצרף את הקובץ</div>
+          </div>
+        )}
         <div className="mx-auto flex max-w-3xl flex-col gap-5 px-3 py-6 md:px-6">
           {messages.length === 0 && empty}
           {messages.map((m, i) => (
@@ -575,13 +631,13 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
           <div ref={endRef} />
         </div>
       </div>
-      <div className="shrink-0 border-t border-border px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6">
+      <div {...dropProps} className={cn("shrink-0 border-t border-border px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6", dragging && "bg-accent/50")}>
         <div className="mx-auto max-w-3xl">
           {(pending.length > 0 || progress.length > 0) && (
             <div className="mb-2 flex flex-wrap gap-2">
               {pending.map((a) => (
                 <span key={a.id} className="flex items-center gap-1 rounded-lg border border-border bg-muted ps-3 text-sm">
-                  <FileText className="size-4" /> {a.name}
+                  {previews[a.id] ? <img src={previews[a.id]} alt="" className="size-8 rounded object-cover" /> : <FileText className="size-4" />} {a.name}
                   <button aria-label={`הסר ${a.name}`} onClick={() => setPending((p) => p.filter((x) => x.id !== a.id))} className="grid size-11 place-items-center"><X className="size-4" /></button>
                 </span>
               ))}
@@ -612,6 +668,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
+              onPaste={onPaste}
               rows={1}
               placeholder={imageModel ? "🎨 תאר את התמונה… (למשל: חתול כתום על אדן חלון בשקיעה)" : agentCapable && agentMode ? "מצב סוכן: בקש לגלוש, לחפש או לבצע משימה…" : placeholder}
               aria-label="הודעה"
