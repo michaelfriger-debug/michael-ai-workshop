@@ -709,9 +709,14 @@ export async function getManagerJobs(): Promise<{ jobs: ManagerJob[] }> {
   }
   return json("/api/manager/jobs", { cache: "no-store" }, { retries: 0 });
 }
-export async function createManagerJob(b: { name: string; schedule: string; prompt: string }): Promise<void> {
+/** deliver: "local" = result goes to the in-app notifications, "telegram" = Telegram. */
+export async function createManagerJob(b: { name: string; schedule: string; prompt: string; deliver?: string }): Promise<void> {
   if (isMockMode()) return;
-  await request("/api/manager/jobs", postJson(b));
+  await request("/api/mgr-create", postJson(b));
+}
+export async function editManagerJob(id: string, b: { name?: string; schedule?: string; prompt?: string; deliver?: string }): Promise<void> {
+  if (isMockMode()) return;
+  await request("/api/mgr-edit", postJson({ id, ...b }));
 }
 export async function managerJobAction(id: string, action: "pause" | "resume" | "run" | "delete"): Promise<void> {
   if (isMockMode()) return;
