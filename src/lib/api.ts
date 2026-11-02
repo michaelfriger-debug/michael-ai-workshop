@@ -956,3 +956,8 @@ export interface TPerm { mode: "standard" | "strict"; tools: Record<string, bool
 export async function getTeamApprovals(gid: string): Promise<{ ok: boolean; ttlMin: number; perm: TPerm; items: TApproval[] }> { return json(`${TM}/approvals/${enc(gid)}`, { cache: "no-store" }, { retries: 0 }); }
 export async function decideTeamApproval(id: string, decision: "approve" | "reject"): Promise<void> { await request(`${TM}/approvals/${enc(id)}/decide`, jsonBody("POST", { decision })); }
 export async function setTeamPerm(gid: string, p: { mode?: "standard" | "strict"; tools?: Record<string, boolean> }): Promise<TPerm> { const r = await json<{ perm: TPerm }>(`${TM}/perm/${enc(gid)}`, jsonBody("PUT", p)); return r.perm; }
+
+export interface TRunPause { id: string; botId: string; botName: string; goal: string; status: string; note: string; updatedAt: number; cost: number; recov: number; uncertain: number }
+export async function getTeamRuns(gid: string): Promise<{ ok: boolean; autoresume: boolean; items: TRunPause[] }> { return json(`${TM}/runs/${enc(gid)}`, { cache: "no-store" }, { retries: 0 }); }
+export async function resumeTeamRun(id: string): Promise<void> { await request(`${TM}/runs/${enc(id)}/resume`, jsonBody("POST", {})); }
+export async function discardTeamRun(id: string): Promise<void> { await request(`${TM}/runs/${enc(id)}/discard`, jsonBody("POST", {})); }
