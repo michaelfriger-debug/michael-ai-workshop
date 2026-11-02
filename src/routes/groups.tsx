@@ -189,7 +189,7 @@ function ProjectForm({ onCreated }: { onCreated: (id: string) => void | Promise<
   const [brief, setBrief] = useState("");
   const [busy1, setBusy1] = useState(false);
   const go = async () => {
-    if (!name.trim() || !brief.trim()) return toast.error("חסר שם או תיאור משימה");
+    if (!name.trim() || !brief.trim()) { toast.error("חסר שם או תיאור משימה"); return; }
     setBusy1(true);
     try { const r = await createTeamProject({ name: name.trim(), url: url.trim() || undefined, brief: brief.trim() }); await onCreated(r.id); }
     catch (e) { toast.error(e instanceof Error ? e.message : "שגיאה"); setBusy1(false); }
@@ -294,7 +294,7 @@ function AddSheet({ bots, groups, onClose, onDone, onProject }: { bots: TBot[]; 
 }
 
 // ---------- chat ----------
-function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string; onBack: () => void; onChanged: () => void }) {
+function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string | undefined; onBack: () => void; onChanged: () => void }) {
   const [bot, setBot] = useState<TBotFull | null>(null);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -513,8 +513,8 @@ function GroupScreen({ g, bots, onBack, onOpen, onChat, onChanged }: { g: TGroup
           <MessagesSquare className="size-4" /> צ׳אט הקבוצה
         </button>
         {members[0] && (
-          <button onClick={() => onOpen(members[0].id)} className="mb-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-border text-sm">
-            צ׳אט פרטי עם המנהל: {members[0].name}
+          <button onClick={() => onOpen(members[0]!.id)} className="mb-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-border text-sm">
+            צ׳אט פרטי עם המנהל: {members[0]!.name}
           </button>
         )}
         <div className="mb-1 text-xs font-medium text-muted-foreground">חברי הקבוצה</div>
@@ -685,7 +685,7 @@ function useUsage(gid: string, fast: boolean) {
   return { u, err, reload: load };
 }
 
-function UsageBar({ gid, anyBusy, managerId, onBudget }: { gid: string; anyBusy: boolean; managerId?: string; onBudget: () => void }) {
+function UsageBar({ gid, anyBusy, managerId, onBudget }: { gid: string; anyBusy: boolean; managerId?: string | undefined; onBudget: () => void }) {
   const { u, err } = useUsage(gid, anyBusy);
   const [open, setOpen] = useState(false);
   const cur = u?.runs.find((r) => r.status === "running");
