@@ -1,10 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type MouseEvent as RMouseEvent } from "react";
 import { toast } from "sonner";
-import { Activity, ArrowRight, ChevronDown, Crown, FlaskConical, Globe, Loader2, MessagesSquare, Plus, Send, Settings, Trash2, UsersRound, Wallet, X } from "lucide-react";
+import { Activity, ArrowRight, ChevronDown, Crown, FlaskConical, Globe, Loader2, MessagesSquare, Plus, Send, Settings, ShieldAlert, Trash2, UsersRound, Wallet, X } from "lucide-react";
 import {
-  chatTeamBot, chatTeamGroup, getActivity, getLiveInfo, liveClose, liveFrameUrl, liveInput, teamShotUrl, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup, runTeamGroup, getIssues, setIssueStatus, deleteIssue, startUserTest, createTeamProject, stopTeamGroup, stopTeamBot, getTeamUsage, setTeamBudget,
-  type TUsage, type TActBot, type TActEntry, type TIssue, type TBot, type TBotFull, type TGroup, type TGroupFull, type TeamStatus,
+  chatTeamBot, chatTeamGroup, getActivity, getLiveInfo, liveClose, liveFrameUrl, liveInput, teamShotUrl, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup, runTeamGroup, getIssues, setIssueStatus, deleteIssue, startUserTest, createTeamProject, stopTeamGroup, stopTeamBot, getTeamUsage, setTeamBudget, getTeamApprovals, decideTeamApproval, setTeamPerm,
+  type TUsage, type TApproval, type TPerm, type TActBot, type TActEntry, type TIssue, type TBot, type TBotFull, type TGroup, type TGroupFull, type TeamStatus,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -347,6 +347,7 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string; 
         </div>
         <button onClick={() => setEdit((v) => !v)} aria-label="הגדרות" className="grid size-10 place-items-center rounded-full"><Settings className="size-5" /></button>
       </div>
+      <ApprovalCards gids={[...(gid ? [gid] : []), `bot:${bot.id}`]} botId={bot.id} anyBusy={isBusy} />
       {edit && <EditPanel bot={bot} onSaved={() => { void load(); onChanged(); }} onDeleted={() => { onChanged(); onBack(); }} />}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <BrowserPanel items={bot.chat.map((m) => ({ who: bot.name, t: m.t, img: m.img, at: m.at }))} candidates={[{ id: bot.id, name: bot.name }]} />
@@ -493,6 +494,7 @@ function GroupScreen({ g, bots, onBack, onOpen, onChat, onChanged }: { g: TGroup
             <p className="text-xs text-muted-foreground">כל הרצה עולה כסף. ההתראות והתקרות מוגדרות בסעיף "תקציב והתראות" למטה. אל תשאיר מופעל בלי צורך. לחץ "שמור" כדי לשמור.</p>
           </div>
           <div className="rounded-lg border border-border p-3"><div className="mb-2 text-sm font-medium">תקציב והתראות</div><BudgetForm gid={g.id} /></div>
+          <div className="rounded-lg border border-border p-3"><div className="mb-2 text-sm font-medium">הרשאות ואישורים</div><PermForm gid={g.id} /></div>
           <div className="flex gap-2">
             <button onClick={() => patch({ name: name.trim() || g.name, context: context.trim(), sched: { on: sOn, time: sTime, text: sText.trim() } }, "נשמר")} className="min-h-11 flex-1 rounded-lg bg-primary font-medium text-primary-foreground">שמור</button>
             {!confirmDel ? (
@@ -606,6 +608,7 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
         </div>
       </div>
       <UsageBar gid={g.id} anyBusy={anyBusy} managerId={members[0]?.id} onBudget={() => setBud(true)} />
+      <ApprovalCards gids={[g.id]} anyBusy={anyBusy} />
       {bud && <BudgetSheet gid={g.id} onClose={() => setBud(false)} />}
       {ut && <UserTestSheet gid={g.id} onClose={() => setUt(false)} onStarted={() => { void load(); onChanged(); }} />}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
@@ -663,7 +666,7 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
 const money = (n: number) => `$${n < 1 ? n.toFixed(3) : n.toFixed(2)}`;
 const tok = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(Math.round(n)));
 const M = ({ n }: { n: number }) => <bdi>{money(n)}</bdi>;
-const RUN_ST: Record<string, string> = { running: "רץ עכשיו", done: "הסתיים", stopped: "נעצר", error: "שגיאה", queued: "בתור" };
+const RUN_ST: Record<string, string> = { running: "רץ עכשיו", waiting_approval: "ממתין לאישור", done: "הסתיים", stopped: "נעצר", error: "שגיאה", queued: "בתור" };
 
 /** Live cost/token numbers straight from the server ledger. */
 function useUsage(gid: string, fast: boolean) {
@@ -698,7 +701,7 @@ function UsageBar({ gid, anyBusy, managerId, onBudget }: { gid: string; anyBusy:
           <span className="flex-1 text-muted-foreground">מסד העלויות לא זמין</span>
         ) : (
           <span className="min-w-0 flex-1 truncate">
-            <b><M n={spent} /></b> פרויקט · {tok(u.project.tin + u.project.tout)} טוקנים
+            <b><M n={spent} /></b> פרויקט <span className="text-muted-foreground">(מאז 02.11.2026)</span> · {tok(u.project.tin + u.project.tout)} טוקנים
             {cur ? <span className="text-amber-400"> · ריצה עכשיו <M n={cur.cost} /> · {tok(cur.tin + cur.tout)}</span> : last ? <span className="text-muted-foreground"> · ריצה אחרונה <M n={last.cost} /></span> : null}
           </span>
         )}
@@ -739,6 +742,126 @@ function UsageBar({ gid, anyBusy, managerId, onBudget }: { gid: string; anyBusy:
           <button onClick={onBudget} className="min-h-10 rounded-lg border border-border text-sm">הגדרות תקציב והתראות</button>
         </div>
       )}
+    </div>
+  );
+}
+
+
+// ---------- approvals (stage 1c) ----------
+const APPR_ST: Record<string, string> = { pending: "ממתין", approved: "אושר", consumed: "אושר ובוצע", rejected: "נדחה", expired: "פג תוקף", cancelled: "בוטל", invalidated: "בוטל (העמוד השתנה)" };
+const TOOL_HE: Record<string, string> = { browse: "פתיחת עמוד", click: "לחיצה", type: "הקלדה", http_check: "בדיקת HTTP", report_issue: "דיווח בעיה", create_bot: "יצירת בוט", ask_bot: "האצלה", ask_parallel: "האצלה מקבילית" };
+
+/** Pending + recent approval requests for one or more scopes (a group id, or `bot:<id>` for a private chat). */
+function useApprovals(gids: string[], fast: boolean) {
+  const [items, setItems] = useState<TApproval[]>([]);
+  const [perm, setPerm] = useState<TPerm | null>(null);
+  const [ttl, setTtl] = useState(60);
+  const key = gids.join("|");
+  const load = useCallback(async () => {
+    try {
+      const rs = await Promise.all(key.split("|").filter(Boolean).map((g) => getTeamApprovals(g)));
+      setItems(rs.flatMap((r) => r.items).sort((x, y) => (x.state === "pending" ? 0 : 1) - (y.state === "pending" ? 0 : 1) || (x.state === "pending" ? x.requestedAt - y.requestedAt : y.requestedAt - x.requestedAt)));
+      if (rs[0]) { setPerm(rs[0].perm); setTtl(rs[0].ttlMin); }
+    } catch { /* keep last */ }
+  }, [key]);
+  const hasPending = items.some((i) => i.state === "pending");
+  useEffect(() => {
+    void load();
+    const t = setInterval(() => void load(), fast || hasPending ? 2500 : 15000);
+    return () => clearInterval(t);
+  }, [load, fast, hasPending]);
+  return { items, perm, ttl, reload: load };
+}
+
+function ApprovalCard({ it, onDone }: { it: TApproval; onDone: () => void }) {
+  const [busyD, setBusyD] = useState<"" | "approve" | "reject">("");
+  const mins = Math.max(0, Math.round((it.expiresAt - Date.now()) / 60000));
+  const decide = async (d: "approve" | "reject") => {
+    if (busyD) return;
+    setBusyD(d);
+    try { await decideTeamApproval(it.id, d); toast.success(d === "approve" ? "אושר. הפעולה הזו בלבד תתבצע פעם אחת" : "נדחה. הפעולה לא תתבצע"); }
+    catch (e) { toast.error(e instanceof Error ? e.message : "השמירה נכשלה"); }
+    finally { setBusyD(""); onDone(); }
+  };
+  return (
+    <div role="group" aria-label="בקשת אישור" className="rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+      <div className="flex items-start gap-2">
+        <ShieldAlert className="mt-0.5 size-5 shrink-0 text-amber-500" />
+        <div className="min-w-0 flex-1">
+          <div className="font-medium">{it.botName} מבקש אישור</div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-amber-600 dark:text-amber-400">{it.categoryHe}</span>
+            <span>{TOOL_HE[it.tool] ?? it.tool}</span>
+            <span>פג בעוד {mins} דק׳</span>
+          </div>
+        </div>
+      </div>
+      <p className="mt-2 break-words font-medium">{it.summary}</p>
+      {it.target && <p dir="auto" className="mt-1 break-all text-xs text-muted-foreground">יעד: {it.target}</p>}
+      {it.reasons.length > 0 && (
+        <ul className="mt-2 list-disc ps-5 text-xs text-muted-foreground">{it.reasons.slice(0, 4).map((r, i) => <li key={i} className="break-words">{r}</li>)}</ul>
+      )}
+      {it.shot && <img src={teamShotUrl(it.shot)} alt="העמוד לפני הפעולה" loading="lazy" className="mt-2 max-h-40 w-auto max-w-full rounded-lg border border-border object-contain" />}
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <button onClick={() => void decide("reject")} disabled={!!busyD} className="min-h-11 rounded-lg border border-border bg-background font-medium disabled:opacity-50">{busyD === "reject" ? "דוחה…" : "דחה"}</button>
+        <button onClick={() => void decide("approve")} disabled={!!busyD} className="min-h-11 rounded-lg bg-primary font-medium text-primary-foreground disabled:opacity-50">{busyD === "approve" ? "מאשר…" : "אשר"}</button>
+      </div>
+      <p className="mt-2 text-[11px] text-muted-foreground">האישור חל רק על הפעולה הזו, פעם אחת. פעולה נוספת תבקש אישור חדש.</p>
+    </div>
+  );
+}
+
+function ApprovalCards({ gids, botId, anyBusy }: { gids: string[]; botId?: string; anyBusy: boolean }) {
+  const { items, reload } = useApprovals(gids, anyBusy);
+  const pending = items.filter((i) => i.state === "pending" && (!botId || i.botId === botId));
+  if (!pending.length) return null;
+  return (
+    <div className="max-h-[60vh] overflow-y-auto border-b border-border bg-background px-3 py-2" aria-live="polite">
+      <div className="flex flex-col gap-2">
+        {pending.length > 1 && <div className="text-xs font-medium text-amber-600 dark:text-amber-400">{pending.length} בקשות ממתינות לאישור שלך</div>}
+        {pending.map((it) => <ApprovalCard key={it.id} it={it} onDone={() => void reload()} />)}
+      </div>
+    </div>
+  );
+}
+
+const PERM_TOOLS: [string, string][] = [["browse", "פתיחת אתרים"], ["click", "לחיצות"], ["type", "הקלדה בשדות"], ["http_check", "בדיקות HTTP"], ["report_issue", "דיווח על בעיות"], ["create_bot", "יצירת בוטים"]];
+
+function PermForm({ gid }: { gid: string }) {
+  const { items, perm, ttl, reload } = useApprovals([gid], false);
+  const [saving, setSaving] = useState(false);
+  const save = async (p: { mode?: "standard" | "strict"; tools?: Record<string, boolean> }) => {
+    setSaving(true);
+    try { await setTeamPerm(gid, p); await reload(); toast.success("ההרשאות נשמרו"); } catch (e) { toast.error(e instanceof Error ? e.message : "השמירה נכשלה"); } finally { setSaving(false); }
+  };
+  const hist = items.filter((i) => i.state !== "pending").slice(0, 8);
+  if (!perm) return <p className="text-xs text-muted-foreground">טוען הרשאות…</p>;
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-xs text-muted-foreground">מחיקה, פרסום, תשלום, שינוי הגדרות ושליחת טפסים תמיד מחכים לאישור שלך. אישור תקף עד {ttl} דקות ולפעולה אחת בלבד.</p>
+      <label className="flex min-h-11 items-center justify-between gap-3 text-sm">
+        <span className="min-w-0">מצב מחמיר: כל לחיצה והקלדה דורשות אישור<span className="block text-xs text-muted-foreground">מומלץ לאתרים שלא בדקת לפני כן</span></span>
+        <input type="checkbox" className="size-5 shrink-0" checked={perm.mode === "strict"} disabled={saving} onChange={(e) => void save({ mode: e.target.checked ? "strict" : "standard" })} />
+      </label>
+      <div className="flex flex-col">
+        <div className="mb-1 text-xs font-medium text-muted-foreground">כלים מותרים בפרויקט</div>
+        {PERM_TOOLS.map(([k, label]) => (
+          <label key={k} className="flex min-h-11 items-center justify-between gap-3 border-b border-border/50 text-sm last:border-0">
+            <span>{label}</span>
+            <input type="checkbox" className="size-5 shrink-0" checked={perm.tools[k] !== false} disabled={saving} onChange={(e) => void save({ tools: { [k]: e.target.checked } })} />
+          </label>
+        ))}
+      </div>
+      <div className="flex flex-col gap-1">
+        <div className="text-xs font-medium text-muted-foreground">בקשות אחרונות</div>
+        {hist.length === 0 && <div className="text-xs text-muted-foreground">עדיין לא היו בקשות אישור.</div>}
+        {hist.map((h) => (
+          <div key={h.id} className="rounded-lg border border-border/60 px-2 py-1.5 text-xs">
+            <div className="flex items-center justify-between gap-2"><span className="font-medium">{APPR_ST[h.state] ?? h.state}</span><span className="text-muted-foreground">{fmt(h.requestedAt)}</span></div>
+            <div className="break-words text-muted-foreground">{h.botName}: {h.summary}</div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
