@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { AlertCircle, Clapperboard, Download, ImagePlus, Loader2, Trash2, X } from "lucide-react";
 import { PageHeader } from "@/components/app/PageHeader";
 import { SequenceBuilder, type SeqClip } from "@/components/app/SequenceBuilder";
-import { createVideo, getVideo, getVideoModels, videoPricePerSecond, type VideoJob, type VideoModel, type VideoStatus } from "@/lib/api";
+import { createVideo, getVideo, getVideoModels, videoJobUrl, videoPricePerSecond, type VideoJob, type VideoModel, type VideoStatus } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/video")({
@@ -64,7 +64,7 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 function jobToSaved(j: VideoJob): Partial<SavedVideo> {
   return {
     status: j.status,
-    url: j.urls?.[0],
+    url: videoJobUrl(j),
     expiresAt: j.expires_at,
     cost: j.usage?.cost ?? undefined,
     error: j.error,
@@ -118,6 +118,19 @@ function VideoPage() {
 
   useEffect(() => { videosRef.current = videos; }, [videos]);
   useEffect(() => { setVideos(loadVideos()); }, []);
+
+  // Backfill: completed videos saved without a url, or whose link expired — ask the server once for a fresh one
+  useEffect(() => {
+    const backfill = videosRef.current.filter(
+      (v) => v.status === "completed" && (!v.url || (v.expiresAt != null && v.expiresAt * 1000 < Date.now())),
+    );
+    for (const v of backfill) {
+      getVideo(v.id)
+        .then((j) => { if (videoJobUrl(j)) update(v.id, jobToSaved(j)); })
+        .catch(() => { /* server unreachable — stays without a player */ });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     getVideoModels()

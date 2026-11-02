@@ -2,6 +2,10 @@
 // Request/response shapes are copied from legacy/public/index.html (the working reference client).
 // No API keys or credentials here — the server holds them.
 import * as mock from "@/mocks/data";
+import DEMO_VIDEO from "@/assets/demo-video.mp4";
+
+/** Sample clip returned in mock mode so the player and the download button work. */
+export const DEMO_VIDEO_URL = DEMO_VIDEO;
 
 export const TIMEOUT_MS = 60_000;
 /** Chat with agents that browse / use tools. */
@@ -507,9 +511,15 @@ export interface VideoJob {
   id: string;
   status: VideoStatus;
   urls?: string[];
+  /** some responses return a single url instead of the urls array */
+  url?: string;
   expires_at?: number;
   usage?: { cost?: number | null };
   error?: string;
+}
+/** first url of a job, whether the server returned urls[] or a single url */
+export function videoJobUrl(j: VideoJob): string | undefined {
+  return j.urls?.[0] ?? j.url ?? undefined;
 }
 
 /** fetch for video endpoints — surfaces OpenRouter's own error message ({error:{message}}). */
@@ -563,7 +573,12 @@ export async function getVideo(id: string): Promise<VideoJob> {
   if (isMockMode()) {
     const started = mockJobs.get(id) ?? 0;
     const done = Date.now() - started > 8000;
-    return mockDelay(done ? { id, status: "completed" as const, usage: { cost: 0.16 } } : { id, status: "in_progress" as const }, 100);
+    return mockDelay(
+      done
+        ? { id, status: "completed" as const, urls: [DEMO_VIDEO_URL], url: DEMO_VIDEO_URL, usage: { cost: 0.16 } }
+        : { id, status: "in_progress" as const },
+      100,
+    );
   }
   return videoJson<VideoJob>(`/api/videos/${enc(id)}`, { cache: "no-store" });
 }
@@ -734,7 +749,7 @@ export interface SyncPullResult { chats: unknown[]; deleted: Record<string, numb
 export async function syncPull(known: Record<string, number>, deleted: Record<string, number>): Promise<SyncPullResult> {
   return json("/api/sync/pull", postJson({ known, deleted }), { retries: 0 });
 }
-export async function syncPushChat(chat: { id: string }): Promise<void> {
+export async function syncPushChat(chat: { id: string; [key: string]: unknown }): Promise<void> {
   await request(`/api/sync/chats/${enc(chat.id)}`, { ...postJson(chat), method: "PUT" }, { retries: 0, timeoutMs: 120_000 });
 }
 
@@ -878,9 +893,9 @@ export interface TBot {
   last: { w: "me" | "bot" | "ev"; t: string; at: number } | null; task: string; findings: string;
 }
 export interface TGroup { id: string; name: string; context: string; members: string[]; lastAt?: number; last?: { who: string; t: string } | null; sched?: { on: boolean; time: string } | null; project?: boolean }
-export interface TGroupMsg { w: "me" | "bot" | "ev"; t: string; at: number; who?: string; img?: string }
+export interface TGroupMsg { w: "me" | "bot" | "ev"; t: string; at: number; who?: string | undefined; img?: string | undefined }
 export interface TGroupFull { id: string; name: string; context: string; members: string[]; sched?: { on: boolean; time: string; text: string } | null; chat: TGroupMsg[] }
-export interface TChatMsg { w: "me" | "bot" | "ev"; t: string; at: number; img?: string }
+export interface TChatMsg { w: "me" | "bot" | "ev"; t: string; at: number; img?: string | undefined }
 export interface TBotFull { id: string; name: string; role: string; web: boolean; look: number; status: TeamStatus; memory: string; chat: TChatMsg[]; cost: number; task?: string; findings?: string }
 const TM = "/api/team";
 const jsonBody = (method: string, body: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -889,7 +904,7 @@ export async function getTeam(): Promise<{ bots: TBot[]; groups: TGroup[] }> {
   return json(TM, { cache: "no-store" }, { retries: 0 });
 }
 export async function getTeamBot(id: string): Promise<TBotFull> { return json(`${TM}/bots/${enc(id)}`, { cache: "no-store" }, { retries: 0 }); }
-export async function createTeamBot(b: { name: string; role: string; web: boolean; look: number; groupId?: string; groupName?: string }): Promise<{ id: string }> {
+export async function createTeamBot(b: { name: string; role: string; web: boolean; look: number; groupId?: string | undefined; groupName?: string | undefined }): Promise<{ id: string }> {
   if (isMockMode()) throw new ApiError("הצוות עובד רק באתר האמיתי");
   return json(`${TM}/bots`, postJson(b), { retries: 0 });
 }
@@ -932,8 +947,8 @@ export interface TIssue { id: string; at: number; bot: string; gid: string; titl
 export async function getIssues(): Promise<TIssue[]> { const r = await json<{ issues: TIssue[] }>(`${TM}/issues`, { cache: "no-store" }, { retries: 0 }); return r.issues; }
 export async function setIssueStatus(id: string, st: TIssue["st"]): Promise<void> { await request(`${TM}/issues/${enc(id)}`, jsonBody("PATCH", { st })); }
 export async function deleteIssue(id: string): Promise<void> { await request(`${TM}/issues/${enc(id)}`, { method: "DELETE" }); }
-export async function startUserTest(id: string, p: { url: string; goal?: string; personas: { name: string; desc: string }[] }): Promise<{ ok: boolean; started: number }> { return json(`${TM}/groups/${enc(id)}/usertest`, jsonBody("POST", p)); }
-export async function createTeamProject(p: { name: string; url?: string; brief: string }): Promise<{ id: string }> { return json(`${TM}/projects`, jsonBody("POST", p)); }
+export async function startUserTest(id: string, p: { url: string; goal?: string | undefined; personas: { name: string; desc: string }[] }): Promise<{ ok: boolean; started: number }> { return json(`${TM}/groups/${enc(id)}/usertest`, jsonBody("POST", p)); }
+export async function createTeamProject(p: { name: string; url?: string | undefined; brief: string }): Promise<{ id: string }> { return json(`${TM}/projects`, jsonBody("POST", p)); }
 export async function stopTeamGroup(id: string): Promise<{ ok: boolean; stopped: number }> { return json(`${TM}/groups/${enc(id)}/stop`, jsonBody("POST", {})); }
 export async function stopTeamBot(id: string): Promise<{ ok: boolean; stopped: number }> { return json(`${TM}/bots/${enc(id)}/stop`, jsonBody("POST", {})); }
 /** Live cost and token usage from the server ledger (real data, no samples). */

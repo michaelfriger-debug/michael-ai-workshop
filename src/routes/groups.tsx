@@ -25,7 +25,7 @@ const LOOKS = [
 const lookOf = (i: number) => LOOKS[((i % LOOKS.length) + LOOKS.length) % LOOKS.length];
 
 function Art({ look }: { look: number }) {
-  const L = lookOf(look);
+  const L = LOOKS[((look % LOOKS.length) + LOOKS.length) % LOOKS.length]!;
   const skin = "#e9d8c4";
   const shade = "rgba(0,0,0,.18)";
   return (
@@ -189,7 +189,7 @@ function ProjectForm({ onCreated }: { onCreated: (id: string) => void | Promise<
   const [brief, setBrief] = useState("");
   const [busy1, setBusy1] = useState(false);
   const go = async () => {
-    if (!name.trim() || !brief.trim()) return toast.error("חסר שם או תיאור משימה");
+    if (!name.trim() || !brief.trim()) { toast.error("חסר שם או תיאור משימה"); return; }
     setBusy1(true);
     try { const r = await createTeamProject({ name: name.trim(), url: url.trim() || undefined, brief: brief.trim() }); await onCreated(r.id); }
     catch (e) { toast.error(e instanceof Error ? e.message : "שגיאה"); setBusy1(false); }
@@ -220,9 +220,9 @@ function AddSheet({ bots, groups, onClose, onDone, onProject }: { bots: TBot[]; 
   const toggle = (id: string) => setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
 
   const save = async () => {
-    if (!name.trim()) return toast.error("חסר שם");
-    if (tab === "group" && sel.length === 0) return toast.error("בחר לפחות בוט אחד");
-    if (tab === "bot" && grp === "__new" && !newGrp.trim()) return toast.error("בחר קבוצה או תן שם לקבוצה חדשה");
+    if (!name.trim()) { toast.error("חסר שם"); return; }
+    if (tab === "group" && sel.length === 0) { toast.error("בחר לפחות בוט אחד"); return; }
+    if (tab === "bot" && grp === "__new" && !newGrp.trim()) { toast.error("בחר קבוצה או תן שם לקבוצה חדשה"); return; }
     setSaving(true);
     try {
       if (tab === "bot") await createTeamBot({ name: name.trim(), role: role.trim(), web, look, ...(grp === "__new" ? { groupName: newGrp.trim() } : { groupId: grp }) });
@@ -294,7 +294,7 @@ function AddSheet({ bots, groups, onClose, onDone, onProject }: { bots: TBot[]; 
 }
 
 // ---------- chat ----------
-function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string; onBack: () => void; onChanged: () => void }) {
+function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string | undefined; onBack: () => void; onChanged: () => void }) {
   const [bot, setBot] = useState<TBotFull | null>(null);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -513,8 +513,8 @@ function GroupScreen({ g, bots, onBack, onOpen, onChat, onChanged }: { g: TGroup
           <MessagesSquare className="size-4" /> צ׳אט הקבוצה
         </button>
         {members[0] && (
-          <button onClick={() => onOpen(members[0].id)} className="mb-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-border text-sm">
-            צ׳אט פרטי עם המנהל: {members[0].name}
+          <button onClick={() => onOpen(members[0]!.id)} className="mb-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-border text-sm">
+            צ׳אט פרטי עם המנהל: {members[0]!.name}
           </button>
         )}
         <div className="mb-1 text-xs font-medium text-muted-foreground">חברי הקבוצה</div>
@@ -685,7 +685,7 @@ function useUsage(gid: string, fast: boolean) {
   return { u, err, reload: load };
 }
 
-function UsageBar({ gid, anyBusy, managerId, onBudget }: { gid: string; anyBusy: boolean; managerId?: string; onBudget: () => void }) {
+function UsageBar({ gid, anyBusy, managerId, onBudget }: { gid: string; anyBusy: boolean; managerId?: string | undefined; onBudget: () => void }) {
   const { u, err } = useUsage(gid, anyBusy);
   const [open, setOpen] = useState(false);
   const cur = u?.runs.find((r) => r.status === "running");
@@ -942,7 +942,7 @@ function BudgetForm({ gid, onSaved }: { gid: string; onSaved?: () => void }) {
   }, [gid]);
   const num = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", ".")));
   const save = async () => {
-    const [pw, pc, rw, rc] = [pWarn, pCap, rWarn, rCap].map(num);
+    const [pw, pc, rw, rc] = [pWarn, pCap, rWarn, rCap].map(num) as [number | null, number | null, number | null, number | null];
     if ([pw, pc, rw, rc].some((x) => x !== null && (!Number.isFinite(x) || x < 0))) { toast.error("סכום לא תקין"); return; }
     if ((pHard && pc === null) || (rHard && rc === null)) { toast.error("תקרה קשיחה דורשת סכום"); return; }
     setSaving(true);
@@ -1088,14 +1088,14 @@ function Rich({ t }: { t: string }) {
       {t.split("\n").map((ln, i) => {
         const h = ln.replace(/^\s*#{1,6}\s+/, "");
         const b = /^\s*[*-]\s+(.*)$/.exec(h);
-        if (b) return <div key={i} className="flex gap-1.5 ps-1"><span>•</span><span className="min-w-0 flex-1">{inline(b[1])}</span></div>;
+        if (b) return <div key={i} className="flex gap-1.5 ps-1"><span>•</span><span className="min-w-0 flex-1">{inline(b[1] ?? "")}</span></div>;
         return h.trim() ? <div key={i}>{inline(h)}</div> : <div key={i} className="h-1.5" />;
       })}
     </>
   );
 }
 
-function BrowserPanel({ items, candidates }: { items: { who?: string; t: string; img?: string; at: number }[]; candidates: { id: string; name: string }[] }) {
+function BrowserPanel({ items, candidates }: { items: { who?: string | undefined; t: string; img?: string | undefined; at: number }[]; candidates: { id: string; name: string }[] }) {
   const shots = items.filter((m) => m.img);
   const last = shots[shots.length - 1];
   const [chosen, setChosen] = useState<string | null>(null);
@@ -1180,7 +1180,7 @@ function GoBar({ id, onGo }: { id: string; onGo: () => void }) {
   const [url, setUrl] = useState("https://");
   const [busy, setBusy] = useState(false);
   const go = async () => {
-    if (busy || !/^https?:\/\/\S+/.test(url.trim())) return toast.error("כתובת לא תקינה");
+    if (busy || !/^https?:\/\/\S+/.test(url.trim())) { toast.error("כתובת לא תקינה"); return; }
     setBusy(true);
     try { await liveInput(id, { type: "goto", url: url.trim() }); onGo(); }
     catch (e) { toast.error(e instanceof Error ? e.message : "הפתיחה נכשלה"); }
