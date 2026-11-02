@@ -220,9 +220,9 @@ function AddSheet({ bots, groups, onClose, onDone, onProject }: { bots: TBot[]; 
   const toggle = (id: string) => setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
 
   const save = async () => {
-    if (!name.trim()) return toast.error("חסר שם");
-    if (tab === "group" && sel.length === 0) return toast.error("בחר לפחות בוט אחד");
-    if (tab === "bot" && grp === "__new" && !newGrp.trim()) return toast.error("בחר קבוצה או תן שם לקבוצה חדשה");
+    if (!name.trim()) { toast.error("חסר שם"); return; }
+    if (tab === "group" && sel.length === 0) { toast.error("בחר לפחות בוט אחד"); return; }
+    if (tab === "bot" && grp === "__new" && !newGrp.trim()) { toast.error("בחר קבוצה או תן שם לקבוצה חדשה"); return; }
     setSaving(true);
     try {
       if (tab === "bot") await createTeamBot({ name: name.trim(), role: role.trim(), web, look, ...(grp === "__new" ? { groupName: newGrp.trim() } : { groupId: grp }) });
