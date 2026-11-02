@@ -117,18 +117,21 @@ function VideoPage() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { videosRef.current = videos; }, [videos]);
-  useEffect(() => { setVideos(loadVideos()); }, []);
-
-  // Backfill: completed videos saved without a url, or whose link expired — ask the server once for a fresh one
+  // Restore saved jobs before looking for missing or expired playback links.
   useEffect(() => {
-    const backfill = videosRef.current.filter(
+    let stopped = false;
+    const saved = loadVideos();
+    videosRef.current = saved;
+    setVideos(saved);
+    const backfill = saved.filter(
       (v) => v.status === "completed" && (!v.url || (v.expiresAt != null && v.expiresAt * 1000 < Date.now())),
     );
     for (const v of backfill) {
       getVideo(v.id)
-        .then((j) => { if (videoJobUrl(j)) update(v.id, jobToSaved(j)); })
+        .then((j) => { if (!stopped && videoJobUrl(j)) update(v.id, jobToSaved(j)); })
         .catch(() => { /* server unreachable — stays without a player */ });
     }
+    return () => { stopped = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
