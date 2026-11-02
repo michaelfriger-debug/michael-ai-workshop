@@ -1,10 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type MouseEvent as RMouseEvent } from "react";
 import { toast } from "sonner";
-import { Activity, ArrowRight, Crown, FlaskConical, Globe, Loader2, MessagesSquare, Plus, Send, Settings, Trash2, UsersRound, X } from "lucide-react";
+import { Activity, ArrowRight, ChevronDown, Crown, FlaskConical, Globe, Loader2, MessagesSquare, Plus, Send, Settings, Trash2, UsersRound, Wallet, X } from "lucide-react";
 import {
-  chatTeamBot, chatTeamGroup, getActivity, getLiveInfo, liveClose, liveFrameUrl, liveInput, teamShotUrl, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup, runTeamGroup, getIssues, setIssueStatus, deleteIssue, startUserTest, createTeamProject, stopTeamGroup, stopTeamBot,
-  type TActBot, type TActEntry, type TIssue, type TBot, type TBotFull, type TGroup, type TGroupFull, type TeamStatus,
+  chatTeamBot, chatTeamGroup, getActivity, getLiveInfo, liveClose, liveFrameUrl, liveInput, teamShotUrl, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup, runTeamGroup, getIssues, setIssueStatus, deleteIssue, startUserTest, createTeamProject, stopTeamGroup, stopTeamBot, getTeamUsage, setTeamBudget,
+  type TUsage, type TActBot, type TActEntry, type TIssue, type TBot, type TBotFull, type TGroup, type TGroupFull, type TeamStatus,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -445,6 +445,8 @@ function GroupScreen({ g, bots, onBack, onOpen, onChat, onChanged }: { g: TGroup
     getTeamGroup(g.id).then((f) => { if (!alive) return; setSOn(!!f.sched?.on); setSTime(f.sched?.time || "09:00"); setSText(f.sched?.text || ""); }).catch(() => {});
     return () => { alive = false; };
   }, [edit, g.id]);
+  const { u: usage } = useUsage(g.id, false);
+  const uline = (id: string) => { const x = usage?.byBot.find((b) => b.id === id); return x ? <div className="truncate text-xs text-muted-foreground"><M n={x.cost} /> · {tok(x.tin + x.tout)} טוקנים · {x.calls} קריאות</div> : null; };
   const members = g.members.map((id) => bots.find((b) => b.id === id)).filter(Boolean) as TBot[];
   const others = bots.filter((b) => !g.members.includes(b.id));
 
@@ -488,8 +490,9 @@ function GroupScreen({ g, bots, onBack, onOpen, onChat, onChanged }: { g: TGroup
               }}
               className="min-h-11 rounded-lg border border-border text-sm disabled:opacity-50"
             >{running ? "מריץ…" : "הרץ עכשיו"}</button>
-            <p className="text-xs text-muted-foreground">כל הרצה עולה כסף (עד כ-$0.5). אל תשאיר מופעל בלי צורך. לחץ "שמור" כדי לשמור.</p>
+            <p className="text-xs text-muted-foreground">כל הרצה עולה כסף. ההתראות והתקרות מוגדרות בסעיף "תקציב והתראות" למטה. אל תשאיר מופעל בלי צורך. לחץ "שמור" כדי לשמור.</p>
           </div>
+          <div className="rounded-lg border border-border p-3"><div className="mb-2 text-sm font-medium">תקציב והתראות</div><BudgetForm gid={g.id} /></div>
           <div className="flex gap-2">
             <button onClick={() => patch({ name: name.trim() || g.name, context: context.trim(), sched: { on: sOn, time: sTime, text: sText.trim() } }, "נשמר")} className="min-h-11 flex-1 rounded-lg bg-primary font-medium text-primary-foreground">שמור</button>
             {!confirmDel ? (
@@ -520,6 +523,7 @@ function GroupScreen({ g, bots, onBack, onOpen, onChat, onChanged }: { g: TGroup
                 <div className="min-w-0">
                   <div className="flex items-center gap-2"><span className="truncate font-medium">{m.name}</span>{i === 0 && <span className="flex items-center gap-1 text-xs text-amber-400"><Crown className="size-3.5" /> מנהל</span>}</div>
                   <div className="truncate text-xs text-muted-foreground">{ST[m.status].label} · {m.role}</div>
+                  {uline(m.id)}
                 </div>
               </button>
               {i > 0 && <button onClick={() => makeManager(m.id)} className="min-h-10 rounded-lg border border-border px-2 text-xs">הפוך למנהל</button>}
@@ -548,6 +552,7 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [ut, setUt] = useState(false);
+  const [bud, setBud] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const lastLen = useRef(0);
   const members = g.members.map((id) => bots.find((b) => b.id === id)).filter(Boolean) as TBot[];
@@ -600,6 +605,8 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
           {members.slice(0, 4).map((m) => (<button key={m.id} onClick={() => onOpen(m.id)} aria-label={m.name} className="size-8 overflow-hidden rounded-full border-2 border-background bg-muted"><Art look={m.look} /></button>))}
         </div>
       </div>
+      <UsageBar gid={g.id} anyBusy={anyBusy} managerId={members[0]?.id} onBudget={() => setBud(true)} />
+      {bud && <BudgetSheet gid={g.id} onClose={() => setBud(false)} />}
       {ut && <UserTestSheet gid={g.id} onClose={() => setUt(false)} onStarted={() => { void load(); onChanged(); }} />}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <BrowserPanel items={chat.map((m) => ({ who: m.who, t: m.t, img: m.img, at: m.at }))} candidates={members.map((m) => ({ id: m.id, name: m.name }))} />
@@ -648,6 +655,161 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
         </div>
       </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+const money = (n: number) => `$${n < 1 ? n.toFixed(3) : n.toFixed(2)}`;
+const tok = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(Math.round(n)));
+const M = ({ n }: { n: number }) => <bdi>{money(n)}</bdi>;
+const RUN_ST: Record<string, string> = { running: "רץ עכשיו", done: "הסתיים", stopped: "נעצר", error: "שגיאה", queued: "בתור" };
+
+/** Live cost/token numbers straight from the server ledger. */
+function useUsage(gid: string, fast: boolean) {
+  const [u, setU] = useState<TUsage | null>(null);
+  const [err, setErr] = useState(false);
+  const load = useCallback(async () => {
+    try { setU(await getTeamUsage(gid)); setErr(false); } catch { setErr(true); }
+  }, [gid]);
+  useEffect(() => {
+    void load();
+    const t = setInterval(() => void load(), fast ? 2500 : 12000);
+    return () => clearInterval(t);
+  }, [load, fast]);
+  return { u, err, reload: load };
+}
+
+function UsageBar({ gid, anyBusy, managerId, onBudget }: { gid: string; anyBusy: boolean; managerId?: string; onBudget: () => void }) {
+  const { u, err } = useUsage(gid, anyBusy);
+  const [open, setOpen] = useState(false);
+  const cur = u?.runs.find((r) => r.status === "running");
+  const last = u?.runs[0];
+  const pb = u?.budgets.project;
+  const spent = u?.project.cost ?? 0;
+  const pct = pb && pb.hard && pb.cap ? Math.min(100, (spent / pb.cap) * 100) : null;
+  return (
+    <div className="border-b border-border bg-card/50">
+      <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex min-h-11 w-full items-center gap-2 px-3 text-start text-xs">
+        <Wallet className="size-4 shrink-0 text-muted-foreground" />
+        {!u ? (
+          <span className="flex-1 text-muted-foreground">{err ? "אין חיבור לנתוני העלות" : "טוען עלויות…"}</span>
+        ) : !u.ok ? (
+          <span className="flex-1 text-muted-foreground">מסד העלויות לא זמין</span>
+        ) : (
+          <span className="min-w-0 flex-1 truncate">
+            <b><M n={spent} /></b> פרויקט · {tok(u.project.tin + u.project.tout)} טוקנים
+            {cur ? <span className="text-amber-400"> · ריצה עכשיו <M n={cur.cost} /> · {tok(cur.tin + cur.tout)}</span> : last ? <span className="text-muted-foreground"> · ריצה אחרונה <M n={last.cost} /></span> : null}
+          </span>
+        )}
+        <ChevronDown className={cn("size-4 shrink-0 transition-transform", open && "rotate-180")} />
+      </button>
+      {pct !== null && <div className="h-1 bg-muted"><div className={cn("h-full", pct > 90 ? "bg-destructive" : "bg-primary")} style={{ width: `${pct}%` }} /></div>}
+      {open && u && u.ok && pb && (
+        <div className="flex flex-col gap-3 px-3 pb-3 text-xs">
+          <div className="text-muted-foreground">
+            התראה בפרויקט ב-<M n={pb.warn} /> · {pb.cap != null ? (pb.hard ? <>תקרה קשיחה <M n={pb.cap} /></> : <>יעד <M n={pb.cap} /> (התראה בלבד)</>) : "ללא תקרה"} · עד {u.limits.calls} קריאות למודל בריצה
+          </div>
+          <div className="flex flex-col">
+            {u.byBot.length === 0 && <div className="py-2 text-muted-foreground">עדיין לא נרשמה צריכה.</div>}
+            {u.byBot.map((b) => (
+              <div key={b.id} className="flex items-center justify-between gap-2 border-b border-border/50 py-1.5">
+                <div className="min-w-0">
+                  <div className="truncate font-medium">{b.name}{b.id === managerId ? " · מנהל" : ""}</div>
+                  <div className="truncate text-muted-foreground">{b.role}</div>
+                </div>
+                <div className="shrink-0 text-end">
+                  <div className="font-medium"><M n={b.cost} /></div>
+                  <div className="text-muted-foreground">{tok(b.tin)} נכנסים · {tok(b.tout)} יוצאים · {b.calls} קריאות</div>
+                </div>
+              </div>
+            ))}
+          </div>
+          {u.runs.length > 0 && (
+            <div className="flex flex-col gap-1">
+              <div className="font-medium text-muted-foreground">ריצות אחרונות</div>
+              {u.runs.slice(0, 4).map((r) => (
+                <div key={r.id} className="flex items-center justify-between gap-2">
+                  <div className="min-w-0 truncate">{r.kind === "chat" ? "שיחה" : "משימה"} · {RUN_ST[r.status] ?? r.status} · {fmt(r.startedAt)}{r.goal ? ` · ${r.goal.slice(0, 30)}` : ""}</div>
+                  <div className="shrink-0 text-muted-foreground"><M n={r.cost} /> · {tok(r.tin + r.tout)}</div>
+                </div>
+              ))}
+            </div>
+          )}
+          <button onClick={onBudget} className="min-h-10 rounded-lg border border-border text-sm">הגדרות תקציב והתראות</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BudgetForm({ gid, onSaved }: { gid: string; onSaved?: () => void }) {
+  const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
+  const [pWarn, setPWarn] = useState("");
+  const [pCap, setPCap] = useState("");
+  const [pHard, setPHard] = useState(false);
+  const [rWarn, setRWarn] = useState("");
+  const [rCap, setRCap] = useState("");
+  const [rHard, setRHard] = useState(false);
+  const [calls, setCalls] = useState(0);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    getTeamUsage(gid).then((u) => {
+      if (!alive) return;
+      setPWarn(String(u.budgets.project.warn)); setPCap(u.budgets.project.cap == null ? "" : String(u.budgets.project.cap)); setPHard(!!u.budgets.project.hard);
+      setRWarn(String(u.budgets.run.warn)); setRCap(u.budgets.run.cap == null ? "" : String(u.budgets.run.cap)); setRHard(!!u.budgets.run.hard);
+      setCalls(u.limits.calls); setState("ready");
+    }).catch(() => { if (alive) setState("failed"); });
+    return () => { alive = false; };
+  }, [gid]);
+  const num = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", ".")));
+  const save = async () => {
+    const [pw, pc, rw, rc] = [pWarn, pCap, rWarn, rCap].map(num);
+    if ([pw, pc, rw, rc].some((x) => x !== null && (!Number.isFinite(x) || x < 0))) { toast.error("סכום לא תקין"); return; }
+    if ((pHard && pc === null) || (rHard && rc === null)) { toast.error("תקרה קשיחה דורשת סכום"); return; }
+    setSaving(true);
+    try {
+      await setTeamBudget(gid, { scope: "project", warn: pw, cap: pc, hard: pHard && pc !== null });
+      await setTeamBudget(gid, { scope: "run", warn: rw, cap: rc, hard: rHard && rc !== null });
+      toast.success("התקציב נשמר");
+      onSaved?.();
+    } catch (e) { toast.error(e instanceof Error ? e.message : "השמירה נכשלה"); }
+    finally { setSaving(false); }
+  };
+  if (state === "loading") return <div className="flex justify-center p-4"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>;
+  if (state === "failed") return <p className="p-2 text-sm text-muted-foreground">לא ניתן לטעון את הגדרות התקציב מהשרת.</p>;
+  const box = (title: string, w: string, setW: (v: string) => void, c: string, setC: (v: string) => void, h: boolean, setH: (v: boolean) => void, defW: string) => (
+    <div className="flex flex-col gap-2 rounded-lg border border-border p-3">
+      <div className="text-sm font-medium">{title}</div>
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">התראה כשהעלות מגיעה ל- ($, 0 = בלי התראות)
+        <input dir="ltr" type="number" inputMode="decimal" min="0" step="0.5" className={field} value={w} onChange={(e) => setW(e.target.value)} placeholder={`ברירת מחדל ${defW}`} />
+      </label>
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">תקרה ($, ריק = ללא תקרה)
+        <input dir="ltr" type="number" inputMode="decimal" min="0" step="0.5" className={field} value={c} onChange={(e) => setC(e.target.value)} placeholder="ללא תקרה" />
+      </label>
+      <label className="flex min-h-10 items-center justify-between gap-3 text-sm">
+        <span>לעצור אוטומטית בהגעה לתקרה</span>
+        <input type="checkbox" className="size-5" checked={h} onChange={(e) => setH(e.target.checked)} />
+      </label>
+    </div>
+  );
+  return (
+    <div className="flex flex-col gap-3">
+      {box("הפרויקט כולו (מצטבר)", pWarn, setPWarn, pCap, setPCap, pHard, setPHard, "5")}
+      {box("כל ריצה (מנהל + עובדים)", rWarn, setRWarn, rCap, setRCap, rHard, setRHard, "2")}
+      <p className="text-xs text-muted-foreground">התראה היא הודעה בצ'אט בלבד והעבודה ממשיכה. תקרה עם סימון עצירה חוסמת את ההמשך עד שתעלה אותה. כשלא סימנת עצירה, התקרה היא יעד להתראה בלבד. מגבלת הגנה מלולאות: עד {calls} קריאות למודל בריצה.</p>
+      <button onClick={() => void save()} disabled={saving} className="min-h-11 rounded-lg bg-primary font-medium text-primary-foreground disabled:opacity-50">{saving ? "שומר…" : "שמור תקציב"}</button>
+    </div>
+  );
+}
+
+function BudgetSheet({ gid, onClose }: { gid: string; onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-end bg-black/60 md:items-center md:justify-center" onClick={onClose}>
+      <div className="max-h-[88dvh] w-full touch-pan-y overflow-y-auto overscroll-contain rounded-t-2xl border border-border bg-background p-4 md:max-w-lg md:rounded-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-3 flex items-center justify-between"><div className="font-medium">תקציב והתראות</div><button onClick={onClose} aria-label="סגור" className="grid size-9 place-items-center rounded-full"><X className="size-4" /></button></div>
+        <BudgetForm gid={gid} onSaved={onClose} />
       </div>
     </div>
   );
@@ -707,7 +869,7 @@ function UserTestSheet({ gid, onClose, onStarted }: { gid: string; onClose: () =
               <button onClick={addCustom} className="min-h-10 rounded-lg border border-border text-sm">הוסף</button>
             </div>
           </details>
-          <p className="text-xs text-muted-foreground">כל דמות רצה במקביל ועולה עד כ-$0.5. בסוף המנהל כותב דוח משותף לצ'אט, ובעיות נשמרות ככרטיסים בטאב "בעיות".</p>
+          <p className="text-xs text-muted-foreground">כל דמות רצה במקביל ועולה כסף (העלות מוצגת בפס העלויות). בסוף המנהל כותב דוח משותף לצ'אט, ובעיות נשמרות ככרטיסים בטאב "בעיות".</p>
           <button onClick={() => void go()} disabled={busy1 || !url.trim() || sel.length === 0} className="min-h-12 rounded-lg bg-primary font-medium text-primary-foreground disabled:opacity-50">{busy1 ? "מתחיל…" : `התחל בדיקה (${sel.length} דמויות)`}</button>
         </div>
       </div>
