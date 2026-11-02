@@ -3,8 +3,8 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent as RMouseEven
 import { toast } from "sonner";
 import { Activity, ArrowRight, ChevronDown, Crown, FlaskConical, Globe, Loader2, MessagesSquare, Plus, Send, Settings, ShieldAlert, Trash2, UsersRound, Wallet, X } from "lucide-react";
 import {
-  chatTeamBot, chatTeamGroup, getActivity, getLiveInfo, liveClose, liveFrameUrl, liveInput, teamShotUrl, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup, runTeamGroup, getIssues, setIssueStatus, deleteIssue, startUserTest, createTeamProject, stopTeamGroup, stopTeamBot, getTeamUsage, setTeamBudget, getTeamApprovals, decideTeamApproval, setTeamPerm,
-  type TUsage, type TApproval, type TPerm, type TActBot, type TActEntry, type TIssue, type TBot, type TBotFull, type TGroup, type TGroupFull, type TeamStatus,
+  getTeamRuns, resumeTeamRun, discardTeamRun, chatTeamBot, chatTeamGroup, getActivity, getLiveInfo, liveClose, liveFrameUrl, liveInput, teamShotUrl, clearTeamBot, createTeamBot, createTeamGroup, deleteTeamBot, deleteTeamGroup, getTeam, getTeamBot, getTeamGroup, patchTeamBot, patchTeamGroup, runTeamGroup, getIssues, setIssueStatus, deleteIssue, startUserTest, createTeamProject, stopTeamGroup, stopTeamBot, getTeamUsage, setTeamBudget, getTeamApprovals, decideTeamApproval, setTeamPerm,
+  type TRunPause, type TUsage, type TApproval, type TPerm, type TActBot, type TActEntry, type TIssue, type TBot, type TBotFull, type TGroup, type TGroupFull, type TeamStatus,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -347,6 +347,7 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string; 
         </div>
         <button onClick={() => setEdit((v) => !v)} aria-label="הגדרות" className="grid size-10 place-items-center rounded-full"><Settings className="size-5" /></button>
       </div>
+      <RunCards gids={[...(gid ? [gid] : []), `bot:${bot.id}`]} botId={bot.id} anyBusy={isBusy} />
       <ApprovalCards gids={[...(gid ? [gid] : []), `bot:${bot.id}`]} botId={bot.id} anyBusy={isBusy} />
       {edit && <EditPanel bot={bot} onSaved={() => { void load(); onChanged(); }} onDeleted={() => { onChanged(); onBack(); }} />}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
@@ -608,6 +609,7 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
         </div>
       </div>
       <UsageBar gid={g.id} anyBusy={anyBusy} managerId={members[0]?.id} onBudget={() => setBud(true)} />
+      <RunCards gids={[g.id]} anyBusy={anyBusy} />
       <ApprovalCards gids={[g.id]} anyBusy={anyBusy} />
       {bud && <BudgetSheet gid={g.id} onClose={() => setBud(false)} />}
       {ut && <UserTestSheet gid={g.id} onClose={() => setUt(false)} onStarted={() => { void load(); onChanged(); }} />}
@@ -807,6 +809,58 @@ function ApprovalCard({ it, onDone }: { it: TApproval; onDone: () => void }) {
         <button onClick={() => void decide("approve")} disabled={!!busyD} className="min-h-11 rounded-lg bg-primary font-medium text-primary-foreground disabled:opacity-50">{busyD === "approve" ? "מאשר…" : "אשר"}</button>
       </div>
       <p className="mt-2 text-[11px] text-muted-foreground">האישור חל רק על הפעולה הזו, פעם אחת. פעולה נוספת תבקש אישור חדש.</p>
+    </div>
+  );
+}
+
+// ---------- paused runs after a server restart (stage 1d) ----------
+function RunCards({ gids, botId, anyBusy }: { gids: string[]; botId?: string; anyBusy: boolean }) {
+  const [items, setItems] = useState<TRunPause[]>([]);
+  const [busy, setBusy] = useState("");
+  const key = gids.join("|");
+  const load = useCallback(async () => {
+    try {
+      const rs = await Promise.all(key.split("|").filter(Boolean).map((g) => getTeamRuns(g)));
+      setItems(rs.flatMap((r) => r.items).filter((x) => x.status === "paused"));
+    } catch { /* keep last */ }
+  }, [key]);
+  useEffect(() => {
+    void load();
+    const t = setInterval(() => void load(), anyBusy ? 4000 : 15000);
+    return () => clearInterval(t);
+  }, [load, anyBusy]);
+  const shown = items.filter((i) => !botId || i.botId === botId);
+  if (!shown.length) return null;
+  const act = async (it: TRunPause, kind: "resume" | "discard") => {
+    if (busy) return;
+    setBusy(it.id + kind);
+    try {
+      if (kind === "resume") { await resumeTeamRun(it.id); toast.success("הריצה ממשיכה. פעולה רגישה תבקש אישור חדש"); }
+      else { await discardTeamRun(it.id); toast.success("הריצה בוטלה"); }
+    } catch (e) { toast.error(e instanceof Error ? e.message : "הפעולה נכשלה"); }
+    finally { setBusy(""); void load(); }
+  };
+  return (
+    <div className="max-h-[50vh] overflow-y-auto border-b border-border bg-background px-3 py-2" aria-live="polite">
+      <div className="flex flex-col gap-2">
+        {shown.map((it) => (
+          <div key={it.id} role="group" aria-label="ריצה מושהית" className="rounded-xl border border-sky-500/50 bg-sky-500/10 p-3 text-sm">
+            <div className="flex items-start gap-2">
+              <Activity className="mt-0.5 size-5 shrink-0 text-sky-500" />
+              <div className="min-w-0 flex-1">
+                <div className="font-medium">{it.botName}: הריצה מושהית</div>
+                <p className="mt-0.5 break-words text-xs text-muted-foreground">{it.note || "השרת הופעל מחדש בזמן שהריצה חיכתה לאישור."}</p>
+              </div>
+            </div>
+            {it.goal && <p dir="auto" className="mt-2 line-clamp-2 break-words text-xs text-muted-foreground">משימה: {it.goal}</p>}
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <button onClick={() => void act(it, "discard")} disabled={!!busy} className="min-h-11 rounded-lg border border-border bg-background font-medium disabled:opacity-50">בטל ריצה</button>
+              <button onClick={() => void act(it, "resume")} disabled={!!busy} className="min-h-11 rounded-lg bg-primary font-medium text-primary-foreground disabled:opacity-50">המשך ריצה</button>
+            </div>
+            <p className="mt-2 text-[11px] text-muted-foreground">הפעולה שחיכתה לאישור לא בוצעה. אם היא עדיין נחוצה, הסוכן יבקש אישור חדש.</p>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
