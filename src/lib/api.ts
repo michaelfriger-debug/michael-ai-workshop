@@ -949,3 +949,10 @@ export interface TUsage {
 }
 export async function getTeamUsage(gid: string): Promise<TUsage> { return json(`${TM}/usage/${enc(gid)}`, { cache: "no-store" }, { retries: 0 }); }
 export async function setTeamBudget(gid: string, p: { scope: "project" | "run"; cap: number | null; warn: number | null; hard: boolean }): Promise<void> { await request(`${TM}/budget/${enc(gid)}`, jsonBody("PUT", p)); }
+
+export type TApprState = "pending" | "approved" | "rejected" | "expired" | "cancelled" | "consumed" | "invalidated";
+export interface TApproval { id: string; runId: string; botId: string; botName: string; tool: string; category: string; categoryHe: string; summary: string; target: string; reasons: string[]; state: TApprState; requestedAt: number; decidedAt: number; decidedBy: string; note: string; expiresAt: number; shot: string; result: string }
+export interface TPerm { mode: "standard" | "strict"; tools: Record<string, boolean> }
+export async function getTeamApprovals(gid: string): Promise<{ ok: boolean; ttlMin: number; perm: TPerm; items: TApproval[] }> { return json(`${TM}/approvals/${enc(gid)}`, { cache: "no-store" }, { retries: 0 }); }
+export async function decideTeamApproval(id: string, decision: "approve" | "reject"): Promise<void> { await request(`${TM}/approvals/${enc(id)}/decide`, jsonBody("POST", { decision })); }
+export async function setTeamPerm(gid: string, p: { mode?: "standard" | "strict"; tools?: Record<string, boolean> }): Promise<TPerm> { const r = await json<{ perm: TPerm }>(`${TM}/perm/${enc(gid)}`, jsonBody("PUT", p)); return r.perm; }
