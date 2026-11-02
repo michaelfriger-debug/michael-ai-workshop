@@ -108,7 +108,7 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
   const qn = query.trim().toLowerCase();
   type ChatRow = { id: string; title: string; snippet?: string | undefined; locked?: boolean | undefined };
   const allChats: ChatRow[] = [
-    ...localChats.map((c) => {
+    ...localChats.map((c): ChatRow | null => {
       if (!qn || c.title.toLowerCase().includes(qn)) return { id: c.id, title: c.title, locked: c.locked };
       const hit = c.messages.find((m) => m.content?.toLowerCase().includes(qn));
       if (!hit) return null;

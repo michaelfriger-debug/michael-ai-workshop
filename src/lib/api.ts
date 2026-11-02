@@ -749,7 +749,7 @@ export interface SyncPullResult { chats: unknown[]; deleted: Record<string, numb
 export async function syncPull(known: Record<string, number>, deleted: Record<string, number>): Promise<SyncPullResult> {
   return json("/api/sync/pull", postJson({ known, deleted }), { retries: 0 });
 }
-export async function syncPushChat(chat: { id: string }): Promise<void> {
+export async function syncPushChat(chat: { id: string; [key: string]: unknown }): Promise<void> {
   await request(`/api/sync/chats/${enc(chat.id)}`, { ...postJson(chat), method: "PUT" }, { retries: 0, timeoutMs: 120_000 });
 }
 
