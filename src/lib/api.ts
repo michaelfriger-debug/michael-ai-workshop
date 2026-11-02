@@ -2,6 +2,10 @@
 // Request/response shapes are copied from legacy/public/index.html (the working reference client).
 // No API keys or credentials here — the server holds them.
 import * as mock from "@/mocks/data";
+import DEMO_VIDEO from "@/assets/demo-video.mp4";
+
+/** Sample clip returned in mock mode so the player and the download button work. */
+export const DEMO_VIDEO_URL = DEMO_VIDEO;
 
 export const TIMEOUT_MS = 60_000;
 /** Chat with agents that browse / use tools. */
