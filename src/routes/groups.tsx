@@ -942,7 +942,7 @@ function BudgetForm({ gid, onSaved }: { gid: string; onSaved?: () => void }) {
   }, [gid]);
   const num = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", ".")));
   const save = async () => {
-    const [pw, pc, rw, rc] = [pWarn, pCap, rWarn, rCap].map(num);
+    const [pw, pc, rw, rc] = [pWarn, pCap, rWarn, rCap].map(num) as [number | null, number | null, number | null, number | null];
     if ([pw, pc, rw, rc].some((x) => x !== null && (!Number.isFinite(x) || x < 0))) { toast.error("סכום לא תקין"); return; }
     if ((pHard && pc === null) || (rHard && rc === null)) { toast.error("תקרה קשיחה דורשת סכום"); return; }
     setSaving(true);
@@ -1088,7 +1088,7 @@ function Rich({ t }: { t: string }) {
       {t.split("\n").map((ln, i) => {
         const h = ln.replace(/^\s*#{1,6}\s+/, "");
         const b = /^\s*[*-]\s+(.*)$/.exec(h);
-        if (b) return <div key={i} className="flex gap-1.5 ps-1"><span>•</span><span className="min-w-0 flex-1">{inline(b[1])}</span></div>;
+        if (b) return <div key={i} className="flex gap-1.5 ps-1"><span>•</span><span className="min-w-0 flex-1">{inline(b[1] ?? "")}</span></div>;
         return h.trim() ? <div key={i}>{inline(h)}</div> : <div key={i} className="h-1.5" />;
       })}
     </>
@@ -1180,7 +1180,7 @@ function GoBar({ id, onGo }: { id: string; onGo: () => void }) {
   const [url, setUrl] = useState("https://");
   const [busy, setBusy] = useState(false);
   const go = async () => {
-    if (busy || !/^https?:\/\/\S+/.test(url.trim())) return toast.error("כתובת לא תקינה");
+    if (busy || !/^https?:\/\/\S+/.test(url.trim())) { toast.error("כתובת לא תקינה"); return; }
     setBusy(true);
     try { await liveInput(id, { type: "goto", url: url.trim() }); onGo(); }
     catch (e) { toast.error(e instanceof Error ? e.message : "הפתיחה נכשלה"); }
