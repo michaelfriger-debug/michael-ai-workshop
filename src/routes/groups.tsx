@@ -1095,7 +1095,7 @@ function Rich({ t }: { t: string }) {
   );
 }
 
-function BrowserPanel({ items, candidates }: { items: { who?: string; t: string; img?: string; at: number }[]; candidates: { id: string; name: string }[] }) {
+function BrowserPanel({ items, candidates }: { items: { who?: string | undefined; t: string; img?: string | undefined; at: number }[]; candidates: { id: string; name: string }[] }) {
   const shots = items.filter((m) => m.img);
   const last = shots[shots.length - 1];
   const [chosen, setChosen] = useState<string | null>(null);
