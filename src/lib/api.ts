@@ -936,3 +936,16 @@ export async function startUserTest(id: string, p: { url: string; goal?: string;
 export async function createTeamProject(p: { name: string; url?: string; brief: string }): Promise<{ id: string }> { return json(`${TM}/projects`, jsonBody("POST", p)); }
 export async function stopTeamGroup(id: string): Promise<{ ok: boolean; stopped: number }> { return json(`${TM}/groups/${enc(id)}/stop`, jsonBody("POST", {})); }
 export async function stopTeamBot(id: string): Promise<{ ok: boolean; stopped: number }> { return json(`${TM}/bots/${enc(id)}/stop`, jsonBody("POST", {})); }
+/** Live cost and token usage from the server ledger (real data, no samples). */
+export interface TBudgetCfg { cap: number | null; hard: number; warn: number }
+export interface TUsage {
+  ok: boolean;
+  project: { cost: number; tin: number; tout: number; calls: number };
+  byBot: { id: string; name: string; role: string; cost: number; tin: number; tout: number; calls: number; status: string }[];
+  runs: { id: string; status: string; kind: string; goal: string; startedAt: number; endedAt: number | null; cost: number; tin: number; tout: number; calls: number }[];
+  events: { scope: string; kind: string; at: number }[];
+  budgets: { project: TBudgetCfg; run: TBudgetCfg };
+  limits: { calls: number };
+}
+export async function getTeamUsage(gid: string): Promise<TUsage> { return json(`${TM}/usage/${enc(gid)}`, { cache: "no-store" }, { retries: 0 }); }
+export async function setTeamBudget(gid: string, p: { scope: "project" | "run"; cap: number | null; warn: number | null; hard: boolean }): Promise<void> { await request(`${TM}/budget/${enc(gid)}`, jsonBody("PUT", p)); }
