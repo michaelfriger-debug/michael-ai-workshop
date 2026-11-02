@@ -119,9 +119,11 @@ function VideoPage() {
   useEffect(() => { videosRef.current = videos; }, [videos]);
   useEffect(() => { setVideos(loadVideos()); }, []);
 
-  // Backfill: completed videos saved before the url was stored (or whose link expired) — ask the server once for a fresh url
+  // Backfill: completed videos saved without a url, or whose link expired — ask the server once for a fresh one
   useEffect(() => {
-    const backfill = videosRef.current.filter((v) => v.status === "completed" && !v.url);
+    const backfill = videosRef.current.filter(
+      (v) => v.status === "completed" && (!v.url || (v.expiresAt != null && v.expiresAt * 1000 < Date.now())),
+    );
     for (const v of backfill) {
       getVideo(v.id)
         .then((j) => { if (videoJobUrl(j)) update(v.id, jobToSaved(j)); })
