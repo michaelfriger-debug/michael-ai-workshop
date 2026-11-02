@@ -119,6 +119,17 @@ function VideoPage() {
   useEffect(() => { videosRef.current = videos; }, [videos]);
   useEffect(() => { setVideos(loadVideos()); }, []);
 
+  // Backfill: completed videos saved before the url was stored (or whose link expired) — ask the server once for a fresh url
+  useEffect(() => {
+    const backfill = videosRef.current.filter((v) => v.status === "completed" && !v.url);
+    for (const v of backfill) {
+      getVideo(v.id)
+        .then((j) => { if (videoJobUrl(j)) update(v.id, jobToSaved(j)); })
+        .catch(() => { /* server unreachable — stays without a player */ });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     getVideoModels()
       .then((list) => {
