@@ -507,9 +507,15 @@ export interface VideoJob {
   id: string;
   status: VideoStatus;
   urls?: string[];
+  /** some responses return a single url instead of the urls array */
+  url?: string;
   expires_at?: number;
   usage?: { cost?: number | null };
   error?: string;
+}
+/** first url of a job, whether the server returned urls[] or a single url */
+export function videoJobUrl(j: VideoJob): string | undefined {
+  return j.urls?.[0] ?? j.url ?? undefined;
 }
 
 /** fetch for video endpoints — surfaces OpenRouter's own error message ({error:{message}}). */
@@ -563,7 +569,12 @@ export async function getVideo(id: string): Promise<VideoJob> {
   if (isMockMode()) {
     const started = mockJobs.get(id) ?? 0;
     const done = Date.now() - started > 8000;
-    return mockDelay(done ? { id, status: "completed" as const, usage: { cost: 0.16 } } : { id, status: "in_progress" as const }, 100);
+    return mockDelay(
+      done
+        ? { id, status: "completed" as const, urls: [DEMO_VIDEO_URL], url: DEMO_VIDEO_URL, usage: { cost: 0.16 } }
+        : { id, status: "in_progress" as const },
+      100,
+    );
   }
   return videoJson<VideoJob>(`/api/videos/${enc(id)}`, { cache: "no-store" });
 }
