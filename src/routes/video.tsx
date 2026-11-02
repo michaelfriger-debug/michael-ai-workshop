@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { AlertCircle, Clapperboard, Download, ImagePlus, Loader2, Trash2, X } from "lucide-react";
 import { PageHeader } from "@/components/app/PageHeader";
 import { SequenceBuilder, type SeqClip } from "@/components/app/SequenceBuilder";
-import { createVideo, getVideo, getVideoModels, videoPricePerSecond, type VideoJob, type VideoModel, type VideoStatus } from "@/lib/api";
+import { createVideo, getVideo, getVideoModels, videoJobUrl, videoPricePerSecond, type VideoJob, type VideoModel, type VideoStatus } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/video")({
@@ -64,7 +64,7 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 function jobToSaved(j: VideoJob): Partial<SavedVideo> {
   return {
     status: j.status,
-    url: j.urls?.[0],
+    url: videoJobUrl(j),
     expiresAt: j.expires_at,
     cost: j.usage?.cost ?? undefined,
     error: j.error,
