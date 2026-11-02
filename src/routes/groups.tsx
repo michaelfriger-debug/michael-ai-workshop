@@ -25,7 +25,7 @@ const LOOKS = [
 const lookOf = (i: number) => LOOKS[((i % LOOKS.length) + LOOKS.length) % LOOKS.length];
 
 function Art({ look }: { look: number }) {
-  const L = LOOKS[((i % LOOKS.length) + LOOKS.length) % LOOKS.length]!;
+  const L = LOOKS[((look % LOOKS.length) + LOOKS.length) % LOOKS.length]!;
   const skin = "#e9d8c4";
   const shade = "rgba(0,0,0,.18)";
   return (
