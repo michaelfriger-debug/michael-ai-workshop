@@ -12,10 +12,8 @@ export interface ExtractedFile { path: string; data: Uint8Array }
 
 export async function extractArchive(file: File): Promise<ExtractedFile[]> {
   if (file.size > MAX_ARCHIVE_BYTES) throw new Error(`${file.name} גדול מ-50MB`);
-  const [{ default: SevenZip }, { default: wasmUrl }] = await Promise.all([
-    import("7z-wasm"),
-    import("7z-wasm/7zz.wasm?url"),
-  ]);
+  const { default: SevenZip } = await import("7z-wasm");
+  const wasmUrl = "/wasm/7zz.wasm";
   const errs: string[] = [];
   const sz = await SevenZip({ locateFile: () => wasmUrl, print: () => {}, printErr: (s: string) => errs.push(s) });
   const FS = sz.FS as any;
