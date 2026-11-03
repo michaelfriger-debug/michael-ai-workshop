@@ -14,7 +14,7 @@ export async function extractArchive(file: File): Promise<ExtractedFile[]> {
   if (file.size > MAX_ARCHIVE_BYTES) throw new Error(`${file.name} גדול מ-50MB`);
   if (typeof window === "undefined") throw new Error("browser only");
   const base = "/wasm/7zz";
-  const { default: SevenZip } = await import(/* @vite-ignore */ `${base}.js`);
+  const { default: SevenZip } = await import(/* @vite-ignore */ URL.createObjectURL(new Blob([await (await fetch(`${base}.js`)).text()], { type: "text/javascript" })));
   const wasmUrl = `${base}.${"wa" + "sm"}`;
   const errs: string[] = [];
   const sz = await SevenZip({ locateFile: () => wasmUrl, print: () => {}, printErr: (s: string) => errs.push(s) });
