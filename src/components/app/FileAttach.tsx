@@ -2,9 +2,10 @@ import { useRef, useState } from "react";
 import { FileText, Paperclip, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { ARCHIVE_ACCEPT, archiveToText, extractArchive, isArchive } from "@/lib/archive";
 
 /** Team/bot endpoints accept only text, so attached files are read in the browser and inlined into the message. */
-export const TEXT_ATTACH_ACCEPT = ".txt,.md,.csv,.json,.html,.css,.js,.ts,.tsx,.jsx,.py,.xml,.yaml,.yml,.log,.sql,text/*";
+export const TEXT_ATTACH_ACCEPT = ".txt,.md,.csv,.json,.html,.css,.js,.ts,.tsx,.jsx,.py,.xml,.yaml,.yml,.log,.sql,text/*," + ARCHIVE_ACCEPT;
 export const MAX_TEXT_ATTACH = 200 * 1024;
 
 export interface TextFile { name: string; content: string }
@@ -19,6 +20,15 @@ export function useTextFiles() {
   const [files, setFiles] = useState<TextFile[]>([]);
   const add = async (list: FileList | null) => {
     for (const f of Array.from(list ?? [])) {
+      if (isArchive(f.name)) {
+        const id = toast.loading(`מחלץ את ${f.name}…`);
+        try {
+          const r = archiveToText(f.name, await extractArchive(f));
+          if (!r.count) toast.error(`אין קבצי טקסט בתוך ${f.name}`, { id });
+          else { setFiles((p) => [...p, { name: f.name, content: r.content }]); toast.success(`חולצו ${r.count} קבצים מ-${f.name}`, { id }); }
+        } catch (e) { toast.error(e instanceof Error ? e.message : "החילוץ נכשל", { id }); }
+        continue;
+      }
       if (f.size > MAX_TEXT_ATTACH) { toast.error(`${f.name} גדול מ-200KB`); continue; }
       try {
         const content = await f.text();
