@@ -761,9 +761,22 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   const [progress, setProgress] = useState<{ key: string; name: string; p: number }[]>([]);
   const uploadCtrls = useRef(new Map<string, AbortController>());
   const cancelUpload = (key: string) => { uploadCtrls.current.get(key)?.abort(); };
-  const onFiles = async (files: File[]) => {
+  const onFiles = async (picked: File[]) => {
     setUploading(true);
     try {
+      // archives: extract in the browser; text files become one .txt, documents upload as-is
+      const files: File[] = [];
+      for (const f of picked) {
+        if (!isArchive(f.name)) { files.push(f); continue; }
+        const id = toast.loading(`מחלץ את ${f.name}…`);
+        try {
+          const ex = await extractArchive(f);
+          const r = archiveToText(f.name, ex);
+          if (r.count) files.push(new File([r.content], f.name.replace(/\.[^.]+$/, "") + "-contents.txt", { type: "text/plain" }));
+          for (const d of ex) if (/\.(pdf|docx|xlsx)$/i.test(d.path)) files.push(new File([d.data as BlobPart], d.path.split("/").pop()!));
+          toast.success(`חולצו ${ex.length} קבצים מ-${f.name}`, { id });
+        } catch (e) { toast.error(e instanceof Error ? e.message : "החילוץ נכשל", { id }); }
+      }
       for (const original of files) {
         if (original.type.startsWith("image/") && !isLocal) { toast.error("תמונות נתמכות רק בשיחות רגילות"); continue; }
         const f = await shrinkImage(original);
