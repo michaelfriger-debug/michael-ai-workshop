@@ -7,6 +7,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { ApiError, CHAT_ACCEPT, MAX_UPLOAD_BYTES, getModels, generateImage, getWorkspaceList, streamChat, uploadChatAttachment, workspaceReply, type ApiModel, type ChatUsage } from "@/lib/api";
 import { autoTitle, createLocalChat, getLocalChat, getStoredModel, saveLocalChat, setStoredModel, useLocalChats, type LegacyMessage } from "@/lib/chatStore";
 import { setChatActive } from "@/lib/activeChats";
+import { ARCHIVE_ACCEPT, archiveToText, extractArchive, isArchive } from "@/lib/archive";
 import { usePrompts, type PromptTemplate } from "@/lib/promptStore";
 import { useApi } from "@/lib/useApi";
 import { Markdown } from "./Markdown";
