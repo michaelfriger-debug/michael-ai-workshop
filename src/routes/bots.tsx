@@ -1,3 +1,4 @@
+import { AttachButton, FileChips, useTextFiles, withFiles } from "@/components/app/FileAttach";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -74,13 +75,15 @@ function BotsPage() {
     finally { setStarting(false); }
   };
 
+  const att = useTextFiles();
   const stop = async () => {
     if (!team) return;
     try { await stopBotTeam(team.id); toast("עוצר בסיום הצעד הנוכחי…"); } catch (e) { toast.error(e instanceof Error ? e.message : "העצירה נכשלה"); }
   };
   const send = async () => {
-    if (!team || !msg.trim()) return;
-    try { await messageBotTeam(team.id, msg.trim()); setMsg(""); toast.success("ההוראה נשלחה למנהל"); }
+    const t = withFiles(msg.trim(), att.files);
+    if (!team || !t) return;
+    try { await messageBotTeam(team.id, t); setMsg(""); att.clear(); toast.success("ההוראה נשלחה למנהל"); }
     catch (e) { toast.error(e instanceof Error ? e.message : "השליחה נכשלה"); }
   };
   const remove = async () => {
@@ -169,6 +172,8 @@ function BotsPage() {
 
               {team.status === "running" && (
                 <div className="flex flex-wrap gap-2">
+                  <div className="w-full empty:hidden"><FileChips files={att.files} onRemove={att.remove} /></div>
+                  <AttachButton onFiles={(l) => void att.add(l)} className="rounded-lg" />
                   <input value={msg} onChange={(e) => setMsg(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void send(); }} placeholder="שלח הוראה למנהל באמצע העבודה" aria-label="הוראה למנהל" className={cn(field, "min-w-0 flex-1")} />
                   <button type="button" onClick={() => { void send(); }} aria-label="שלח" className="grid size-11 place-items-center rounded-lg border border-border hover:bg-accent"><Send className="size-4" /></button>
                   <button type="button" onClick={() => { void stop(); }} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-4 text-sm hover:bg-accent"><Square className="size-4" /> עצור הכל</button>

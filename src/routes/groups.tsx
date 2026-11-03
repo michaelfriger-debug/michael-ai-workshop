@@ -1,4 +1,5 @@
 import { CopyButton } from "@/components/app/ChatView";
+import { AttachButton, FileChips, useTextFiles, withFiles } from "@/components/app/FileAttach";
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type MouseEvent as RMouseEvent } from "react";
 import { toast } from "sonner";
@@ -300,6 +301,7 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string |
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [edit, setEdit] = useState(false);
+  const att = useTextFiles();
   const endRef = useRef<HTMLDivElement>(null);
   const lastLen = useRef(0);
 
@@ -320,12 +322,12 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string |
   }, [bot]);
 
   const send = async () => {
-    const t = text.trim();
+    const t = withFiles(text.trim(), att.files);
     if (!t || sending) return;
     setSending(true);
     try {
       await chatTeamBot(id, t, gid);
-      setText("");
+      setText(""); att.clear();
       await load();
       onChanged();
     } catch (e) {
@@ -374,12 +376,16 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string |
         </div>
         <div ref={endRef} />
       </div>
-      <div className="flex items-end gap-2 border-t border-border p-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom, 0px))" }}>
+      <div className="border-t border-border p-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom, 0px))" }}>
+      <FileChips files={att.files} onRemove={att.remove} />
+      <div className="flex items-end gap-2">
+        <AttachButton onFiles={(l) => void att.add(l)} disabled={sending || isBusy} />
         <textarea className={cn(area, "max-h-32 min-h-11 resize-none")} rows={1} placeholder={isBusy ? "הבוט עובד…" : "כתוב הודעה"} value={text} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
-        <button onClick={send} disabled={sending || !text.trim() || isBusy} aria-label="שליחה" className="grid size-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground disabled:opacity-50">
+        <button onClick={send} disabled={sending || (!text.trim() && !att.files.length) || isBusy} aria-label="שליחה" className="grid size-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground disabled:opacity-50">
           {sending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4 -scale-x-100" />}
         </button>
+      </div>
       </div>
         </div>
       </div>
@@ -557,6 +563,7 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
   const [sending, setSending] = useState(false);
   const [ut, setUt] = useState(false);
   const [bud, setBud] = useState(false);
+  const att = useTextFiles();
   const endRef = useRef<HTMLDivElement>(null);
   const lastLen = useRef(0);
   const members = g.members.map((id) => bots.find((b) => b.id === id)).filter(Boolean) as TBot[];
@@ -578,12 +585,12 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
   }, [data]);
 
   const send = async () => {
-    const t = text.trim();
+    const t = withFiles(text.trim(), att.files);
     if (!t || sending) return;
     setSending(true);
     try {
       await chatTeamGroup(g.id, t);
-      setText("");
+      setText(""); att.clear();
       await load();
       onChanged();
     } catch (e) {
@@ -652,10 +659,12 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
         <div className={cn("mb-2 flex gap-1.5 overflow-x-auto", g.project && "hidden")}>
           {members.map((m, i) => (<button key={m.id} onClick={() => setText((t) => `@${m.name} ${t}`)} className="flex min-h-8 shrink-0 items-center gap-1 rounded-full border border-border px-2 text-xs">{i === 0 && <Crown className="size-3 text-amber-400" />}@{m.name}</button>))}
         </div>
+        <FileChips files={att.files} onRemove={att.remove} />
         <div className="flex items-end gap-2">
+          <AttachButton onFiles={(l) => void att.add(l)} disabled={sending} />
           <textarea className={cn(area, "max-h-32 min-h-11 resize-none")} rows={1} placeholder={g.project ? "כתוב למנהל הפרויקט" : "כתוב לקבוצה (המנהל יענה)"} value={text} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
-          <button onClick={send} disabled={sending || !text.trim()} aria-label="שליחה" className="grid size-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground disabled:opacity-50">
+          <button onClick={send} disabled={sending || (!text.trim() && !att.files.length)} aria-label="שליחה" className="grid size-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground disabled:opacity-50">
             {sending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4 -scale-x-100" />}
           </button>
         </div>
