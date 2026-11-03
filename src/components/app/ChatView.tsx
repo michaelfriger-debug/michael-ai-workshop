@@ -381,7 +381,7 @@ function TranslationView({ tr, markdown }: { tr: Tr; markdown: boolean }) {
 }
 
 /** Small "two squares" copy button for a message. */
-function CopyButton({ text, className }: { text: string; className?: string }) {
+export function CopyButton({ text, className }: { text: string; className?: string }) {
   const [done, setDone] = useState(false);
   const copy = async () => {
     try { await navigator.clipboard.writeText(text); }

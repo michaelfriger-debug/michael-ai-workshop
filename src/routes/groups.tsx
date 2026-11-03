@@ -1,3 +1,4 @@
+import { CopyButton } from "@/components/app/ChatView";
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type MouseEvent as RMouseEvent } from "react";
 import { toast } from "sonner";
@@ -364,7 +365,7 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string |
             ) : (
               <div key={i} className={cn("max-w-[88%] break-words rounded-2xl px-3 py-2 text-sm leading-relaxed", m.w === "me" ? "self-start bg-primary text-primary-foreground" : "self-end bg-muted")}>
                 {m.w === "me" ? <span className="whitespace-pre-wrap">{m.t}</span> : <Rich t={m.t} />}
-                <div className="mt-1 text-[10px] opacity-60">{fmt(m.at)}</div>
+                <div className="mt-1 flex items-center gap-1 text-[10px]"><span className="opacity-60">{fmt(m.at)}</span>{m.w !== "me" && <CopyButton text={m.t} className="opacity-60 hover:opacity-100" />}</div>
               </div>
             ),
           )}
@@ -636,7 +637,7 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
               <div key={i} className="flex max-w-[96%] items-end gap-2 self-end">
                 <div className="min-w-0 break-words rounded-2xl bg-muted px-3 py-2 text-sm leading-relaxed">
                   <div className="mb-0.5 text-xs font-medium text-muted-foreground">{m.who}</div>
-                  <Rich t={m.t} /><div className="mt-1 text-[10px] opacity-60">{fmt(m.at)}</div>
+                  <Rich t={m.t} /><div className="mt-1 flex items-center gap-1 text-[10px]"><span className="opacity-60">{fmt(m.at)}</span><CopyButton text={m.t} className="opacity-60 hover:opacity-100" /></div>
                 </div>
                 {who ? <button onClick={() => onOpen(who.id)} className="shrink-0" aria-label={who.name}><Avatar look={who.look} size={32} /></button> : null}
               </div>
