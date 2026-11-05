@@ -301,7 +301,7 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string |
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [edit, setEdit] = useState(false);
-  const att = useTextFiles();
+  const att = useTextFiles({ images: true });
   const endRef = useRef<HTMLDivElement>(null);
   const lastLen = useRef(0);
 
