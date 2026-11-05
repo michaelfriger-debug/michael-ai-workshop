@@ -1,5 +1,5 @@
 import { CopyButton } from "@/components/app/ChatView";
-import { AttachButton, FileChips, useTextFiles, withFiles } from "@/components/app/FileAttach";
+import { AttachButton, FileChips, ImageChips, useTextFiles, withFiles } from "@/components/app/FileAttach";
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type MouseEvent as RMouseEvent } from "react";
 import { toast } from "sonner";
@@ -323,10 +323,10 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string |
 
   const send = async () => {
     const t = withFiles(text.trim(), att.files);
-    if (!t || sending) return;
+    if ((!t && !att.images.length) || sending) return;
     setSending(true);
     try {
-      await chatTeamBot(id, t, gid);
+      await chatTeamBot(id, t || "ראה את התמונה המצורפת", gid, att.images);
       setText(""); att.clear();
       await load();
       onChanged();
@@ -378,11 +378,12 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string |
       </div>
       <div className="border-t border-border p-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom, 0px))" }}>
       <FileChips files={att.files} onRemove={att.remove} />
+      <ImageChips images={att.images} onRemove={att.removeImage} />
       <div className="flex items-end gap-2">
-        <AttachButton onFiles={(l) => void att.add(l)} disabled={sending || isBusy} />
+        <AttachButton images onFiles={(l) => void att.add(l)} disabled={sending || isBusy} />
         <textarea className={cn(area, "max-h-32 min-h-11 resize-none")} rows={1} placeholder={isBusy ? "הבוט עובד…" : "כתוב הודעה"} value={text} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
-        <button onClick={send} disabled={sending || (!text.trim() && !att.files.length) || isBusy} aria-label="שליחה" className="grid size-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground disabled:opacity-50">
+        <button onClick={send} disabled={sending || (!text.trim() && !att.files.length && !att.images.length) || isBusy} aria-label="שליחה" className="grid size-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground disabled:opacity-50">
           {sending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4 -scale-x-100" />}
         </button>
       </div>

@@ -912,7 +912,12 @@ export async function patchTeamBot(id: string, p: Partial<{ name: string; role: 
 export async function deleteTeamBot(id: string): Promise<void> { await request(`${TM}/bots/${enc(id)}`, { method: "DELETE" }); }
 export async function clearTeamBot(id: string): Promise<void> { await request(`${TM}/bots/${enc(id)}/clear`, postJson({})); }
 /** Starts the work in the background; follow it by polling getTeam / getTeamBot. */
-export async function chatTeamBot(id: string, text: string, groupId?: string): Promise<void> { await request(`${TM}/bots/${enc(id)}/chat`, postJson({ text, groupId })); }
+export interface TChatImage { name: string; type: "image/png"; dataUrl: string; publication_approved: false }
+export async function chatTeamBot(id: string, text: string, groupId?: string, images?: TChatImage[]): Promise<void> {
+  const body: Record<string, unknown> = { text, groupId };
+  if (images?.length) body.images = images.map((m) => ({ name: m.name, type: m.type, dataUrl: m.dataUrl, publication_approved: false }));
+  await request(`${TM}/bots/${enc(id)}/chat`, postJson(body), { retries: 0 });
+}
 export async function createTeamGroup(g: { name: string; context: string; members: string[] }): Promise<{ id: string }> { return json(`${TM}/groups`, postJson(g), { retries: 0 }); }
 export async function patchTeamGroup(id: string, p: Partial<{ name: string; context: string; members: string[]; sched: { on: boolean; time: string; text: string } }>): Promise<void> { await request(`${TM}/groups/${enc(id)}`, jsonBody("PATCH", p)); }
 export async function runTeamGroup(id: string): Promise<{ ok: boolean; to?: string }> { return json(`${TM}/groups/${enc(id)}/run`, jsonBody("POST", {})); }
