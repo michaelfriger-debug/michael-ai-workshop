@@ -915,7 +915,7 @@ export async function clearTeamBot(id: string): Promise<void> { await request(`$
 export interface TChatImage { name: string; type: "image/png"; dataUrl: string; publication_approved: false }
 export async function chatTeamBot(id: string, text: string, groupId?: string, images?: TChatImage[]): Promise<void> {
   const body: Record<string, unknown> = { text, groupId };
-  if (images?.length) body.images = images.map((m) => ({ name: m.name, type: m.type, dataUrl: m.dataUrl, publication_approved: false }));
+  if (images?.length) body["images"] = images.map((m) => ({ name: m.name, type: m.type, dataUrl: m.dataUrl, publication_approved: false }));
   await request(`${TM}/bots/${enc(id)}/chat`, postJson(body), { retries: 0 });
 }
 export async function createTeamGroup(g: { name: string; context: string; members: string[] }): Promise<{ id: string }> { return json(`${TM}/groups`, postJson(g), { retries: 0 }); }
