@@ -365,7 +365,9 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string |
         {bot.chat.length === 0 && !pending && <p className="py-10 text-center text-sm text-muted-foreground">אין הודעות עדיין. כתוב משימה ראשונה.</p>}
         <div className="flex flex-col gap-2">
           {bot.chat.map((m, i) =>
-            m.w === "ev" ? (
+            m.w === "ev" && m.img && isChartMsg(m.t) ? (
+              <ChartCard key={i} t={m.t} img={m.img} at={m.at} />
+            ) : m.w === "ev" ? (
               <div key={i} className="flex flex-col items-center gap-1 self-center">
                 <div className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{m.t} · {fmt(m.at)}</div>
               </div>
@@ -642,6 +644,7 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
         <div className="flex flex-col gap-2">
           {chat.map((m, i) => {
             const who = byName(m.who);
+            if (m.w === "ev" && m.img && isChartMsg(m.t)) return <ChartCard key={i} t={m.t} img={m.img} at={m.at} who={m.who} />;
             if (m.w === "ev") return (
               <div key={i} className="flex flex-col items-center gap-1 self-center">
                 <div className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{m.who ? `${m.who}: ` : ""}{m.t} · {fmt(m.at)}</div>
@@ -1420,6 +1423,29 @@ function ActivityScreen({ onBack, onOpenBot }: { onBack: () => void; onOpenBot: 
       {big && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-3" onClick={() => setBig(null)}>
           <img src={teamShotUrl(big)} alt="" className="max-h-full max-w-full rounded-lg" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// A chart sent by the chart_levels tool: shown inline in the chat (tap to enlarge). Browser screenshots keep their small pill + browser panel.
+const isChartMsg = (t: string) => t.startsWith("גרף ") && !t.startsWith("גרף נכשל");
+function ChartCard({ t, img, at, who }: { t: string; img: string; at: number; who?: string }) {
+  const [big, setBig] = useState(false);
+  const [head, ...rest] = t.split("\n");
+  return (
+    <div className="w-full max-w-[96%] self-center overflow-hidden rounded-2xl border border-border bg-card">
+      <button onClick={() => setBig(true)} className="block w-full bg-muted" aria-label="הגדל גרף">
+        <img src={teamShotUrl(img)} alt={head} loading="lazy" className="max-h-72 w-full object-contain" />
+      </button>
+      <div className="px-3 py-2 text-xs">
+        <div className="font-medium">{who ? `${who}: ` : ""}{head} · {fmt(at)}</div>
+        {rest.length > 0 && <div className="mt-1 whitespace-pre-wrap break-words text-muted-foreground">{rest.join("\n")}</div>}
+      </div>
+      {big && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-3" onClick={() => setBig(false)}>
+          <img src={teamShotUrl(img)} alt={head} className="max-h-full max-w-full rounded-lg" />
         </div>
       )}
     </div>
