@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { AlertCircle, Clapperboard, Download, ImagePlus, Loader2, Trash2, X } from "lucide-react";
 import { PageHeader } from "@/components/app/PageHeader";
 import { SequenceBuilder, type SeqClip } from "@/components/app/SequenceBuilder";
-import { createVideo, getVideo, getVideoModels, videoJobUrl, videoPricePerSecond, type VideoJob, type VideoModel, type VideoStatus } from "@/lib/api";
+import { createVideo, getVideo, getVideoModels, getVideoLastFrame, videoJobUrl, videoPricePerSecond, type VideoJob, type VideoModel, type VideoStatus } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/video")({
@@ -142,6 +142,9 @@ function VideoPage() {
   const [resolution, setResolution] = useState<string | null>(null);
   const [audio, setAudio] = useState(false);
   const [image, setImage] = useState<{ name: string; dataUrl: string } | null>(null);
+  const [preparingExtension, setPreparingExtension] = useState<string | null>(null);
+  const [extensionSource, setExtensionSource] = useState<string | null>(null);
+  const extensionLock = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [videos, setVideos] = useState<SavedVideo[]>([]);
   const [now, setNow] = useState(Date.now());
@@ -189,7 +192,7 @@ function VideoPage() {
     setAspect(model.supported_aspect_ratios?.[0] ?? null);
     setResolution(model.supported_resolutions?.[0] ?? null);
     setAudio(false);
-    if (!model.supported_frame_images?.includes("first_frame")) setImage(null);
+    if (!model.supported_frame_images?.includes("first_frame")) { setImage(null); setExtensionSource(null); }
   }, [model]);
 
   const pps = model ? videoPricePerSecond(model, resolution ?? undefined, audio) : null;
@@ -251,14 +254,15 @@ function VideoPage() {
     if (!f.type.startsWith("image/")) { toast.error("אפשר לצרף רק תמונה"); return; }
     if (f.size > MAX_IMAGE_BYTES) { toast.error("התמונה גדולה מ־5MB"); return; }
     const r = new FileReader();
-    r.onload = () => setImage({ name: f.name, dataUrl: String(r.result) });
+    r.onload = () => { setImage({ name: f.name, dataUrl: String(r.result) }); setExtensionSource(null); };
     r.onerror = () => toast.error("קריאת התמונה נכשלה");
     r.readAsDataURL(f);
   };
 
   const submit = async () => {
-    if (!model || submitting) return;
+    if (!model || submitting || extensionLock.current) return;
     const p = prompt.trim();
+    if (extensionSource && !p) { toast.error("כתוב מה יקרה בהמשך הסרטון"); return; }
     if (!p && !image) { toast.error("כתוב תיאור לסרטון"); return; }
     const estTxt = estimate != null ? usd(estimate) : "לא ידועה";
     if (!window.confirm(`ליצור סרטון עם ${model.name}?\nעלות משוערת: ${estTxt}`)) return;
@@ -286,6 +290,40 @@ function VideoPage() {
     }
   };
 
+  const prepareExtension = async (source: SavedVideo) => {
+    if (extensionLock.current || submitting) return;
+    const target = model?.supported_frame_images?.includes("first_frame")
+      ? model
+      : models.find((candidate) => candidate.id === source.model && candidate.supported_frame_images?.includes("first_frame"))
+        ?? models.find((candidate) => candidate.supported_frame_images?.includes("first_frame"));
+    if (!target) {
+      toast.error("לא נמצא מודל שתומך בתמונת פתיחה");
+      return;
+    }
+    extensionLock.current = true;
+    setPreparingExtension(source.id);
+    try {
+      const dataUrl = await getVideoLastFrame(source.id);
+      if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/") || !dataUrl.includes(";base64,")) {
+        throw new Error("השרת לא החזיר תמונת פריים תקינה");
+      }
+      const encoded = dataUrl.slice(dataUrl.indexOf(",") + 1);
+      const bytes = Math.floor(encoded.length * 3 / 4) - (encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0);
+      if (bytes > MAX_IMAGE_BYTES) throw new Error("תמונת הפריים גדולה מ־5MB");
+      setModelId(target.id);
+      setImage({ name: "הפריים האחרון של הסרטון", dataUrl });
+      setPrompt("");
+      setShowPromptBuilder(false);
+      setExtensionSource(source.id);
+      toast.success("הפריים נטען. כתוב מה יקרה בהמשך ובדוק את ההגדרות לפני יצירה");
+      document.getElementById("video-prompt")?.focus();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "חילוץ הפריים האחרון נכשל");
+    } finally {
+      extensionLock.current = false;
+      setPreparingExtension(null);
+    }
+  };
   const remove = (id: string) => {
     if (!window.confirm("להסיר את הסרטון מהרשימה?")) return;
     setVideos((p) => { const n = p.filter((v) => v.id !== id); saveVideos(n); return n; });
@@ -348,6 +386,19 @@ function VideoPage() {
               </div>
             </div>
 
+            {extensionSource && image && (
+              <div className="mt-4 rounded-lg border border-border bg-muted/30 p-3 text-sm" role="status">
+                <p className="font-medium">המשך מהפריים האחרון</p>
+                <p className="mt-1 text-muted-foreground">
+                  כתוב מה יקרה בהמשך. ייווצר קטע חדש בתשלום לפי ההגדרות שבחרת.
+                  התנועה והקול עשויים להשתנות. לאחר היצירה אפשר לסמן את המקור ואת ההמשך ולחבר לרצף.
+                </p>
+                <button type="button" onClick={() => { setImage(null); setExtensionSource(null); }}
+                  className="mt-2 min-h-11 rounded-lg border border-border px-3 hover:bg-accent">
+                  בטל שימוש בפריים
+                </button>
+              </div>
+            )}
             <label className="mb-1.5 mt-4 block text-sm text-muted-foreground" htmlFor="video-prompt">תיאור</label>
             <textarea
               id="video-prompt"
@@ -393,7 +444,7 @@ function VideoPage() {
                       <span className="flex min-h-11 items-center gap-2 rounded-lg border border-border bg-muted ps-2 text-sm">
                         <img src={image.dataUrl} alt="" className="size-8 rounded object-cover" />
                         <span className="max-w-32 truncate">{image.name}</span>
-                        <button type="button" aria-label="הסר תמונה" onClick={() => setImage(null)} className="grid size-11 place-items-center"><X className="size-4" /></button>
+                        <button type="button" aria-label="הסר תמונה" onClick={() => { setImage(null); setExtensionSource(null); }} className="grid size-11 place-items-center"><X className="size-4" /></button>
                       </span>
                     ) : (
                       <button type="button" onClick={() => fileRef.current?.click()} className="flex min-h-11 items-center gap-1.5 rounded-lg border border-border px-3 text-sm hover:bg-accent">
@@ -413,7 +464,7 @@ function VideoPage() {
               <button
                 type="button"
                 onClick={() => { void submit(); }}
-                disabled={!model || submitting}
+                disabled={!model || submitting || preparingExtension !== null}
                 className="flex min-h-11 items-center gap-2 rounded-lg bg-send px-5 font-medium text-send-foreground disabled:opacity-50"
               >
                 {submitting && <Loader2 className="size-4 animate-spin" />} צור סרטון
@@ -440,7 +491,17 @@ function VideoPage() {
                     {v.status === "completed" && v.url && !expired && (
                       <video src={v.url} controls preload="metadata" className="mb-2 w-full rounded-lg bg-black" />
                     )}
-                    <div className="flex items-start gap-2">
+                    {isUsable(v) && (
+                      <button
+                        type="button"
+                        disabled={preparingExtension !== null || submitting || loadingModels}
+                        onClick={() => { void prepareExtension(v); }}
+                        className="mb-2 flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 text-sm hover:bg-accent disabled:opacity-50"
+                      >
+                        {preparingExtension === v.id && <Loader2 className="size-4 animate-spin" />}
+                        {preparingExtension === v.id ? "מחלץ פריים אחרון…" : "המשך מהפריים האחרון"}
+                      </button>
+                    )}                    <div className="flex items-start gap-2">
                       {isUsable(v) && (
                         <label className="grid size-11 shrink-0 cursor-pointer place-items-center" title="הוסף לרצף">
                           <input type="checkbox" checked={picked.includes(v.id)} onChange={() => togglePick(v.id)} aria-label="הוסף לרצף" className="size-5 accent-primary" />
