@@ -1,7 +1,7 @@
 import { CopyButton } from "@/components/app/ChatView";
 import { AttachButton, FileChips, ImageChips, useTextFiles, withFiles } from "@/components/app/FileAttach";
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState, type MouseEvent as RMouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as RMouseEvent } from "react";
 import { toast } from "sonner";
 import { Activity, ArrowRight, ChevronDown, Crown, FlaskConical, Globe, Loader2, MessagesSquare, Plus, Send, Settings, ShieldAlert, Trash2, UsersRound, Wallet, X } from "lucide-react";
 import {
@@ -9,6 +9,7 @@ import {
   type TRunPause, type TUsage, type TApproval, type TPerm, type TActBot, type TActEntry, type TIssue, type TBot, type TBotFull, type TGroup, type TGroupFull, type TeamStatus,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { createChatSync } from "@/lib/chatSyncController";
 
 export const Route = createFileRoute("/groups")({
   head: () => ({ meta: [{ title: "הצוות שלי · Michael AI" }, { name: "description", content: "בוטים וקבוצות עם זיכרון קבוע" }] }),
@@ -304,10 +305,10 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string |
   const att = useTextFiles({ images: true });
   const endRef = useRef<HTMLDivElement>(null);
   const lastLen = useRef(0);
+  const [pending, setPending] = useState<string | null>(null);
+  const sync = useMemo(() => createChatSync<TBotFull>({ fetch: () => getTeamBot(id), onData: setBot, onPending: setPending }), [id]);
 
-  const load = useCallback(async () => {
-    try { setBot(await getTeamBot(id)); } catch { /* keep */ }
-  }, [id]);
+  const load = useCallback(async () => { await sync.refresh(); }, [sync]);
 
   const isBusy = bot ? busy(bot.status) : false;
   useEffect(() => {
@@ -317,20 +318,23 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string |
   }, [load, isBusy]);
 
   useEffect(() => {
-    const n = bot?.chat.length ?? 0;
+    const n = (bot?.chat.length ?? 0) + (pending ? 1 : 0);
     if (n !== lastLen.current) { lastLen.current = n; endRef.current?.scrollIntoView({ block: "end" }); }
-  }, [bot]);
+  }, [bot, pending]);
 
   const send = async () => {
     const t = withFiles(text.trim(), att.files);
     if ((!t && !att.images.length) || sending) return;
+    const msg = t || "ראה את התמונה המצורפת";
+    const prev = text;
     setSending(true);
+    setText("");
     try {
-      await chatTeamBot(id, t || "ראה את התמונה המצורפת", gid, att.images);
-      setText(""); att.clear();
-      await load();
+      await sync.send(msg, () => chatTeamBot(id, msg, gid, att.images));
+      att.clear();
       onChanged();
     } catch (e) {
+      setText(prev);
       toast.error(e instanceof Error ? e.message : "השליחה נכשלה");
     } finally {
       setSending(false);
@@ -357,7 +361,7 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string |
         <BrowserPanel items={bot.chat.map((m) => ({ who: bot.name, t: m.t, img: m.img, at: m.at }))} candidates={[{ id: bot.id, name: bot.name }]} />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-3 py-3">
-        {bot.chat.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">אין הודעות עדיין. כתוב משימה ראשונה.</p>}
+        {bot.chat.length === 0 && !pending && <p className="py-10 text-center text-sm text-muted-foreground">אין הודעות עדיין. כתוב משימה ראשונה.</p>}
         <div className="flex flex-col gap-2">
           {bot.chat.map((m, i) =>
             m.w === "ev" ? (
@@ -371,6 +375,7 @@ function ChatScreen({ id, gid, onBack, onChanged }: { id: string; gid?: string |
               </div>
             ),
           )}
+          {pending && <div className="max-w-[88%] self-start whitespace-pre-wrap break-words rounded-2xl bg-primary px-3 py-2 text-sm leading-relaxed text-primary-foreground opacity-60">{pending}</div>}
           {isBusy && <div className="flex items-center gap-2 self-end text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> {bot.name} {ST[bot.status].label}…</div>}
           {isBusy && <button onClick={async () => { try { await stopTeamBot(bot.id); toast.success("עוצר…"); } catch (e) { toast.error(e instanceof Error ? e.message : "שגיאה"); } }} className="min-h-11 self-end rounded-lg border border-destructive/60 px-4 text-sm font-medium text-destructive">עצור</button>}
         </div>
@@ -567,12 +572,12 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
   const att = useTextFiles();
   const endRef = useRef<HTMLDivElement>(null);
   const lastLen = useRef(0);
+  const [pending, setPending] = useState<string | null>(null);
+  const sync = useMemo(() => createChatSync<TGroupFull>({ fetch: () => getTeamGroup(g.id), onData: setData, onPending: setPending }), [g.id]);
   const members = g.members.map((id) => bots.find((b) => b.id === id)).filter(Boolean) as TBot[];
   const anyBusy = members.some((m) => busy(m.status));
 
-  const load = useCallback(async () => {
-    try { setData(await getTeamGroup(g.id)); } catch { /* keep */ }
-  }, [g.id]);
+  const load = useCallback(async () => { await sync.refresh(); }, [sync]);
 
   useEffect(() => {
     void load();
@@ -581,20 +586,22 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
   }, [load, anyBusy]);
 
   useEffect(() => {
-    const n = data?.chat.length ?? 0;
+    const n = (data?.chat.length ?? 0) + (pending ? 1 : 0);
     if (n !== lastLen.current) { lastLen.current = n; endRef.current?.scrollIntoView({ block: "end" }); }
-  }, [data]);
+  }, [data, pending]);
 
   const send = async () => {
     const t = withFiles(text.trim(), att.files);
     if (!t || sending) return;
+    const prev = text;
     setSending(true);
+    setText("");
     try {
-      await chatTeamGroup(g.id, t);
-      setText(""); att.clear();
-      await load();
+      await sync.send(t, () => chatTeamGroup(g.id, t));
+      att.clear();
       onChanged();
     } catch (e) {
+      setText(prev);
       toast.error(e instanceof Error ? e.message : "השליחה נכשלה");
     } finally {
       setSending(false);
@@ -627,7 +634,7 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-3 py-3">
         {!data && <div className="flex justify-center p-8"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>}
-        {data && chat.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">אין הודעות עדיין. כתוב משימה: המנהל יענה ויעביר לצוות. אפשר לפנות לבוט מסוים עם @שם.</p>}
+        {data && chat.length === 0 && !pending && <p className="py-10 text-center text-sm text-muted-foreground">אין הודעות עדיין. כתוב משימה: המנהל יענה ויעביר לצוות. אפשר לפנות לבוט מסוים עם @שם.</p>}
         <div className="flex flex-col gap-2">
           {chat.map((m, i) => {
             const who = byName(m.who);
@@ -651,6 +658,7 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
               </div>
             );
           })}
+          {pending && <div className="max-w-[88%] self-start whitespace-pre-wrap break-words rounded-2xl bg-primary px-3 py-2 text-sm leading-relaxed text-primary-foreground opacity-60">{pending}</div>}
           {anyBusy && <div className="flex items-center gap-2 self-end text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> {members.filter((m) => busy(m.status)).map((m) => m.name).join(", ")} עובדים…</div>}
           {anyBusy && <button onClick={async () => { try { await stopTeamGroup(g.id); toast.success("עוצר את כולם…"); await load(); onChanged(); } catch (e) { toast.error(e instanceof Error ? e.message : "שגיאה"); } }} className="min-h-11 self-end rounded-lg border border-destructive/60 px-4 text-sm font-medium text-destructive">עצור הכל</button>}
         </div>
