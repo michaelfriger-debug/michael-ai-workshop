@@ -38,7 +38,7 @@ export const DEFAULT_VOICEOVER: VideoVoiceoverSettings = {
 type Props = {
   jobId: string;
   duration: number | null;
-  value?: VideoVoiceoverSettings;
+  value?: VideoVoiceoverSettings | undefined;
   onChange: (value: VideoVoiceoverSettings) => void;
 };
 

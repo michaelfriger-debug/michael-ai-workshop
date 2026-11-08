@@ -62,11 +62,11 @@ type Scene = {
   id: string;
   prompt: string;
   status: SceneStatus;
-  camera?: string;
-  duration?: number;
-  firstFrame?: string;
-  imageError?: string;
-  estimate?: number;
+  camera?: string | undefined;
+  duration?: number | undefined;
+  firstFrame?: string | undefined;
+  imageError?: string | undefined;
+  estimate?: number | undefined;
   jobId?: string | undefined;
   url?: string | undefined;
   expiresAt?: number | undefined;

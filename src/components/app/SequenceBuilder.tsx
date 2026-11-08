@@ -16,7 +16,7 @@ export type SeqClip = {
   title: string;
   url: string;
   seconds: number | null;
-  narration?: string;
+  narration?: string | undefined;
 };
 
 type Props = {
