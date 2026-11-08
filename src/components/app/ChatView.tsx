@@ -739,10 +739,40 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoSend, uploading, pending]);
 
+  const createReminder = async (history: CostedMessage[], reminder: ParsedReminder) => {
+    setThinking(true);
+    try {
+      // The existing Manager/Hermes cron API accepts ISO one-shots, "every" phrases and cron expressions.
+      await createManagerJob(reminderJob(reminder));
+      const answer: CostedMessage = {
+        role: "assistant",
+        content: `⏰ **התזכורת נקבעה ל־${reminder.when}**\n\n${reminder.task}\n\nהתזכורת תגיע להתראות באפליקציה. [ניהול וביטול התזכורות](/manager)`,
+        createdAt: Date.now(),
+        model: HERMES_MODEL,
+      };
+      const next = [...history, answer];
+      setMessages(next);
+      persist(next);
+    } catch (e) {
+      const answer: CostedMessage = {
+        role: "assistant",
+        content: `לא הצלחתי לשמור את התזכורת: ${e instanceof Error ? e.message : "אירעה שגיאה"}\n\nלא נוצרה משימה. נסה שוב או פנה ל[מנהל המשימות](/manager).`,
+        createdAt: Date.now(),
+        model: HERMES_MODEL,
+      };
+      const next = [...history, answer];
+      setMessages(next);
+      persist(next);
+    } finally {
+      setThinking(false);
+    }
+  };
+
   const send = () => {
     if (listening) recRef.current?.stop();
     const t = text.trim();
     if ((!t && !pending.length) || thinking || uploading) return;
+    const reminder = isLocal && model === HERMES_MODEL && pending.length === 0 ? parseReminder(t) : { kind: "none" as const };
     // legacy displayText: "📄 name" lines followed by the text
     const content = [...pending.map((a) => "📄 " + a.name), t].filter(Boolean).join("\n");
     const userMsg: Message = { role: "user", content, attachments: pending, createdAt: Date.now(), model: effectiveModel };
@@ -750,6 +780,13 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
     setMessages(next);
     persist(next);
     setText(""); setPending([]);
+    if (reminder.kind === "ready") { void createReminder(next, reminder.reminder); return; }
+    if (reminder.kind === "clarify") {
+      const withAnswer = [...next, { role: "assistant" as const, content: reminder.message, createdAt: Date.now(), model: HERMES_MODEL }];
+      setMessages(withAnswer);
+      persist(withAnswer);
+      return;
+    }
     void respond(next, pending.map((a) => a.id));
   };
   const retry = (i: number) => {
