@@ -23,7 +23,9 @@ const PRESETS: { label: string; value: string }[] = [
 
 function describe(schedule: string): string {
   const p = PRESETS.find((x) => x.value === schedule);
-  return p ? p.label : schedule;
+  if (p) return p.label;
+  if (/^\d{4}-\d{2}-\d{2}T/.test(schedule) && Number.isFinite(Date.parse(schedule))) return `פעם אחת: ${when(schedule)}`;
+  return schedule;
 }
 const MORNING_PROMPT = `אתה הרמס, העוזר האישי של מיכאל. עליך לייצר תדריך בוקר תמציתי, חד ומעשי בעברית.
 
