@@ -433,7 +433,28 @@ function VideoPage() {
 
             {model && (
               <>
-                <Chips label="משך" options={model.supported_durations ?? []} value={duration} onChange={setDuration} fmt={(d) => `${d} שנ׳`} />
+                {!!model.supported_durations?.length && (
+                  <div className="mt-4">
+                    <label htmlFor="video-duration" className="mb-1.5 block text-sm text-muted-foreground">
+                      משך הסרטון
+                    </label>
+                    <select
+                      id="video-duration"
+                      value={duration ?? ""}
+                      onChange={(event) => {
+                        const next = Number(event.target.value);
+                        if (model.supported_durations?.includes(next)) setDuration(next);
+                      }}
+                      className="min-h-11 w-full rounded-lg border border-input bg-background px-3 text-base"
+                      dir="rtl"
+                    >
+                      {duration == null && <option value="" disabled>בחר משך</option>}
+                      {model.supported_durations.map((seconds) => (
+                        <option key={seconds} value={seconds}>{seconds} שניות</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <Chips label="יחס" options={model.supported_aspect_ratios ?? []} value={aspect} onChange={setAspect} />
                 <Chips label="רזולוציה" options={model.supported_resolutions ?? []} value={resolution} onChange={setResolution} />
 
