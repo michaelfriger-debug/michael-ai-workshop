@@ -1431,7 +1431,7 @@ function ActivityScreen({ onBack, onOpenBot }: { onBack: () => void; onOpenBot: 
 
 // A chart sent by the chart_levels tool: shown inline in the chat (tap to enlarge). Browser screenshots keep their small pill + browser panel.
 const isChartMsg = (t: string) => t.startsWith("גרף ") && !t.startsWith("גרף נכשל");
-function ChartCard({ t, img, at, who }: { t: string; img: string; at: number; who?: string }) {
+function ChartCard({ t, img, at, who }: { t: string; img: string; at: number; who?: string | undefined }) {
   const [big, setBig] = useState(false);
   const [head, ...rest] = t.split("\n");
   return (
