@@ -290,7 +290,7 @@ function VideoPage() {
     }
   };
 
-  const prepareExtension = async (source: SavedVideo) => {
+  const prepareExtension = async (source: SavedVideo, automatic = false) => {
     if (extensionLock.current || submitting) return;
     const target = model?.supported_frame_images?.includes("first_frame")
       ? model
@@ -312,10 +312,16 @@ function VideoPage() {
       if (bytes > MAX_IMAGE_BYTES) throw new Error("תמונת הפריים גדולה מ־5MB");
       setModelId(target.id);
       setImage({ name: "הפריים האחרון של הסרטון", dataUrl });
-      setPrompt("");
+      setPrompt(automatic ? [
+        "Continue naturally from the supplied starting frame, which is the final frame of the previous clip.",
+        source.prompt.trim() ? `Previous clip description (context only; do not restart or replay it): ${source.prompt.trim()}` : "",
+        "Show the next small, plausible moment in the same scene. Preserve the visible characters, clothing, objects, setting, lighting and visual style.",
+        "Start exactly from the supplied frame. Avoid a new establishing shot, sudden cuts, scene changes or introducing new characters. Keep movement smooth and physically plausible.",
+        "The original motion and audio are not supplied; do not assume an exact match to them. Do not add on-screen text.",
+      ].filter(Boolean).join("\n\n") : "");
       setShowPromptBuilder(false);
       setExtensionSource(source.id);
-      toast.success("הפריים נטען. כתוב מה יקרה בהמשך ובדוק את ההגדרות לפני יצירה");
+      toast.success(automatic ? "תיאור המשך אוטומטי הוכן. בדוק אותו ואת ההגדרות ולחץ על צור סרטון" : "הפריים נטען. כתוב מה יקרה בהמשך ובדוק את ההגדרות לפני יצירה");
       document.getElementById("video-prompt")?.focus();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "חילוץ הפריים האחרון נכשל");
@@ -492,6 +498,7 @@ function VideoPage() {
                       <video src={v.url} controls preload="metadata" className="mb-2 w-full rounded-lg bg-black" />
                     )}
                     {isUsable(v) && (
+                      <div className="mb-2 flex flex-wrap gap-2">
                       <button
                         type="button"
                         disabled={preparingExtension !== null || submitting || loadingModels}
@@ -501,7 +508,17 @@ function VideoPage() {
                         {preparingExtension === v.id && <Loader2 className="size-4 animate-spin" />}
                         {preparingExtension === v.id ? "מחלץ פריים אחרון…" : "המשך מהפריים האחרון"}
                       </button>
-                    )}                    <div className="flex items-start gap-2">
+                      <button
+                        type="button"
+                        disabled={preparingExtension !== null || submitting || loadingModels}
+                        onClick={() => { void prepareExtension(v, true); }}
+                        className="mb-2 min-h-11 rounded-lg border border-border px-3 text-sm hover:bg-accent disabled:opacity-50"
+                      >
+                        המשך אוטומטי
+                      </button>
+                      </div>
+                    )} 
+                    <div className="flex items-start gap-2">
                       {isUsable(v) && (
                         <label className="grid size-11 shrink-0 cursor-pointer place-items-center" title="הוסף לרצף">
                           <input type="checkbox" checked={picked.includes(v.id)} onChange={() => togglePick(v.id)} aria-label="הוסף לרצף" className="size-5 accent-primary" />
