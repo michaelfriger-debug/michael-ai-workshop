@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { AlertTriangle, ChevronDown, Loader2, ShieldAlert, X } from "lucide-react";
+import { ChevronDown, Loader2, ShieldAlert, X } from "lucide-react";
 import {
   applyIntervene, chatTeamBot, decideTeamApproval, getRunReport, getSupervision, getTeamApprovals, getTeamRuns, getTeamUsage, patchTeamBot, requestIntervene,
   type TApproval, type TBot, type TReport, type TRunPause, type TSupervision, type TUsage,
@@ -44,7 +44,7 @@ export function usePoll<T>(fn: () => Promise<T>, ms: number, key: string): { dat
   return { data, error, reload: () => void load() };
 }
 
-function Chip({ children, cls }: { children: React.ReactNode; cls?: string | undefined }) {
+function Chip({ children, cls }: { children: ReactNode; cls?: string | undefined }) {
   return <span className={cn("rounded-full bg-muted px-2 py-0.5 text-[11px]", cls)}>{children}</span>;
 }
 
@@ -191,9 +191,9 @@ function Alerts({ gid, runId, onCount, onChanged }: { gid: string; runId: string
   const sv = usePoll<TSupervision>(() => getSupervision(gid, runId), 5000, `asv:${gid}:${runId}`);
   const [busyId, setBusyId] = useState("");
   const items: TApproval[] = ap.data?.items ?? [];
-  const pending = items.filter((x) => x.state === "pending");
-  const stopReady = items.filter((x) => x.tool === "stop_worker" && x.state === "approved");
-  const paused: TRunPause[] = (rn.data?.items ?? []).filter((x) => x.status === "paused");
+  const pending = items.filter((x) => String(x.state) === "pending");
+  const stopReady = items.filter((x) => String(x.tool) === "stop_worker" && String(x.state) === "approved");
+  const paused: TRunPause[] = (rn.data?.items ?? []).filter((x) => String(x.status) === "paused");
   const derived: Alert[] = [];
   (sv.data?.tasks ?? []).forEach((t) => {
     if (t.failureClass) derived.push({ key: `f${t.id}`, level: "high", title: `${t.bot}: ${FAIL_HE[t.failureClass] ?? t.failureClass}`, body: t.title });
@@ -233,7 +233,7 @@ function Alerts({ gid, runId, onCount, onChanged }: { gid: string; runId: string
       ))}
       {derived.map((a) => (
         <div key={a.key} className={cn("rounded-xl border p-3 text-sm", a.level === "high" ? "border-destructive/50 bg-destructive/10" : "border-amber-500/50 bg-amber-500/10")}>
-          <div className="flex items-start gap-2"><AlertTriangle className="mt-0.5 size-4 shrink-0" /><div className="min-w-0"><div className="font-medium">{a.title}</div><p dir="auto" className="break-words text-xs text-muted-foreground">{a.body}</p></div></div>
+          <div className="flex items-start gap-2"><ShieldAlert className="mt-0.5 size-4 shrink-0" /><div className="min-w-0"><div className="font-medium">{a.title}</div><p dir="auto" className="break-words text-xs text-muted-foreground">{a.body}</p></div></div>
         </div>
       ))}
     </div>
