@@ -5,9 +5,11 @@ import { AlertCircle, Check, Clapperboard, Download, ImagePlus, Loader2, Music, 
 import { PageHeader } from "@/components/app/PageHeader";
 import { SequenceBuilder, type SeqClip } from "@/components/app/SequenceBuilder";
 import {
-  createVideo, getVideo, getVideoLastFrame, getVideoMerge, getVideoModels, planStoryNarration, planStoryScenes, startStoryRender,
+  createVideo, getVideo, getVideoLastFrame, getVideoMerge, getVideoModels, planStoryNarration, startStoryRender,
   STORY_VOICES, uploadStoryMusic, videoMergeFileUrl, videoPricePerSecond, type VideoModel,
 } from "@/lib/api";
+import { STYLE_PRESETS, autoSceneCount, composeScenePrompt, createStoryboard } from "@/lib/storyboard";
+import { generateImage, videoJobUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/story")({
@@ -21,15 +23,19 @@ export const Route = createFileRoute("/story")({
 });
 
 // ---------- Types + storage (this browser only) ----------
-const STORE_KEY = "michael-ai-story-v1";
+const STORE_KEY = "michael-ai-stories";
 type SceneStatus = "idle" | "generating" | "review" | "approved" | "failed";
 type Scene = {
   id: string; prompt: string; status: SceneStatus;
+  camera?: string; duration?: number; firstFrame?: string; imageError?: string; estimate?: number;
   jobId?: string | undefined; url?: string | undefined; expiresAt?: number | undefined;
   cost?: number | undefined; error?: string | undefined; startedAt?: number | undefined;
   narration?: string | undefined;
 };
 type Story = {
+  imageSpent: number; imageCostUnknown: boolean;
+  sequenceIds: string[];
+  title: string; globalStyle: string; styleId: string; autoCount: boolean; imageModel: string;
   text: string; count: number; modelId: string;
   duration: number | null; aspect: string | null; resolution: string | null;
   audio: boolean; continuity: boolean; mode: "auto" | "step"; cap: string;
@@ -38,16 +44,23 @@ type Story = {
   narrate: boolean; subs: boolean; voice: string; musicId: string; musicName: string; musicVol: number; clipVol: number;
 };
 const EMPTY: Story = {
+  imageSpent: 0, imageCostUnknown: false,
+  sequenceIds: [],
+  title: "", globalStyle: STYLE_PRESETS[0].anchor, styleId: "real", autoCount: true, imageModel: "",
   text: "", count: 4, modelId: "", duration: null, aspect: null, resolution: null,
   audio: false, continuity: true, mode: "step", cap: "", scenes: [], phase: "idle", extraSpent: 0, startImage: "", endImage: "", charImage: "",
   narrate: true, subs: true, voice: "he-IL-AvriNeural", musicId: "", musicName: "", musicVol: 30, clipVol: 40,
 };
 function load(): Story {
   try {
-    const v = JSON.parse(localStorage.getItem(STORE_KEY) || "null") as Story | null;
+    const v = JSON.parse(localStorage.getItem(STORE_KEY) || localStorage.getItem("michael-ai-story-v1") || "null") as Story | null;
     if (!v || !Array.isArray(v.scenes)) return EMPTY;
     // never resume spending by itself after a reload
-    return { ...EMPTY, ...v, phase: v.phase === "running" ? "paused" : v.phase };
+    return { ...EMPTY, ...v, phase: v.phase === "running" ? "paused" : v.phase,
+      scenes: v.scenes.map((scene) => scene.status === "generating" && !scene.jobId
+        ? { ...scene, status: "failed" as const, error: "הבקשה נקטעה לפני שמירת מזהה. בדוק אצל הספק לפני ניסיון נוסף כדי למנוע חיוב כפול." }
+        : scene),
+    };
   } catch { return EMPTY; }
 }
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
@@ -101,25 +114,38 @@ function StoryPage() {
   const stRef = useRef<Story>(EMPTY);
   const framesRef = useRef<Record<string, string>>({});
   const startingRef = useRef(false);
+  const mounted = useRef(true);
+  const [storageError, setStorageError] = useState(false);
+  const [makingImages, setMakingImages] = useState(false);
+  const imageLock = useRef(false);
+  const dragScene = useRef<string | null>(null);
+  const planningLock = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
-  useEffect(() => { const s = load(); stRef.current = s; setSt(s); setLoaded(true); }, []);
+  useEffect(() => { const s = load(); stRef.current = s; setSt(s); setSeqOrder(s.sequenceIds); setLoaded(true); }, []);
   useEffect(() => {
     stRef.current = st;
     if (!loaded) return;
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(st)); } catch { /* storage full */ }
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(st)); setStorageError(false); } catch { setStorageError(true); }
   }, [st, loaded]);
 
-  const patch = (p: Partial<Story>) => setSt((s) => ({ ...s, ...p }));
+  const patch = (p: Partial<Story>) => {
+    if (!mounted.current) return;
+    const next = { ...stRef.current, ...p }; stRef.current = next; setSt(next);
+  };
   const patchScene = (id: string, p: Partial<Scene>) =>
-    setSt((s) => ({ ...s, scenes: s.scenes.map((x) => (x.id === id ? { ...x, ...p } : x)) }));
+    patch({ scenes: stRef.current.scenes.map((x) => x.id === id ? { ...x, ...p } : x) });
+
+  useEffect(() => { if (loaded) patch({ sequenceIds: seqOrder }); /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, [seqOrder, loaded]);
 
   // ---------- Models ----------
   const pickModel = (m: VideoModel, keep?: Story) => {
     const base = keep ?? stRef.current;
     patch({
       modelId: m.id,
-      duration: m.supported_durations?.[0] ?? null,
-      aspect: m.supported_aspect_ratios?.[0] ?? null,
+      duration: m.supported_durations?.includes(5) ? 5 : m.supported_durations?.[0] ?? null,
+      aspect: m.supported_aspect_ratios?.includes("16:9") ? "16:9" : m.supported_aspect_ratios?.includes("9:16") ? "9:16" : null,
       resolution: m.supported_resolutions?.[0] ?? null,
       audio: false,
       continuity: base.continuity && !!m.supported_frame_images?.includes("first_frame"),
@@ -142,7 +168,7 @@ function StoryPage() {
   const canLast = !!model?.supported_frame_images?.includes("last_frame");
   const pps = model ? videoPricePerSecond(model, st.resolution ?? undefined, st.audio) : null;
   const perScene = pps != null && st.duration ? pps * st.duration : null;
-  const spent = st.extraSpent + st.scenes.reduce((s, x) => s + (x.cost ?? 0), 0);
+  const spent = st.extraSpent + st.imageSpent + st.scenes.reduce((s, x) => s + (x.cost ?? 0), 0);
   const left = st.scenes.filter((x) => x.status === "idle" || x.status === "generating").length;
   const capNum = Number(st.cap) > 0 ? Number(st.cap) : null;
   const started = st.scenes.some((x) => x.status !== "idle");
@@ -150,123 +176,155 @@ function StoryPage() {
 
   // ---------- Plan the story into scenes ----------
   const plan = async () => {
+    if (planningLock.current || makingImages || st.phase === "running" || st.scenes.some((x) => x.status === "generating")) return;
     const text = st.text.trim();
     if (!text) { toast.error("כתוב סיפור קודם"); return; }
-    if (started && !window.confirm("לפרק מחדש? הסצנות הקיימות יוחלפו (סרטונים שכבר נוצרו יישארו בדף הסרטונים).")) return;
+    if (started && !window.confirm("לפרק מחדש? הסצנות הקיימות יוחלפו. הורד סרטונים שתרצה לשמור לפני המשך.")) return;
+    planningLock.current = true;
     setPlanning(true);
     try {
-      const prompts = await planStoryScenes(text, Math.max(2, Math.min(12, st.count)), st.duration, { start: !!st.startImage, end: !!st.endImage, char: !!st.charImage });
+      const count = st.autoCount ? autoSceneCount(text) : Math.max(3, Math.min(8, st.count));
+      const board = await createStoryboard(text, st.globalStyle, count, st.duration ?? 5);
+      if (!mounted.current) return;
       framesRef.current = {};
-      const fresh = prompts.map((p) => ({ id: uid(), prompt: p, status: "idle" as const }));
-      patch({ scenes: fresh, phase: "idle", extraSpent: 0 });
-      toast.success(`הסיפור פורק ל־${prompts.length} סצנות. אפשר לערוך כל פרומפט.`);
-      try {
-        const nar = await planStoryNarration(text, prompts, st.duration);
-        setSt((s) => ({ ...s, scenes: s.scenes.map((x) => { const k = fresh.findIndex((f) => f.id === x.id); return k >= 0 ? { ...x, narration: nar[k] ?? "" } : x; }) }));
-      } catch { toast("הסצנות מוכנות, אבל לא הצלחתי להציע קריינות. אפשר לכתוב ידנית."); }
+      patch({ title: board.title, globalStyle: board.global_style, scenes: board.scenes.map((scene) => ({
+        id: uid(), prompt: scene.visual_prompt, narration: scene.narration, camera: scene.camera_motion,
+        duration: scene.duration, status: "idle" as const,
+      })), phase: "idle", extraSpent: 0, imageSpent: 0, imageCostUnknown: false });
+      setSeqOrder([]);
+      toast.success("הסטוריבורד מוכן לעריכה וליצירת תמונות פתיחה");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "הפירוק נכשל");
     } finally {
-      setPlanning(false);
+      planningLock.current = false;
+      if (mounted.current) setPlanning(false);
     }
   };
 
-  // ---------- Runner: starts the next scene when nothing is busy ----------
+  // A slot is reserved before POST and held until a terminal job status.
   useEffect(() => {
-    if (st.phase !== "running" || startingRef.current || !model) return;
-    if (st.scenes.some((x) => x.status === "generating" || x.status === "review" || x.status === "failed")) return;
-    const i = st.scenes.findIndex((x) => x.status === "idle");
-    if (i < 0) { patch({ phase: "idle" }); return; }
-    const cap = Number(st.cap) > 0 ? Number(st.cap) : null;
-    if (cap != null && perScene != null && spent + perScene > cap) {
-      patch({ phase: "paused" });
-      toast(`הגעת לתקרת העלות (${usd(cap)}). הסוכן נעצר.`);
-      return;
-    }
-    const sc = st.scenes[i]!;
-    const prev = i > 0 ? st.scenes[i - 1] : undefined;
-    const isLast = i === st.scenes.length - 1;
-    startingRef.current = true;
-    void (async () => {
-      try {
-        let frame: string | undefined;
-        if (i === 0 && st.startImage && canFrame) frame = st.startImage;
-        else if (st.continuity && !st.charImage && canFrame && prev) {
-          frame = framesRef.current[prev.id];
-          if (!frame && prev.jobId) {
-            try { frame = await getVideoLastFrame(prev.jobId); framesRef.current[prev.id] = frame; }
-            catch { toast("לא הצלחתי לשמור המשכיות, ממשיך בלי פריים קודם"); }
-          }
-        }
-        const job = await createVideo({
-          model: model.id,
-          prompt: sc.prompt,
-          ...(st.duration ? { duration: st.duration } : {}),
-          ...(st.aspect ? { aspect_ratio: st.aspect } : {}),
-          ...(st.resolution ? { resolution: st.resolution } : {}),
-          ...(model.generate_audio ? { generate_audio: st.audio } : {}),
-          ...((frame || (isLast && st.endImage && canLast))
-            ? { frame_images: [
-                ...(frame ? [{ type: "image_url" as const, image_url: { url: frame }, frame_type: "first_frame" as const }] : []),
-                ...(isLast && st.endImage && canLast ? [{ type: "image_url" as const, image_url: { url: st.endImage }, frame_type: "last_frame" as const }] : []),
-              ] }
-            : {}),
-          // a character reference only works without frame images (the API ignores references when frames are sent)
-          ...(st.charImage && !frame && !(isLast && st.endImage && canLast)
-            ? { input_references: [{ type: "image_url" as const, image_url: { url: st.charImage } }] }
-            : {}),
-        });
-        patchScene(sc.id, { status: "generating", jobId: job.id, startedAt: Date.now(), error: undefined, url: undefined, cost: undefined });
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : "יצירת הסצנה נכשלה";
-        patchScene(sc.id, { status: "failed", error: msg });
-        patch({ phase: "paused" });
-        toast.error(msg);
-      } finally {
-        startingRef.current = false;
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st, model]);
-
-  // ---------- Poll running scenes every 6s ----------
-  useEffect(() => {
+    if (!loaded) return;
     let stopped = false;
-    const tick = async () => {
-      for (const sc of stRef.current.scenes.filter((x) => x.status === "generating" && x.jobId)) {
-        if (stopped) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const cycle = async () => {
+      if (stopped) return;
+      for (const scene of stRef.current.scenes.filter((x) => x.status === "generating" && x.jobId)) {
         try {
-          const j = await getVideo(sc.jobId!);
-          if (j.status === "completed") {
-            const mode = stRef.current.mode;
-            patchScene(sc.id, {
-              status: mode === "auto" ? "approved" : "review",
-              url: j.urls?.[0], expiresAt: j.expires_at, cost: j.usage?.cost ?? undefined,
-            });
-            if (mode === "step") toast.success("הסצנה מוכנה. בוא נראה אותה 🎬");
-            // grab the last frame early so the next scene can start right away
-            const cur = stRef.current;
-            const idx = cur.scenes.findIndex((x) => x.id === sc.id);
-            if (cur.continuity && !cur.charImage && idx >= 0 && idx < cur.scenes.length - 1 && !framesRef.current[sc.id]) {
-              getVideoLastFrame(sc.jobId!).then((f) => { framesRef.current[sc.id] = f; }).catch(() => { /* retried on demand */ });
-            }
-          } else if (j.status === "failed" || j.status === "cancelled" || j.status === "expired") {
-            patchScene(sc.id, { status: "failed", error: j.error || "הסצנה נכשלה" });
-            patch({ phase: "paused" });
-            toast.error(`הסצנה נכשלה${j.error ? `: ${j.error}` : ""}`);
+          const job = await getVideo(scene.jobId!);
+          if (stopped) return;
+          if (job.status === "completed") {
+            const url = videoJobUrl(job);
+            patchScene(scene.id, url ? { status: stRef.current.mode === "auto" ? "approved" : "review", url, expiresAt: job.expires_at, cost: job.usage?.cost ?? undefined }
+              : { status: "failed", error: "הבקשה הושלמה ללא קישור לסרטון" });
+          } else if (["failed", "cancelled", "expired"].includes(job.status)) {
+            patchScene(scene.id, { status: "failed", error: job.error || "יצירת הסצנה נכשלה" });
           }
-        } catch { /* try again next tick */ }
+        } catch { /* GET only: retry later; never resubmit a video automatically. */ }
       }
+      if (stRef.current.phase === "running" && !startingRef.current) {
+        const current = stRef.current;
+        const selected = models.find((m) => m.id === current.modelId);
+        if (selected) {
+          const limit = current.mode === "step" || (current.continuity && !current.charImage) ? 1 : 2;
+          let slots = limit - current.scenes.filter((x) => x.status === "generating").length;
+          if (current.scenes.some((x) => x.status === "review")) slots = 0;
+          for (const scene of current.scenes.filter((x) => x.status === "idle")) {
+            if (stopped || slots <= 0 || stRef.current.phase !== "running") break;
+            const state = stRef.current;
+            const index = state.scenes.findIndex((x) => x.id === scene.id);
+            const prev = state.scenes[index - 1];
+            if (state.continuity && !state.charImage && prev && prev.status !== "approved") {
+              if (prev.status === "failed") patch({ phase: "paused" });
+              break;
+            }
+            const price = videoPricePerSecond(selected, state.resolution ?? undefined, state.audio);
+            const estimate = price == null || !state.duration ? null : price * state.duration;
+            const cap = Number(state.cap) > 0 ? Number(state.cap) : null;
+            const reserved = state.extraSpent + state.scenes.reduce((sum, x) => sum + (x.cost ?? x.estimate ?? 0), 0);
+            if (cap != null && (estimate == null || reserved + estimate > cap)) {
+              patch({ phase: "paused" }); toast.error("נעצר: המחיר לא ידוע או שהבקשה חורגת מהתקציב המשוער"); break;
+            }
+            startingRef.current = true;
+            patchScene(scene.id, { status: "generating", jobId: undefined, error: undefined, startedAt: Date.now(), estimate: estimate ?? undefined });
+            slots--;
+            try {
+              let frame = scene.firstFrame || (index === 0 ? state.startImage : "");
+              if (state.continuity && !state.charImage && prev?.jobId) {
+                frame = framesRef.current[prev.id] || await getVideoLastFrame(prev.jobId);
+                framesRef.current[prev.id] = frame;
+              }
+              if (stopped) return;
+              if (stRef.current.phase !== "running") { patchScene(scene.id, { status: "idle", estimate: undefined }); break; }
+              const last = index === state.scenes.length - 1;
+              const firstOK = !!selected.supported_frame_images?.includes("first_frame");
+              const lastOK = !!selected.supported_frame_images?.includes("last_frame");
+              const frames = [
+                ...(frame && firstOK ? [{ type: "image_url" as const, image_url: { url: frame }, frame_type: "first_frame" as const }] : []),
+                ...(last && state.endImage && lastOK ? [{ type: "image_url" as const, image_url: { url: state.endImage }, frame_type: "last_frame" as const }] : []),
+              ];
+              const job = await createVideo({ model: selected.id,
+                prompt: composeScenePrompt(state.globalStyle, scene.prompt, scene.camera || "Static"),
+                ...(state.duration ? { duration: state.duration } : {}),
+                ...(state.aspect ? { aspect_ratio: state.aspect } : {}),
+                ...(state.resolution ? { resolution: state.resolution } : {}),
+                ...(selected.generate_audio ? { generate_audio: state.audio } : {}),
+                ...(frames.length ? { frame_images: frames } : {}),
+                ...(state.charImage && !frames.length ? { input_references: [{ type: "image_url" as const, image_url: { url: state.charImage } }] } : {}),
+              });
+              if (stopped) return;
+              const url = videoJobUrl(job);
+              patchScene(scene.id, { jobId: job.id, status: job.status === "completed" && url ? (state.mode === "auto" ? "approved" : "review") : ["failed", "expired", "cancelled"].includes(job.status) || job.status === "completed" ? "failed" : "generating", url, expiresAt: job.expires_at, cost: job.usage?.cost ?? undefined, error: job.error });
+            } catch (error) {
+              if (!stopped) patchScene(scene.id, { status: "failed", error: (error instanceof Error ? error.message : "יצירה נכשלה") + " — לפני ניסיון נוסף בדוק אם הבקשה נקלטה אצל הספק." });
+            } finally { startingRef.current = false; }
+          }
+          if (!stRef.current.scenes.some((x) => x.status === "idle" || x.status === "generating")) patch({ phase: "idle" });
+        }
+      }
+      if (!stopped) timer = setTimeout(() => { void cycle(); }, 6000);
     };
-    void tick();
-    const t = setInterval(() => { void tick(); }, 6000);
-    return () => { stopped = true; clearInterval(t); };
+    void cycle();
+    return () => { stopped = true; clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loaded, models]);
+
+  const makeImages = async () => {
+    if (imageLock.current || planningLock.current || stRef.current.phase === "running") return;
+    if (!st.imageModel.trim()) { toast.error("הזן מזהה מודל תמונות נתמך של הספק"); return; }
+    const pending = st.scenes.filter((x) => !x.firstFrame && x.status === "idle");
+    if (!pending.length || !window.confirm("ליצור " + pending.length + " תמונות? זהו חיוב נפרד מתקרת הווידאו, והמחיר אינו זמין כאן.")) return;
+    imageLock.current = true; setMakingImages(true);
+    const snapshot = stRef.current;
+    try {
+      for (const scene of pending) {
+        if (!mounted.current) break;
+        try {
+          const result = await generateImage({ model: snapshot.imageModel.trim(), prompt: composeScenePrompt(snapshot.globalStyle, scene.prompt, "Static"), ...(snapshot.aspect ? { aspect_ratio: snapshot.aspect } : {}) });
+          if (!mounted.current) break;
+          patch({ imageSpent: stRef.current.imageSpent + (result.cost ?? 0), imageCostUnknown: stRef.current.imageCostUnknown || result.cost == null });
+          if (!result.images[0]) throw new Error("לא התקבלה תמונה");
+          const response = await fetch(result.images[0]);
+          if (!response.ok) throw new Error("לא ניתן לשמור את התמונה. ייתכן שהספק דורש הרשאת CORS");
+          const blob = await response.blob();
+          if (!blob.type.startsWith("image/")) throw new Error("הספק לא החזיר קובץ תמונה");
+          const firstFrame = await shrinkImage(new File([blob], "scene-image", { type: blob.type }));
+          patchScene(scene.id, { firstFrame, imageError: undefined });
+        } catch (error) { patchScene(scene.id, { imageError: error instanceof Error ? error.message : "יצירת התמונה נכשלה" }); }
+      }
+    } finally { imageLock.current = false; if (mounted.current) setMakingImages(false); }
+  };
+
+  const reorderScene = (id: string, to: number) => {
+    if (stRef.current.phase === "running" || stRef.current.scenes.some((x) => x.status !== "idle") || makingImages) return;
+    const next = [...stRef.current.scenes]; const from = next.findIndex((x) => x.id === id);
+    if (from < 0 || to < 0 || to >= next.length) return;
+    const item = next.splice(from, 1)[0]!; next.splice(to, 0, item); patch({ scenes: next });
+  };
 
   // ---------- Actions ----------
   const start = () => {
-    if (!model) return;
+    if (!model || planning || makingImages) return;
+    if (st.scenes.some((x) => x.firstFrame) && !canFrame) { toast.error("בחר מודל שתומך בתמונת פתיחה"); return; }
     const n = st.scenes.filter((x) => x.status === "idle").length;
     const est = perScene != null ? usd(perScene * (st.mode === "auto" ? n : 1)) : "לא ידועה";
     const msg = st.mode === "auto"
@@ -279,12 +337,12 @@ function StoryPage() {
   const regenerate = (sc: Scene) => {
     if (!window.confirm(`לייצר את הסצנה מחדש?${perScene != null ? `\nעלות משוערת: ${usd(perScene)}` : ""}`)) return;
     setSt((s) => ({
-      ...s, phase: "running", extraSpent: s.extraSpent + (sc.cost ?? 0),
-      scenes: s.scenes.map((x) => (x.id === sc.id ? { ...x, status: "idle" as const, jobId: undefined, url: undefined, cost: undefined, error: undefined } : x)),
+      ...s, phase: "running", extraSpent: s.extraSpent + (sc.cost ?? sc.estimate ?? 0),
+      scenes: s.scenes.map((x) => (x.id === sc.id ? { ...x, status: "idle" as const, jobId: undefined, url: undefined, cost: undefined, estimate: undefined, error: undefined } : x)),
     }));
     delete framesRef.current[sc.id];
   };
-  const retry = (id: string) => { patchScene(id, { status: "idle", error: undefined }); patch({ phase: "running" }); };
+  const retry = (id: string) => { if (!window.confirm("לנסות שוב? ייתכן חיוב נוסף. בדוק קודם שהבקשה הקודמת לא נקלטה אצל הספק.")) return; const previous = stRef.current.scenes.find((x) => x.id === id); patch({ extraSpent: stRef.current.extraSpent + (previous?.cost ?? previous?.estimate ?? 0) }); patchScene(id, { status: "idle", error: undefined, jobId: undefined, cost: undefined, estimate: undefined }); patch({ phase: "running" }); };
   const setMode = (mode: "auto" | "step") => {
     patch({ mode });
     // switching to auto while a clip waits for review = approve it and carry on
@@ -293,27 +351,29 @@ function StoryPage() {
       if (rv) approve(rv.id);
     }
   };
-  const removeScene = (id: string) => setSt((s) => ({ ...s, scenes: s.scenes.filter((x) => x.id !== id) }));
-  const addScene = () => setSt((s) => ({ ...s, scenes: [...s.scenes, { id: uid(), prompt: "", status: "idle" as const }] }));
+  const removeScene = (id: string) => patch({ scenes: stRef.current.scenes.filter((x) => x.id !== id) });
+  const addScene = () => patch({ scenes: [...stRef.current.scenes, { id: uid(), prompt: "", status: "idle" as const }] });
   const reset = () => {
     if (!window.confirm("להתחיל מחדש? הסצנות וההתקדמות ימחקו (הסרטונים שנוצרו כבר חויבו).")) return;
     framesRef.current = {};
-    setSt({ ...EMPTY, modelId: st.modelId, duration: st.duration, aspect: st.aspect, resolution: st.resolution, mode: st.mode, cap: st.cap });
+    setSeqOrder([]);
+    const fresh = { ...EMPTY, modelId: st.modelId, duration: st.duration, aspect: st.aspect, resolution: st.resolution, mode: st.mode, cap: st.cap }; stRef.current = fresh; setSt(fresh);
   };
 
   // ---------- Movie (sequence of approved clips) ----------
   const approvedIds = st.scenes.filter((x) => x.status === "approved" && x.jobId && x.url).map((x) => x.id);
   useEffect(() => {
+    if (!loaded) return;
     setSeqOrder((prev) => {
       const set = new Set(approvedIds);
       const kept = prev.filter((id) => set.has(id));
       return [...kept, ...approvedIds.filter((id) => !kept.includes(id))];
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [approvedIds.join("|")]);
+  }, [approvedIds.join("|"), loaded]);
   const seqClips: SeqClip[] = seqOrder.flatMap((id) => {
     const sc = st.scenes.find((x) => x.id === id);
-    return sc && sc.jobId && sc.url ? [{ id: sc.jobId, title: sc.prompt, url: sc.url, seconds: st.duration }] : [];
+    return sc && sc.jobId && sc.url ? [{ id: sc.jobId, title: sc.prompt, url: sc.url, seconds: st.duration ?? sc.duration ?? null, narration: sc.narration }] : [];
   });
   const moveClip = (i: number, dir: -1 | 1) => setSeqOrder((p) => {
     const j = i + dir;
@@ -328,8 +388,7 @@ function StoryPage() {
   const [render, setRender] = useState<Render>({ status: "idle" });
   const [uploading, setUploading] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
-  const aliveRef = useRef(true);
-  useEffect(() => () => { aliveRef.current = false; }, []);
+  const aliveRef = mounted;
   const STEP_TXT: Record<string, string> = {
     starting: "מתחיל…", downloading: "מוריד את הסצנות…", joining: "מחבר את הסצנות…", narrating: "מפיק קריינות…", mixing: "מערבב קריינות, מוזיקה וסאונד…",
   };
@@ -381,13 +440,27 @@ function StoryPage() {
   return (
     <>
       <PageHeader title="סיפור לסרט" />
-      <div className="flex-1 overflow-y-auto">
+      <div className="flex-1 overflow-y-auto" dir="rtl">
         <div className="mx-auto flex max-w-3xl flex-col gap-4 p-4 md:p-6">
 
+          {storageError && <div role="alert" className="rounded-lg border border-destructive p-3 text-sm">השמירה המקומית נכשלה, כנראה בגלל נפח התמונות. אל תרענן לפני ייצוא גיבוי. <button type="button" onClick={() => {
+            const url = URL.createObjectURL(new Blob([JSON.stringify(st)], { type: "application/json" }));
+            const a = document.createElement("a"); a.href = url; a.download = "story-backup.json"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }} className="underline">הורד גיבוי פרויקט</button></div>}
           {/* ---------- 1. Story ---------- */}
           <section className="rounded-xl border border-border bg-card p-4">
             <h2 className="flex items-center gap-2 text-lg font-semibold"><Clapperboard className="size-5" /> הסיפור</h2>
+            {st.title && <h3 className="mt-2 font-medium">{st.title}</h3>}
+            <label className="mt-3 block text-sm">סגנון אחיד
+              <select value={st.styleId} disabled={started || planning || makingImages} onChange={(e) => {
+                const preset = STYLE_PRESETS.find((x) => x.id === e.target.value); if (preset) patch({ styleId: preset.id, globalStyle: preset.anchor });
+              }} className="mt-1 min-h-11 w-full rounded-lg border bg-background px-3">
+                {STYLE_PRESETS.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+              </select>
+            </label>
+            <label className="mt-3 flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={st.autoCount} disabled={started || planning} onChange={(e) => patch({ autoCount: e.target.checked })} />מספר סצנות אוטומטי (3–8)</label>
             <textarea
+              disabled={planning || makingImages || running}
               value={st.text}
               onChange={(e) => patch({ text: e.target.value })}
               rows={3}
@@ -398,11 +471,11 @@ function StoryPage() {
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <label className="flex items-center gap-2 text-sm text-muted-foreground">
                 מספר סצנות
-                <input type="number" min={2} max={12} value={st.count} disabled={started}
-                  onChange={(e) => patch({ count: Math.max(2, Math.min(12, Number(e.target.value) || 2)) })}
+                <input type="number" min={3} max={8} value={st.count} disabled={started || st.autoCount || planning}
+                  onChange={(e) => patch({ count: Math.max(3, Math.min(8, Number(e.target.value) || 3)) })}
                   className="h-11 w-20 rounded-lg border border-input bg-background px-3 text-base outline-none disabled:opacity-50" />
               </label>
-              <button type="button" onClick={() => { void plan(); }} disabled={planning}
+              <button type="button" onClick={() => { void plan(); }} disabled={planning || makingImages || running || st.scenes.some((x) => x.status === "generating")}
                 className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-60">
                 {planning ? <Loader2 className="size-4 animate-spin" /> : <Wand2 className="size-4" />}
                 {st.scenes.length ? "פרק מחדש" : "פרק לסצנות"}
@@ -455,7 +528,7 @@ function StoryPage() {
             </select>
 
             <Chips label="אורך סצנה (שניות)" options={model?.supported_durations ?? []} value={st.duration} onChange={(v) => patch({ duration: v })} disabled={started} />
-            <Chips label="יחס מסך" options={model?.supported_aspect_ratios ?? []} value={st.aspect} onChange={(v) => patch({ aspect: v })} disabled={started} />
+            <Chips label="יחס מסך" options={(model?.supported_aspect_ratios ?? []).filter((x) => x === "16:9" || x === "9:16")} value={st.aspect} onChange={(v) => patch({ aspect: v })} disabled={started} />
             <Chips label="רזולוציה" options={model?.supported_resolutions ?? []} value={st.resolution} onChange={(v) => patch({ resolution: v })} disabled={started} />
 
             <div className="mt-3 flex flex-col gap-1">
@@ -519,9 +592,19 @@ function StoryPage() {
                 </span>
               </div>
 
+              <div className="mt-3 space-y-3">
+                <label className="block text-sm">מזהה מודל תמונות נתמך ב־OpenRouter
+                  <input dir="ltr" value={st.imageModel} disabled={makingImages || running} onChange={(e) => patch({ imageModel: e.target.value })} placeholder="מזהה מדויק מהספק" className="mt-1 min-h-11 w-full rounded-lg border bg-background px-3" />
+                </label>
+                <button type="button" disabled={makingImages || planning || running || !canFrame || st.scenes.some((x) => x.status === "generating")} onClick={() => { void makeImages(); }} className="min-h-11 rounded-lg border px-3 disabled:opacity-50">{makingImages ? "מייצר תמונות…" : "ייצר תמונות פתיחה חסרות"}</button>
+                <p className="text-xs text-muted-foreground">יצירת תמונות מחויבת בנפרד מתקרת הווידאו. מחיר תכנון וקריינות אינו כלול באומדן. המשכיות מפריים קודם מחייבת יצירה סדרתית וגוברת על תמונת הסצנה. לתמונות עצמאיות ועד שני סרטונים במקביל, כבה המשכיות ובחר מצב אוטומטי.</p>
+                {st.imageCostUnknown && <p className="text-xs text-muted-foreground">לחלק מהתמונות לא התקבל מחיר; הסכום המוצג חלקי.</p>}
+                <progress value={st.scenes.filter((x) => x.status === "approved" || x.status === "review").length} max={st.scenes.length} className="w-full" aria-label="התקדמות יצירת סרטונים" />
+                <p className="text-sm">{st.scenes.filter((x) => x.status === "approved" || x.status === "review").length} מתוך {st.scenes.length} מוכנות · {st.scenes.filter((x) => x.status === "failed").length} שגיאות</p>
+              </div>
               <div className="mt-3 flex flex-col gap-3">
                 {st.scenes.map((sc, i) => (
-                  <div key={sc.id} className={cn("rounded-lg border p-3", sc.status === "review" ? "border-2 border-primary" : "border-border", sc.status === "idle" && "border-dashed")}>
+                  <div key={sc.id} draggable={!started && !running && !makingImages} onDragStart={() => { dragScene.current = sc.id; }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); if (dragScene.current) reorderScene(dragScene.current, i); dragScene.current = null; }} className={cn("rounded-lg border p-3", sc.status === "review" ? "border-2 border-primary" : "border-border", sc.status === "idle" && "border-dashed")}>
                     <div className="flex items-center gap-2">
                       <span className={cn("grid size-6 shrink-0 place-items-center rounded-full text-xs",
                         sc.status === "approved" ? "bg-green-100 text-green-800" : sc.status === "failed" ? "bg-red-100 text-red-800" : "bg-accent")}>
@@ -532,14 +615,25 @@ function StoryPage() {
                         {STATUS_TXT[sc.status]}{sc.cost != null && <> · <bdi dir="ltr">{usd(sc.cost)}</bdi></>}
                       </span>
                       {sc.status === "idle" && (
-                        <button type="button" onClick={() => removeScene(sc.id)} aria-label="מחק סצנה" className="grid size-11 place-items-center rounded-lg text-muted-foreground hover:bg-accent"><Trash2 className="size-4" /></button>
+                        <button type="button" disabled={running || makingImages} onClick={() => removeScene(sc.id)} aria-label="מחק סצנה" className="grid size-11 place-items-center rounded-lg text-muted-foreground hover:bg-accent"><Trash2 className="size-4" /></button>
                       )}
                     </div>
 
+                    {!started && <div className="mt-2 flex gap-2">
+                      <button type="button" disabled={i === 0 || makingImages} onClick={() => reorderScene(sc.id, i - 1)} className="min-h-11 rounded-lg border px-3">הזז מעלה</button>
+                      <button type="button" disabled={i === st.scenes.length - 1 || makingImages} onClick={() => reorderScene(sc.id, i + 1)} className="min-h-11 rounded-lg border px-3">הזז מטה</button>
+                    </div>}
+                    {sc.firstFrame && <img src={sc.firstFrame} alt={"תמונת פתיחה לסצנה " + (i + 1)} className="mt-2 max-h-64 w-full rounded-lg object-contain" />}
+                    {sc.imageError && <p role="alert" className="text-sm text-destructive">{sc.imageError}</p>}
+                    <label className="mt-2 block text-sm">תנועת מצלמה
+                      <select value={sc.camera || "Static"} disabled={sc.status === "generating" || sc.status === "approved" || makingImages} onChange={(e) => patchScene(sc.id, { camera: e.target.value })} className="min-h-11 rounded-lg border bg-background px-3">
+                        {["Pan", "Zoom", "Dolly", "Static"].map((camera) => <option key={camera}>{camera}</option>)}
+                      </select>
+                    </label>
                     <textarea
                       value={sc.prompt}
-                      onChange={(e) => patchScene(sc.id, { prompt: e.target.value })}
-                      disabled={sc.status === "generating" || sc.status === "approved"}
+                      onChange={(e) => patchScene(sc.id, { prompt: e.target.value, firstFrame: undefined })}
+                      disabled={sc.status === "generating" || sc.status === "approved" || makingImages}
                       rows={2}
                       dir="ltr"
                       className="mt-2 w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none disabled:opacity-60"
@@ -567,13 +661,13 @@ function StoryPage() {
                         <button type="button" onClick={() => approve(sc.id)} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground">
                           <Check className="size-4" /> אשר והמשך
                         </button>
-                        <button type="button" onClick={() => regenerate(sc)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-4 text-sm hover:bg-accent">
+                        <button type="button" disabled={running || makingImages} onClick={() => regenerate(sc)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-4 text-sm hover:bg-accent">
                           <RefreshCw className="size-4" /> ייצר מחדש עם הפרומפט
                         </button>
                       </div>
                     )}
                     {sc.status === "failed" && (
-                      <button type="button" onClick={() => retry(sc.id)} className="mt-2 inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-4 text-sm hover:bg-accent">
+                      <button type="button" disabled={running || makingImages} onClick={() => retry(sc.id)} className="mt-2 inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-4 text-sm hover:bg-accent">
                         <RefreshCw className="size-4" /> נסה שוב
                       </button>
                     )}
@@ -583,12 +677,12 @@ function StoryPage() {
 
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 {!started && (
-                  <button type="button" onClick={addScene} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 text-sm hover:bg-accent">
+                  <button type="button" disabled={makingImages || st.scenes.length >= 8} onClick={addScene} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 text-sm hover:bg-accent">
                     <Plus className="size-4" /> הוסף סצנה
                   </button>
                 )}
                 {!allDone && !running && (
-                  <button type="button" onClick={start} disabled={!model || st.scenes.some((x) => !x.prompt.trim() && x.status === "idle")}
+                  <button type="button" onClick={start} disabled={makingImages || planning || !model || st.scenes.some((x) => !x.prompt.trim() && x.status === "idle")}
                     className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-60">
                     <Play className="size-4" /> {started ? "המשך" : "התחל"}
                   </button>
@@ -598,7 +692,7 @@ function StoryPage() {
                     <Pause className="size-4" /> עצור אחרי הסצנה הנוכחית
                   </button>
                 )}
-                <button type="button" onClick={reset} className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm text-muted-foreground hover:bg-accent">
+                <button type="button" onClick={reset} disabled={running || makingImages || planning || st.scenes.some((x) => x.status === "generating")} className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm text-muted-foreground hover:bg-accent">
                   התחל מחדש
                 </button>
               </div>
