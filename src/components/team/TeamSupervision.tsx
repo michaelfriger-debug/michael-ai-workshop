@@ -2,10 +2,51 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner";
 import { ChevronDown, Loader2, ShieldAlert, X } from "lucide-react";
 import {
-  applyIntervene, chatTeamBot, decideTeamApproval, getRunReport, getSupervision, getTeamApprovals, getTeamRuns, getTeamUsage, patchTeamBot, requestIntervene,
-  type TApproval, type TBot, type TReport, type TRunPause, type TSupervision, type TUsage,
+  chatTeamBot, decideTeamApproval, getTeamApprovals, getTeamRuns, getTeamUsage, patchTeamBot,
+  type TApproval, type TBot, type TRunPause, type TUsage,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
+
+// ---------- supervision API (self-contained: same-origin /api/team, read-only except the owner-approved stop) ----------
+export interface TSvTask {
+  id: string; parentId: string | null; botId: string; bot: string; title: string; status: string;
+  ageSec: number; idleSec: number; stuck: boolean;
+  actions: { executed: number; failed: number; uncertain: number; blocked: number; other: number };
+  costUsd: number; evidence: number; result: string; failureClass: string | null;
+}
+export interface TSvSuggestion { task?: string; bot?: string; kind: string; advice: string }
+export interface TSupervision {
+  version: number;
+  run: { id: string; gid: string | null; status: string; ended: boolean; waiting: boolean; goal: string; costUsd: number; startedAt: number; endedAt: number | null; error: string | null };
+  tasks: TSvTask[];
+  workers: { botId: string; bot: string; status: string; step: string | null; idleSec: number }[];
+  summary: Record<string, number | Record<string, number>>;
+  stuckAfterSec: number;
+  suggestions?: TSvSuggestion[];
+}
+export interface TReport {
+  version: number;
+  verdict: "verified" | "unverified" | "partial" | "uncertain" | "in_progress";
+  totals: { tasks: number; done: number; notCompleted: number; running: number; evidence: number; costUsd: number };
+  tasks: { id: string; bot: string; title: string; status: string; failureClass: string | null; claim: string; costUsd: number; evidenceCount: number; evidence: { kind: string; ref: string; note: string; sha: string; at: number }[] }[];
+  flags: { task?: string; bot?: string; flag: string; count?: number }[];
+}
+async function call<T>(url: string, body?: unknown): Promise<T> {
+  const init: RequestInit = body === undefined ? { credentials: "include" } : { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const r = await fetch(url, init);
+  let data: unknown = null;
+  try { data = await r.json(); } catch { /* empty body */ }
+  if (!r.ok) {
+    const m = data && typeof data === "object" && "error" in data ? String((data as { error: unknown }).error) : `HTTP ${r.status}`;
+    throw new Error(m);
+  }
+  return data as T;
+}
+const e1 = encodeURIComponent;
+const getSupervision = (gid: string, run: string) => call<TSupervision>(`/api/team/supervision/${e1(gid)}/${e1(run)}`);
+const getRunReport = (gid: string, run: string) => call<TReport>(`/api/team/report/${e1(gid)}/${e1(run)}`);
+const requestIntervene = (gid: string, run: string, task: string) => call<{ ok: boolean; approvalId?: string; existing?: boolean }>(`/api/team/intervene/${e1(gid)}/${e1(run)}`, { task });
+const applyIntervene = (gid: string, run: string, approval: string) => call<{ ok: boolean; applied: boolean; reason?: string }>(`/api/team/intervene/${e1(gid)}/${e1(run)}/apply`, { approval });
 
 const FAIL_HE: Record<string, string> = {
   shutdown: "אתחול שרת", budget: "חסימת תקציב", rate_limit: "מגבלת קצב אצל הספק", provider_error: "שגיאת ספק", context_exceeded: "חריגה מחלון ההקשר",
