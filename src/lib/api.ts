@@ -716,17 +716,26 @@ export interface ManagerJob {
   id: string; name: string; prompt: string; schedule: string; enabled: boolean; state: string;
   nextRunAt: string | null; lastRunAt: string | null; lastStatus: string | null; lastError: string | null;
 }
+const initialMockManagerJobs = (): ManagerJob[] => [
+  { id: "bce6f3de79db", name: "חדשות נדל״ן בפתח תקווה", prompt: "חפש חדשות נדל״ן…", schedule: "0 8 * * *", enabled: true, state: "scheduled", nextRunAt: new Date(Date.now() + 20 * 3600_000).toISOString(), lastRunAt: new Date(Date.now() - 4 * 3600_000).toISOString(), lastStatus: "ok", lastError: null },
+];
+let mockManagerJobs: ManagerJob[] | null = null;
 export async function getManagerJobs(): Promise<{ jobs: ManagerJob[] }> {
   if (isMockMode()) {
-    return mockDelay({ jobs: [
-      { id: "bce6f3de79db", name: "חדשות נדל״ן בפתח תקווה", prompt: "חפש חדשות נדל״ן…", schedule: "0 8 * * *", enabled: true, state: "scheduled", nextRunAt: new Date(Date.now() + 20 * 3600_000).toISOString(), lastRunAt: new Date(Date.now() - 4 * 3600_000).toISOString(), lastStatus: "ok", lastError: null },
-    ] }, 50);
+    mockManagerJobs ??= initialMockManagerJobs();
+    return mockDelay({ jobs: [...mockManagerJobs] }, 50);
   }
   return json("/api/manager/jobs", { cache: "no-store" }, { retries: 0 });
 }
 /** deliver: "local" = result goes to the in-app notifications, "telegram" = Telegram. */
 export async function createManagerJob(b: { name: string; schedule: string; prompt: string; deliver?: string }): Promise<void> {
-  if (isMockMode()) return;
+  if (isMockMode()) {
+    mockManagerJobs ??= initialMockManagerJobs();
+    const parsed = Date.parse(b.schedule);
+    mockManagerJobs.unshift({ id: crypto.randomUUID(), name: b.name, prompt: b.prompt, schedule: b.schedule, enabled: true, state: "scheduled", nextRunAt: Number.isFinite(parsed) ? new Date(parsed).toISOString() : null, lastRunAt: null, lastStatus: null, lastError: null });
+    await mockDelay(undefined, 100);
+    return;
+  }
   await request("/api/mgr-create", postJson(b));
 }
 export async function editManagerJob(id: string, b: { name?: string; schedule?: string; prompt?: string; deliver?: string }): Promise<void> {
