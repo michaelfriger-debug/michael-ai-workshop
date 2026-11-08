@@ -61,6 +61,18 @@ const elapsed = (from: number, now: number) => {
 const minPrice = (m: VideoModel) => videoPricePerSecond(m);
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
+const PROMPT_FIELDS = [
+  { key: "subject", label: "נושא", placeholder: "למשל: רחפן מעל חוף תל אביב" },
+  { key: "action", label: "פעולה", placeholder: "למשל: טס קדימה לאורך קו החוף" },
+  { key: "environment", label: "סביבה", placeholder: "למשל: ים רגוע בשעת שקיעה" },
+  { key: "style", label: "סגנון חזותי", placeholder: "למשל: צילום קולנועי מציאותי" },
+  { key: "lighting", label: "תאורה", placeholder: "למשל: אור זהוב ורך" },
+  { key: "camera", label: "תנועת מצלמה", placeholder: "למשל: תנועה איטית ויציבה" },
+] as const;
+
+type PromptField = (typeof PROMPT_FIELDS)[number]["key"];
+type PromptParts = Record<PromptField, string>;
+
 function jobToSaved(j: VideoJob): Partial<SavedVideo> {
   return {
     status: j.status,
@@ -103,6 +115,28 @@ function VideoPage() {
   const [loadingModels, setLoadingModels] = useState(true);
   const [modelId, setModelId] = useState("");
   const [prompt, setPrompt] = useState("");
+
+  const [showPromptBuilder, setShowPromptBuilder] = useState(false);
+  const [promptParts, setPromptParts] = useState<PromptParts>({
+    subject: "", action: "", environment: "", style: "", lighting: "", camera: "",
+  });
+
+  const buildPrompt = () => {
+    const text = PROMPT_FIELDS
+      .map(({ key, label }) => {
+        const value = promptParts[key].trim();
+        return value ? `${label}: ${value}` : "";
+      })
+      .filter(Boolean)
+      .join(". ");
+    if (!text) {
+      toast.error("מלא לפחות שדה אחד לבניית התיאור");
+      return;
+    }
+    if (prompt.trim() && !window.confirm("להחליף את התיאור הקיים בתיאור מהשדות?")) return;
+    setPrompt(text);
+    toast.success("התיאור הורכב — אפשר לערוך אותו לפני היצירה");
+  };
   const [duration, setDuration] = useState<number | null>(null);
   const [aspect, setAspect] = useState<string | null>(null);
   const [resolution, setResolution] = useState<string | null>(null);
@@ -265,6 +299,54 @@ function VideoPage() {
           {/* ---------- New video ---------- */}
           <section className="h-fit rounded-xl border border-border bg-card p-4">
             <h2 className="flex items-center gap-2 text-lg font-semibold"><Clapperboard className="size-5" /> סרטון חדש</h2>
+
+            <div className="mt-4" dir="rtl">
+              <button
+                type="button"
+                aria-expanded={showPromptBuilder}
+                aria-controls="video-prompt-builder"
+                onClick={() => setShowPromptBuilder((value) => !value)}
+                className="min-h-11 rounded-lg border border-border px-3 text-sm hover:bg-accent"
+              >
+                {showPromptBuilder ? "סגור בניית תיאור" : "בנה תיאור בעזרת שדות"}
+              </button>
+              <div id="video-prompt-builder" hidden={!showPromptBuilder}>
+                <div className="mt-3 rounded-lg border border-border bg-muted/30 p-3">
+                  <p className="mb-3 text-sm text-muted-foreground">
+                    מלא את השדות הרצויים. אפשר להשאיר שדות ריקים.
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {PROMPT_FIELDS.map(({ key, label, placeholder }) => (
+                      <div key={key}>
+                        <label htmlFor={`video-part-${key}`} className="mb-1 block text-sm">
+                          {label}
+                        </label>
+                        <input
+                          id={`video-part-${key}`}
+                          type="text"
+                          value={promptParts[key]}
+                          placeholder={placeholder}
+                          onChange={(event) => setPromptParts((current) => ({
+                            ...current, [key]: event.target.value,
+                          }))}
+                          className="min-h-11 w-full rounded-lg border border-input bg-background px-3 text-base"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={buildPrompt}
+                    className="mt-3 min-h-11 rounded-lg border border-border bg-background px-4 text-sm hover:bg-accent"
+                  >
+                    הרכב תיאור בשדה למטה
+                  </button>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    הכפתור מכין טקסט בלבד. ליצירת הסרטון לחץ על ״צור סרטון״.
+                  </p>
+                </div>
+              </div>
+            </div>
 
             <label className="mb-1.5 mt-4 block text-sm text-muted-foreground" htmlFor="video-prompt">תיאור</label>
             <textarea
