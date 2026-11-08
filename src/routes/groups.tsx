@@ -9,6 +9,7 @@ import {
   type TRunPause, type TUsage, type TApproval, type TPerm, type TActBot, type TActEntry, type TIssue, type TBot, type TBotFull, type TGroup, type TGroupFull, type TeamStatus,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { SupervisionSheet } from "@/components/team/TeamSupervision";
 import { createChatSync } from "@/lib/chatSyncController";
 
 export const Route = createFileRoute("/groups")({
@@ -569,6 +570,7 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
   const [sending, setSending] = useState(false);
   const [ut, setUt] = useState(false);
   const [bud, setBud] = useState(false);
+  const [sup, setSup] = useState(false);
   const att = useTextFiles();
   const endRef = useRef<HTMLDivElement>(null);
   const lastLen = useRef(0);
@@ -619,6 +621,7 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
           <div className="truncate font-medium">{g.name}</div>
           <div className="text-xs text-muted-foreground">{members.length} בוטים{anyBusy ? " · עובדים עכשיו" : ""}</div>
         </div>
+        <button onClick={() => setSup(true)} aria-label="פיקוח וניהול" className="grid size-10 shrink-0 place-items-center rounded-full border border-border"><ShieldAlert className="size-5" /></button>
         <button onClick={() => setUt(true)} aria-label="בדיקת משתמשים" className="grid size-10 shrink-0 place-items-center rounded-full border border-border"><FlaskConical className="size-5" /></button>
         <div className="flex -space-x-2 space-x-reverse">
           {members.slice(0, 4).map((m) => (<button key={m.id} onClick={() => onOpen(m.id)} aria-label={m.name} className="size-8 overflow-hidden rounded-full border-2 border-background bg-muted"><Art look={m.look} /></button>))}
@@ -628,6 +631,7 @@ function GroupChat({ g, bots, onBack, onOpen, onChanged }: { g: TGroup; bots: TB
       <RunCards gids={[g.id]} anyBusy={anyBusy} />
       <ApprovalCards gids={[g.id]} anyBusy={anyBusy} />
       {bud && <BudgetSheet gid={g.id} onClose={() => setBud(false)} />}
+      {sup && <SupervisionSheet gid={g.id} bots={members} onClose={() => setSup(false)} onChanged={() => { void load(); onChanged(); }} />}
       {ut && <UserTestSheet gid={g.id} onClose={() => setUt(false)} onStarted={() => { void load(); onChanged(); }} />}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <BrowserPanel items={chat.map((m) => ({ who: m.who, t: m.t, img: m.img, at: m.at }))} candidates={members.map((m) => ({ id: m.id, name: m.name }))} />
