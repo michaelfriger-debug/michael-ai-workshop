@@ -10,6 +10,7 @@ vi.mock("@/lib/api", () => ({
   getVideoModels: vi.fn(async () => []),
   videoJobUrl: (job: { url?: string }) => job.url,
   videoPricePerSecond: () => null,
+  STORY_VOICES: [],
   createVideo: vi.fn(),
 }));
 
