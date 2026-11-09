@@ -69,6 +69,26 @@ export function autoTitle(current: string, text: string) {
   return title || "שיחה חדשה";
 }
 
+// ---------- Last active chat per agent (/agent/:id continues it) ----------
+const AGENT_LAST_KEY = "michael-ai-agent-last-chat";
+function readAgentLast(): Record<string, string> {
+  try {
+    const v = JSON.parse(localStorage.getItem(AGENT_LAST_KEY) || "{}");
+    return v && typeof v === "object" ? v : {};
+  } catch { return {}; }
+}
+/** The agent's last chat id, only if that chat still exists. */
+export function getAgentLastChat(agentId: string): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  const id = readAgentLast()[agentId];
+  return id && getLocalChat(id) ? id : undefined;
+}
+export function setAgentLastChat(agentId: string, chatId: string | undefined) {
+  const m = readAgentLast();
+  if (chatId) m[agentId] = chatId; else delete m[agentId];
+  try { localStorage.setItem(AGENT_LAST_KEY, JSON.stringify(m)); } catch { /* ignore */ }
+}
+
 export function saveLocalChat(input: LegacyChat) {
   const chat = { ...input, updatedAt: Date.now() };
   const list = read();

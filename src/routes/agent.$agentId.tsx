@@ -1,10 +1,11 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
-import { Bot, Feather } from "lucide-react";
+import { Bot, Feather, Plus } from "lucide-react";
 import { ChatView } from "@/components/app/ChatView";
 import { StatusDot, statusLabel } from "@/components/app/StatusDot";
-import { useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { getAgents } from "@/lib/api";
-import { setStoredModel } from "@/lib/chatStore";
+import { getAgentLastChat, getLocalChat, setAgentLastChat, setStoredModel } from "@/lib/chatStore";
+import type { Message } from "@/mocks/data";
 
 export const Route = createFileRoute("/agent/$agentId")({
   ssr: false,
@@ -30,13 +31,29 @@ function AgentChat() {
   const { agent } = Route.useLoaderData();
   const Icon = agent.id === "hermes" ? Feather : Bot;
   const available = agent.status !== "offline";
-  // legacy openHermesAgent()/openOpenClawAgent(): select the agent's model, persist it, open a new regular chat
   useEffect(() => { if (available) setStoredModel(agent.defaultModel); }, [agent.defaultModel, available]);
+
+  // Continue the agent's last chat; a new one is created only on first send.
+  const [session, setSession] = useState(() => ({ n: 0, chatId: getAgentLastChat(agent.id) }));
+  useEffect(() => { setSession((s) => ({ n: s.n + 1, chatId: getAgentLastChat(agent.id) })); }, [agent.id]);
+  const messages = useMemo(() => {
+    const c = session.chatId ? getLocalChat(session.chatId) : undefined;
+    return c ? (c.messages.filter((m) => m.role !== "system") as Message[]) : noMessages;
+  }, [session]);
+  const newChat = () => { setAgentLastChat(agent.id, undefined); setSession((s) => ({ n: s.n + 1, chatId: undefined })); };
+
   return (
     <ChatView
-      key={agent.id}
-      initialMessages={noMessages}
+      key={`${agent.id}:${session.n}`}
+      initialMessages={messages}
       initialModel={agent.defaultModel}
+      localChatId={session.chatId}
+      onLocalChatCreated={(id) => setAgentLastChat(agent.id, id)}
+      headerActions={available ? (
+        <button type="button" onClick={newChat} aria-label="שיחה חדשה" title="שיחה חדשה" className="flex min-h-11 items-center gap-1 rounded-lg border border-border px-3 text-sm hover:bg-accent">
+          <Plus className="size-4" /><span className="hidden sm:inline">שיחה חדשה</span>
+        </button>
+      ) : null}
       empty={available ? undefined : <p role="alert" className="py-20 text-center text-muted-foreground">{agent.name} אינו זמין כרגע</p>}
       placeholder={`כתוב הודעה ל־${agent.short}...`}
       title={
