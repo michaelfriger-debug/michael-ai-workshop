@@ -518,11 +518,15 @@ function Bubble({ m, onRetry, onEdit }: { m: CostedMessage; onRetry: () => void;
   );
 }
 
-export function ChatView({ title, initialMessages = [], initialModel, useStoredModel, placeholder = "כתוב הודעה...", empty, workspaceId, chatId, localChatId }: {
+export function ChatView({ title, initialMessages = [], initialModel, useStoredModel, placeholder = "כתוב הודעה...", empty, workspaceId, chatId, localChatId, onLocalChatCreated, headerActions }: {
   title: ReactNode; initialMessages?: Message[]; initialModel: string; useStoredModel?: boolean; placeholder?: string; empty?: ReactNode;
   workspaceId?: string | undefined; chatId?: string | undefined;
   /** Regular chat id in localStorage "michael-ai-chats-v2". Omit to create a new chat on first send. */
   localChatId?: string | undefined;
+  /** Called once when the first send creates the local chat. */
+  onLocalChatCreated?: ((id: string) => void) | undefined;
+  /** Extra header actions (e.g. "new chat" on agent pages). */
+  headerActions?: ReactNode;
 }) {
   const [messages, setMessages] = useState<CostedMessage[]>(initialMessages);
   const [model, setModelState] = useState(initialModel);
@@ -625,6 +629,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
     const existing = id ? getLocalChat(id) : undefined;
     const chat = existing ?? createLocalChat();
     storeIdRef.current = chat.id;
+    if (!existing) onLocalChatCreated?.(chat.id);
     const firstUser = list.find((m) => m.role === "user");
     const names = firstUser?.attachments?.map((a) => a.name).join(", ") ?? "";
     const titleText = firstUser ? firstUser.content.split("\n").filter((l) => !l.startsWith("📄 ")).join(" ") || names : "";
@@ -902,6 +907,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
       <PageHeader title={<span className="block max-w-[38vw] truncate sm:max-w-md" title={typeof (liveTitle ?? title) === "string" ? String(liveTitle ?? title) : undefined}>{liveTitle ?? title}</span>}>
         <div className="flex items-center gap-1">
           <ModelSelector value={model} onChange={setModel} />
+          {headerActions}
           {isLocal && localId && (
             <ChatActions id={localId} title={liveTitle ?? "שיחה"} open={menuOpen} onOpenChange={setMenuOpen} />
           )}
