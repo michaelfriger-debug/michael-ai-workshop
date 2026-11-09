@@ -49,7 +49,7 @@ function AgentChat() {
       initialModel={agent.defaultModel}
       localChatId={session.chatId}
       onLocalChatCreated={(id) => setAgentLastChat(agent.id, id)}
-      headerActions={session.chatId || messages.length ? (
+      headerActions={available ? (
         <button type="button" onClick={newChat} aria-label="שיחה חדשה" title="שיחה חדשה" className="flex min-h-11 items-center gap-1 rounded-lg border border-border px-3 text-sm hover:bg-accent">
           <Plus className="size-4" /><span className="hidden sm:inline">שיחה חדשה</span>
         </button>
