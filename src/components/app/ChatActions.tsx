@@ -1,10 +1,12 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, Lock, LockOpen, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { deleteLocalChat, moveLocalChat, renameLocalChat, toggleLockLocalChat, useLocalChats } from "@/lib/chatStore";
 import { cn } from "@/lib/utils";
 
-/** "⋯" menu for a regular chat: Rename, Lock/Unlock, Delete (with confirmation; refused while locked). */
+/** "⋯" menu for a regular chat: Rename, Move, Lock/Unlock, Delete (with confirmation; refused while locked).
+ *  Rendered in a portal so it is never clipped by the sidebar's scroll area; flips upward when there is no room below. */
 export function ChatActions({ id, title, open, onOpenChange, className = "" }: {
   id: string;
   title: string;
@@ -21,11 +23,13 @@ export function ChatActions({ id, title, open, onOpenChange, className = "" }: {
   const isLast = index < 0 || index === all.length - 1;
   const move = (to: "up" | "down" | "top" | "bottom") => { moveLocalChat(id, to); };
 
-  const rename = () => {
-    onOpenChange(false);
+  // window.prompt / confirm run after the menu has closed
+  const later = (fn: () => void) => { onOpenChange(false); setTimeout(fn, 0); };
+
+  const rename = () => later(() => {
     const t = window.prompt("שם חדש לשיחה", title);
     if (t && t.trim()) renameLocalChat(id, t);
-  };
+  });
 
   const toggleLock = () => {
     onOpenChange(false);
@@ -33,57 +37,54 @@ export function ChatActions({ id, title, open, onOpenChange, className = "" }: {
     toast(now ? "השיחה ננעלה ולא ניתן למחוק אותה" : "הנעילה בוטלה");
   };
 
-  const remove = () => {
-    onOpenChange(false);
+  const remove = () => later(() => {
     if (locked) { toast.error("השיחה נעולה. בטל את הנעילה כדי למחוק"); return; }
     if (!window.confirm(`למחוק את השיחה "${title}"?\nאי אפשר לשחזר אותה.`)) return;
     if (!deleteLocalChat(id)) { toast.error("השיחה נעולה"); return; }
     if (path === `/chat/${id}`) void navigate({ to: "/" });
-  };
+  });
+
+  const item = "flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-md px-3 text-sm";
 
   return (
     <div className={cn("relative shrink-0", className)}>
-      <button
-        type="button"
-        aria-label="אפשרויות שיחה"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={(e) => { e.preventDefault(); e.stopPropagation(); onOpenChange(!open); }}
-        className="grid size-11 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
-      >
-        <MoreHorizontal className="size-4" />
-      </button>
-      {open && (
-        <>
-          <div className="fixed inset-0 z-40" onClick={() => onOpenChange(false)} />
-          <div role="menu" className="absolute top-full left-0 z-50 mt-1 w-48 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">
-            <button role="menuitem" type="button" onClick={rename} className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-sm hover:bg-accent">
-              <Pencil className="size-4" /> שינוי שם
-            </button>
-            <div className="my-1 border-t border-border" />
-            <button role="menuitem" type="button" disabled={isFirst} onClick={() => move("top")} className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-sm hover:bg-accent disabled:opacity-40 disabled:hover:bg-transparent">
-              <ArrowUpToLine className="size-4" /> הצמד לראש
-            </button>
-            <button role="menuitem" type="button" disabled={isFirst} onClick={() => move("up")} className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-sm hover:bg-accent disabled:opacity-40 disabled:hover:bg-transparent">
-              <ArrowUp className="size-4" /> הזז למעלה
-            </button>
-            <button role="menuitem" type="button" disabled={isLast} onClick={() => move("down")} className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-sm hover:bg-accent disabled:opacity-40 disabled:hover:bg-transparent">
-              <ArrowDown className="size-4" /> הזז למטה
-            </button>
-            <button role="menuitem" type="button" disabled={isLast} onClick={() => move("bottom")} className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-sm hover:bg-accent disabled:opacity-40 disabled:hover:bg-transparent">
-              <ArrowDownToLine className="size-4" /> הזז לתחתית
-            </button>
-            <div className="my-1 border-t border-border" />
-            <button role="menuitem" type="button" onClick={toggleLock} className="flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-sm hover:bg-accent">
-              {locked ? <><LockOpen className="size-4" /> ביטול נעילה</> : <><Lock className="size-4" /> נעילה</>}
-            </button>
-            <button role="menuitem" type="button" onClick={remove} aria-disabled={locked}
-              className={cn("flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-sm text-destructive hover:bg-accent", locked && "opacity-40")}>
-              <Trash2 className="size-4" /> מחיקה
-            </button>
-          </div>
-        </>
-      )}
+      <DropdownMenu open={open} onOpenChange={onOpenChange}>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label="אפשרויות שיחה"
+            onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}
+            className="grid size-11 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <MoreHorizontal className="size-4" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="bottom" align="end" sideOffset={4} collisionPadding={10} className="z-50 w-48 p-1">
+          <DropdownMenuItem onSelect={rename} className={item}>
+            <Pencil className="size-4" /> שינוי שם
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem disabled={isFirst} onSelect={() => move("top")} className={item}>
+            <ArrowUpToLine className="size-4" /> הצמד לראש
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={isFirst} onSelect={() => move("up")} className={item}>
+            <ArrowUp className="size-4" /> הזז למעלה
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={isLast} onSelect={() => move("down")} className={item}>
+            <ArrowDown className="size-4" /> הזז למטה
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={isLast} onSelect={() => move("bottom")} className={item}>
+            <ArrowDownToLine className="size-4" /> הזז לתחתית
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={toggleLock} className={item}>
+            {locked ? <><LockOpen className="size-4" /> ביטול נעילה</> : <><Lock className="size-4" /> נעילה</>}
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={remove} className={cn(item, "text-destructive focus:text-destructive", locked && "opacity-40")}>
+            <Trash2 className="size-4" /> מחיקה
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
