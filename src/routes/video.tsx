@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { CreateTabs } from "@/components/app/CreateTabs";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -747,6 +748,7 @@ function VideoPage() {
   return (
     <>
       <PageHeader title="סרטונים" />
+      <CreateTabs />
 
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto grid max-w-6xl gap-4 p-4 md:p-6 lg:grid-cols-2">
