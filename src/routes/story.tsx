@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { CreateTabs } from "@/components/app/CreateTabs";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -1455,6 +1456,7 @@ function StoryPage() {
   return (
     <>
       <PageHeader title="סיפור לסרט" />
+      <CreateTabs />
 
       <div className="flex-1 overflow-y-auto" dir="rtl">
         <div className="mx-auto flex max-w-3xl flex-col gap-4 p-4 md:p-6">
