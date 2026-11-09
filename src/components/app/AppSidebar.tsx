@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Bell, Bot, Brain, Building2, Clapperboard, Feather, Film, Folder, Lock, Monitor, Network, Plus, Search, Settings, X } from "lucide-react";
+import { Bell, Bot, Brain, Building2, Clapperboard, Feather, Folder, Lock, Monitor, Network, Plus, Search, Settings, X } from "lucide-react";
 import { getAgents, getMockChats, getNotifications, getWorkspaceList } from "@/lib/api";
 import { useActiveChats } from "@/lib/activeChats";
 import { useLocalChats } from "@/lib/chatStore";
@@ -180,23 +180,14 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
         <Link to="/" onClick={onNavigate} className={cn(item, "border border-sidebar-border bg-background")}>
           <Plus className="size-4" /> שיחה חדשה
         </Link>
-        <Link to="/video" onClick={onNavigate} className={cn(item, "mt-1", is("/video") && active)}>
+        <Link to="/video" onClick={onNavigate} className={cn(item, "mt-1", (is("/video") || is("/story")) && active)}>
           <Clapperboard className="size-4" /> סרטונים
         </Link>
         <Link to="/groups" onClick={onNavigate} className={cn(item, "mt-1", is("/groups") && active)}>
           <Building2 className="size-4" /> הצוות שלי
         </Link>
-        <Link to="/memory" onClick={onNavigate} className={cn(item, "mt-1", is("/memory") && active)}>
-          <Brain className="size-4" /> זיכרון סוכנים
-        </Link>
-        <Link to="/story" onClick={onNavigate} className={cn(item, "mt-1", is("/story") && active)}>
-          <Film className="size-4" /> סיפור לסרט
-        </Link>
         <Link to="/manager" onClick={onNavigate} className={cn(item, "mt-1", is("/manager") && active)}>
           <Network className="size-4" /> מנהל
-        </Link>
-        <Link to="/computer" onClick={onNavigate} className={cn(item, "mt-1", is("/computer") && active)}>
-          <Monitor className="size-4" /> מחשב וירטואלי
         </Link>
 
         <Label>סוכנים</Label>
@@ -303,6 +294,14 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
       </nav>
 
       <div className="border-t border-sidebar-border p-3">
+        <div className="mb-1 flex gap-1">
+          <Link to="/memory" onClick={onNavigate} className={cn(item, "justify-center gap-2 px-2 text-sm", is("/memory") && active)}>
+            <Brain className="size-4" /> זיכרון
+          </Link>
+          <Link to="/computer" onClick={onNavigate} className={cn(item, "justify-center gap-2 px-2 text-sm", is("/computer") && active)}>
+            <Monitor className="size-4" /> מחשב
+          </Link>
+        </div>
         <Link to="/settings" onClick={onNavigate} className={cn(item, is("/settings") && active)}>
           <Settings className="size-4" /> הגדרות
           <CreditsBadge className="ms-auto" />
