@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
-import { AlertCircle, ArrowUp, Camera, Check, ChevronDown, Copy, FileText, Globe, Image as ImageIcon, Mic, MonitorPlay, Languages, Paperclip, Pencil, RefreshCw, Square, Star, X, Zap } from "lucide-react";
+import { AlertCircle, ArrowUp, Camera, Check, ChevronDown, Copy, FileText, Globe, Image as ImageIcon, Mic, MonitorPlay, Languages, Paperclip, Pencil, RefreshCw, Square, Star, Volume2, VolumeX, X, Zap, AudioLines } from "lucide-react";
 import { CameraSheet } from "@/components/app/CameraSheet";
 import type { Attachment, Message } from "@/mocks/data";
 import { toast } from "sonner";
@@ -14,6 +14,7 @@ import { useApi } from "@/lib/useApi";
 import { Markdown } from "./Markdown";
 import { PageHeader } from "./PageHeader";
 import { ChatActions } from "./ChatActions";
+import { speak, stopSpeaking } from "@/lib/voice";
 import { cn } from "@/lib/utils";
 
 /** Shrinks big screenshots/photos before upload (max 1800px, JPEG) so they upload fast and fit model limits. */
@@ -383,6 +384,18 @@ function TranslationView({ tr, markdown }: { tr: Tr; markdown: boolean }) {
 }
 
 /** Small "two squares" copy button for a message. */
+function SpeakButton({ text }: { text: string }) {
+  const [on, setOn] = useState(false);
+  useEffect(() => () => { if (on) stopSpeaking(); }, [on]);
+  return (
+    <button type="button" aria-label={on ? "עצור הקראה" : "הקרא בקול"} title={on ? "עצור הקראה" : "הקרא בקול"}
+      onClick={() => { if (on) { stopSpeaking(); setOn(false); } else { setOn(true); speak(text, () => setOn(false)); } }}
+      className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-black/10 hover:text-foreground dark:hover:bg-white/10">
+      {on ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
+    </button>
+  );
+}
+
 export function CopyButton({ text, className }: { text: string; className?: string }) {
   const [done, setDone] = useState(false);
   const copy = async () => {
@@ -496,6 +509,7 @@ function Bubble({ m, onRetry, onEdit }: { m: CostedMessage; onRetry: () => void;
         {m.content.trim() && (
           <div className="-mb-1 mt-1 flex">
             <CopyButton text={m.content} className="text-muted-foreground hover:text-foreground" />
+            <SpeakButton text={m.content} />
             <TranslateButton tr={tr} className="text-muted-foreground hover:text-foreground" />
             {onEdit && (
               <button type="button" onClick={onEdit} aria-label="ערוך תשובה" title="ערוך" className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-black/10 hover:text-foreground dark:hover:bg-white/10">
@@ -541,6 +555,12 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   const dragDepth = useRef(0);
   const [thinking, setThinking] = useState(false);
   const [listening, setListening] = useState(false);
+  const [voiceMode, setVoiceMode] = useState(false);
+  const voiceModeRef = useRef(false);
+  const voiceSendRef = useRef(false);
+  const [voiceSend, setVoiceSend] = useState(false);
+  const silenceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => { try { const v = localStorage.getItem("michael-ai-voice-mode") === "1"; setVoiceMode(v); voiceModeRef.current = v; } catch { /* ignore */ } }, []);
   const fileRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const isLocal = !(workspaceId && chatId);
@@ -708,6 +728,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   const baseTextRef = useRef("");
   const wantRef = useRef(false);
   const toggleMic = () => {
+    stopSpeaking();
     if (listening) { wantRef.current = false; recRef.current?.stop(); return; }
     const Ctor = getSpeechRecognition();
     if (!Ctor) { toast.error("הדפדפן לא תומך בהקלטה קולית. נסה Chrome או Edge."); return; }
@@ -726,6 +747,10 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
         for (let i = 0; i < e.results.length; i++) s += e.results[i]![0].transcript;
         session = s.trim();
         setText(baseTextRef.current + session);
+        if (voiceModeRef.current) {
+          if (silenceRef.current) clearTimeout(silenceRef.current);
+          silenceRef.current = setTimeout(() => { voiceSendRef.current = true; wantRef.current = false; recRef.current?.stop(); }, 1500);
+        }
       };
       rec.onerror = (e) => {
         if (e.error === "not-allowed" || e.error === "service-not-allowed") { wantRef.current = false; toast.error("אין הרשאה למיקרופון. אשר גישה למיקרופון בדפדפן."); }
@@ -735,13 +760,39 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
         if (session) { baseTextRef.current += session + " "; emptyRuns = 0; } else emptyRuns++;
         if (wantRef.current && emptyRuns < 2) { try { startOne(); return; } catch { /* fall through */ } }
         wantRef.current = false; setListening(false); recRef.current = null;
+        if (silenceRef.current) { clearTimeout(silenceRef.current); silenceRef.current = null; }
+        if (voiceSendRef.current) { voiceSendRef.current = false; setVoiceSend(true); }
       };
       recRef.current = rec;
       rec.start();
     };
     try { startOne(); setListening(true); } catch { wantRef.current = false; toast.error("לא ניתן להתחיל הקלטה"); }
   };
-  useEffect(() => () => { wantRef.current = false; recRef.current?.stop(); }, []);
+  useEffect(() => () => { wantRef.current = false; recRef.current?.stop(); stopSpeaking(); }, []);
+  // Voice mode: send after a pause, read the reply aloud, then listen again.
+  const awaitingVoiceReply = useRef(false);
+  const toggleMicRef = useRef(toggleMic);
+  toggleMicRef.current = toggleMic;
+  useEffect(() => {
+    if (!voiceSend || listening) return;
+    setVoiceSend(false);
+    if (text.trim() && !thinking && !uploading) { awaitingVoiceReply.current = true; send(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voiceSend, listening]);
+  useEffect(() => {
+    if (thinking || !awaitingVoiceReply.current) return;
+    awaitingVoiceReply.current = false;
+    const last = messages[messages.length - 1];
+    if (!voiceModeRef.current || !last || last.role !== "assistant" || last.error) return;
+    speak(last.content, () => { if (voiceModeRef.current) toggleMicRef.current(); });
+  }, [thinking, messages]);
+  const toggleVoiceMode = () => {
+    const v = !voiceMode;
+    setVoiceMode(v); voiceModeRef.current = v;
+    try { localStorage.setItem("michael-ai-voice-mode", v ? "1" : "0"); } catch { /* ignore */ }
+    if (!v) { stopSpeaking(); if (listening) { wantRef.current = false; recRef.current?.stop(); } }
+    else { toast("מצב שיחה קולית: דבר, והרמס יענה בקול"); if (!listening) toggleMic(); }
+  };
 
   // Camera: take a photo, attach it and send with the chosen question
   const [camera, setCamera] = useState(false);
@@ -1074,6 +1125,15 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
                 className={cn("grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent", listening && "animate-pulse bg-red-100 text-red-600 dark:bg-red-950 dark:text-red-400")}
               >
                 <Mic className="size-5" />
+              </button>
+              <button
+                aria-label={voiceMode ? "כבה שיחה קולית" : "שיחה קולית"}
+                title={voiceMode ? "שיחה קולית פעילה — לחץ לכיבוי" : "שיחה קולית: שליחה אוטומטית והקראת תשובה"}
+                aria-pressed={voiceMode}
+                onClick={toggleVoiceMode}
+                className={cn("grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent", voiceMode && "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300")}
+              >
+                <AudioLines className="size-5" />
               </button>
               <div className="flex-1" />
               {thinking ? (
