@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { useNavigate } from "@tanstack/react-router";
 import { ApiError, CHAT_ACCEPT, HERMES_MODEL, MAX_UPLOAD_BYTES, createManagerJob, getModels, generateImage, getWorkspaceList, streamChat, uploadChatAttachment, workspaceReply, type ApiModel, type ChatUsage } from "@/lib/api";
 import { autoTitle, createLocalChat, getLocalChat, getStoredModel, saveLocalChat, setStoredModel, useLocalChats, type LegacyMessage } from "@/lib/chatStore";
+import { applyListCommand, parseListCommand } from "@/lib/hermesLists";
 import { parseReminder, reminderJob, type ParsedReminder } from "@/lib/reminders";
 import { setChatActive } from "@/lib/activeChats";
 import { ARCHIVE_ACCEPT, archiveToText, extractArchive, isArchive } from "@/lib/archive";
@@ -852,6 +853,13 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
     setMessages(next);
     persist(next);
     setText(""); setPending([]);
+    const listReply = isLocal && model === HERMES_MODEL && pending.length === 0 && reminder.kind === "none" ? applyListCommand(parseListCommand(t)) : null;
+    if (listReply) {
+      const withAnswer = [...next, { role: "assistant" as const, content: listReply, createdAt: Date.now(), model: HERMES_MODEL }];
+      setMessages(withAnswer);
+      persist(withAnswer);
+      return;
+    }
     if (reminder.kind === "ready") { void createReminder(next, reminder.reminder); return; }
     if (reminder.kind === "clarify") {
       const withAnswer = [...next, { role: "assistant" as const, content: reminder.message, createdAt: Date.now(), model: HERMES_MODEL }];

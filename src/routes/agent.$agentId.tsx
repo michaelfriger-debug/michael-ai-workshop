@@ -1,5 +1,6 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { Bot, Feather, Plus } from "lucide-react";
+import { HermesLists } from "@/components/app/HermesLists";
 import { ChatView } from "@/components/app/ChatView";
 import { StatusDot, statusLabel } from "@/components/app/StatusDot";
 import { useEffect, useMemo, useState } from "react";
@@ -43,6 +44,9 @@ function AgentChat() {
   const newChat = () => { setAgentLastChat(agent.id, undefined); setSession((s) => ({ n: s.n + 1, chatId: undefined })); };
 
   return (
+    <div className="flex h-full min-h-0 flex-col">
+    {agent.id === "hermes" && available && <HermesLists />}
+    <div className="min-h-0 flex-1">
     <ChatView
       key={`${agent.id}:${session.n}`}
       initialMessages={messages}
@@ -65,5 +69,7 @@ function AgentChat() {
         </>
       }
     />
+    </div>
+    </div>
   );
 }
