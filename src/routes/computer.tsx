@@ -1,9 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type MouseEvent as RMouseEvent } from "react";
-import { ExternalLink, Loader2, Monitor, Send } from "lucide-react";
+import { Bot, ExternalLink, Loader2, Monitor, MousePointer2, Send, Square } from "lucide-react";
 import { PageHeader } from "@/components/app/PageHeader";
 import { chatTeamBot, getLiveInfo, getTeam, isMockMode, liveClose, liveFrameUrl, liveInput, type TLiveInput } from "@/lib/api";
-import { mockComputerBots, mockComputerReplies } from "@/mocks/computer";
+import { mockAutopilotSteps, mockComputerBots, mockComputerReplies } from "@/mocks/computer";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/computer")({
@@ -73,6 +73,9 @@ function ComputerPage() {
   const [msgs, setMsgs] = useState<Record<string, Msg[]>>({});
   const [status, setStatus] = useState<Status>("idle");
   const [url, setUrl] = useState("");
+  const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
+  const [steps, setSteps] = useState<{ a: string; done: boolean }[]>([]);
+  const stopRef = useRef(false);
 
   useEffect(() => {
     const a = isMockMode() ? mockAdapter : liveAdapter;
@@ -108,7 +111,15 @@ function ComputerPage() {
                 <button key={x.id} onClick={() => { setSel(x.id); setStatus("idle"); setUrl(""); }} className={cn(btn, t?.id === x.id && "bg-accent ring-1 ring-ring")}>{x.name}</button>
               ))}
             </div>
-            {t && <Screen key={t.id} t={t} mock={!!api?.mock} onClick={(x, y) => send({ type: "click", x, y }, `לחיצה (${Math.round(x * 100)}%, ${Math.round(y * 100)}%)`)} />}
+            {t && <div className="relative"><Screen key={t.id} t={t} mock={!!api?.mock} onClick={(x, y) => send({ type: "click", x, y }, `לחיצה (${Math.round(x * 100)}%, ${Math.round(y * 100)}%)`)} />
+              {cursor && <MousePointer2 className="pointer-events-none absolute size-7 fill-primary text-primary drop-shadow transition-all duration-700" style={{ left: `${cursor.x * 100}%`, top: `${cursor.y * 100}%` }} />}</div>}
+            {steps.length > 0 && (
+              <div className="rounded-2xl border border-border bg-card p-3">
+                <div className="mb-2 flex items-center gap-2"><Bot className="size-4" /><h2 className="flex-1 font-bold">טייס אוטומטי</h2>
+                  {status === "work" && <button className={cn(btn, "text-destructive")} onClick={() => { stopRef.current = true; }}><Square className="ms-1 size-4" /> עצור</button>}</div>
+                <ol className="space-y-1 text-sm">{steps.map((s, i) => <li key={i} className="flex items-center gap-2">{s.done ? <span className="text-success">✓</span> : <Loader2 className="size-4 animate-spin" />}<span>{i + 1}. {s.a}</span></li>)}</ol>
+              </div>
+            )}
             {url && <div className="truncate text-left text-xs text-muted-foreground" dir="ltr">{url}</div>}
             {t && <Controls t={t} send={send} onClose={async () => { if (api && t.kind === "team") { await api.close(t).catch(() => {}); addLog("סגירת דפדפן"); } }} />}
           </section>
@@ -120,6 +131,17 @@ function ComputerPage() {
                   setMsgs((m) => ({ ...m, [t.id]: [...(m[t.id] ?? []), { w: "me", t: text }] }));
                   setStatus("work"); addLog(`משימה נשלחה: ${text.slice(0, 60)}`);
                   try {
+                    if (api.mock && t.kind === "team") {
+                      stopRef.current = false; setSteps([]);
+                      for (const st of mockAutopilotSteps) {
+                        if (stopRef.current) { addLog("הטייס נעצר ידנית", false); break; }
+                        setCursor({ x: st.x, y: st.y });
+                        setSteps((s) => [...s.map((x) => ({ ...x, done: true })), { a: st.a, done: false }]);
+                        addLog(`טייס: ${st.a}`);
+                        await new Promise((r) => setTimeout(r, 900));
+                      }
+                      setSteps((s) => s.map((x) => ({ ...x, done: true }))); setCursor(null);
+                    }
                     const reply = await api.task(t, text);
                     if (reply) setMsgs((m) => ({ ...m, [t.id]: [...(m[t.id] ?? []), { w: "bot", t: reply }] }));
                     if (api.mock) setStatus("done");
