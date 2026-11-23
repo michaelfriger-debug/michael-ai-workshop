@@ -16,6 +16,7 @@ import { Route as GroupsRouteImport } from './routes/groups'
 import { Route as ManagerRouteImport } from './routes/manager'
 import { Route as MemoryRouteImport } from './routes/memory'
 import { Route as NotificationsRouteImport } from './routes/notifications'
+import { Route as PodcastRouteImport } from './routes/podcast'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StoryRouteImport } from './routes/story'
 import { Route as VideoRouteImport } from './routes/video'
@@ -59,6 +60,11 @@ const MemoryRoute = MemoryRouteImport.update({
 const NotificationsRoute = NotificationsRouteImport.update({
   id: '/notifications',
   path: '/notifications',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PodcastRoute = PodcastRouteImport.update({
+  id: '/podcast',
+  path: '/podcast',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsRoute = SettingsRouteImport.update({
@@ -116,6 +122,7 @@ export interface FileRoutesByFullPath {
   '/manager': typeof ManagerRoute
   '/memory': typeof MemoryRoute
   '/notifications': typeof NotificationsRoute
+  '/podcast': typeof PodcastRoute
   '/settings': typeof SettingsRoute
   '/story': typeof StoryRoute
   '/video': typeof VideoRoute
@@ -134,6 +141,7 @@ export interface FileRoutesByTo {
   '/manager': typeof ManagerRoute
   '/memory': typeof MemoryRoute
   '/notifications': typeof NotificationsRoute
+  '/podcast': typeof PodcastRoute
   '/settings': typeof SettingsRoute
   '/story': typeof StoryRoute
   '/video': typeof VideoRoute
@@ -153,6 +161,7 @@ export interface FileRoutesById {
   '/manager': typeof ManagerRoute
   '/memory': typeof MemoryRoute
   '/notifications': typeof NotificationsRoute
+  '/podcast': typeof PodcastRoute
   '/settings': typeof SettingsRoute
   '/story': typeof StoryRoute
   '/video': typeof VideoRoute
@@ -173,6 +182,7 @@ export interface FileRouteTypes {
     | '/manager'
     | '/memory'
     | '/notifications'
+    | '/podcast'
     | '/settings'
     | '/story'
     | '/video'
@@ -191,6 +201,7 @@ export interface FileRouteTypes {
     | '/manager'
     | '/memory'
     | '/notifications'
+    | '/podcast'
     | '/settings'
     | '/story'
     | '/video'
@@ -209,6 +220,7 @@ export interface FileRouteTypes {
     | '/manager'
     | '/memory'
     | '/notifications'
+    | '/podcast'
     | '/settings'
     | '/story'
     | '/video'
@@ -228,6 +240,7 @@ export interface RootRouteChildren {
   ManagerRoute: typeof ManagerRoute
   MemoryRoute: typeof MemoryRoute
   NotificationsRoute: typeof NotificationsRoute
+  PodcastRoute: typeof PodcastRoute
   SettingsRoute: typeof SettingsRoute
   StoryRoute: typeof StoryRoute
   VideoRoute: typeof VideoRoute
@@ -288,6 +301,13 @@ declare module '@tanstack/react-router' {
       path: '/notifications'
       fullPath: '/notifications'
       preLoaderRoute: typeof NotificationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/podcast': {
+      id: '/podcast'
+      path: '/podcast'
+      fullPath: '/podcast'
+      preLoaderRoute: typeof PodcastRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings': {
@@ -364,6 +384,7 @@ const rootRouteChildren: RootRouteChildren = {
   ManagerRoute: ManagerRoute,
   MemoryRoute: MemoryRoute,
   NotificationsRoute: NotificationsRoute,
+  PodcastRoute: PodcastRoute,
   SettingsRoute: SettingsRoute,
   StoryRoute: StoryRoute,
   VideoRoute: VideoRoute,

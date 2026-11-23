@@ -3,6 +3,7 @@
 // No API keys or credentials here — the server holds them.
 import * as mock from "@/mocks/data";
 import DEMO_VIDEO from "@/assets/demo-video.mp4";
+import { mockPodcastScript } from "@/mocks/podcast";
 
 /** Sample clip returned in mock mode so the player and the download button work. */
 export const DEMO_VIDEO_URL = DEMO_VIDEO;
@@ -990,3 +991,14 @@ export interface TRunPause { id: string; botId: string; botName: string; goal: s
 export async function getTeamRuns(gid: string): Promise<{ ok: boolean; autoresume: boolean; items: TRunPause[] }> { return json(`${TM}/runs/${enc(gid)}`, { cache: "no-store" }, { retries: 0 }); }
 export async function resumeTeamRun(id: string): Promise<void> { await request(`${TM}/runs/${enc(id)}/resume`, jsonBody("POST", {})); }
 export async function discardTeamRun(id: string): Promise<void> { await request(`${TM}/runs/${enc(id)}/discard`, jsonBody("POST", {})); }
+
+// ---------- Podcast script: reuses POST /api/chat (no new endpoint) ----------
+export async function generatePodcastScript(prompt: string, model: string, topic: string, hosts: [string, string], onDelta: (t: string) => void, signal?: AbortSignal): Promise<string> {
+  if (isMockMode()) {
+    await sleep(600);
+    const s = mockPodcastScript(topic, hosts[0], hosts[1]);
+    onDelta(s);
+    return s;
+  }
+  return streamChat({ messages: [{ role: "user", content: prompt }] as ChatMessage[], model }, onDelta, signal);
+}
