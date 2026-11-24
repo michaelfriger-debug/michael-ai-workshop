@@ -7,7 +7,7 @@ import { addNotification, clearNotifications, editNotification, getNotifications
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/notifications")({
-  head: () => ({ meta: [{ title: "התראות · Michael AI" }, { name: "description", content: "התראות מ־Hermes, OpenClaw וסרטונים" }] }),
+  head: () => ({ meta: [{ title: "התראות · Michael AI" }, { name: "description", content: "התראות מ־Hermes, OpenClaw וסרטונים" }, { property: "og:title", content: "התראות · Michael AI" }, { property: "og:description", content: "התראות מ־Hermes, OpenClaw וסרטונים" }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" }] }),
   component: NotificationsPage,
 });
 

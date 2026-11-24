@@ -21,6 +21,8 @@ export const Route = createFileRoute("/settings")({
       { name: "description", content: "מודל ברירת מחדל, ערכת נושא ומצב חיבורים" },
       { property: "og:title", content: "הגדרות · Michael AI" },
       { property: "og:description", content: "הגדרות Michael AI" },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: SettingsPage,

@@ -1,6 +1,7 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { Bot, Feather, Plus } from "lucide-react";
 import { HermesLists } from "@/components/app/HermesLists";
+import { HermesDailyLife } from "@/components/app/HermesDailyLife";
 import { ChatView } from "@/components/app/ChatView";
 import { StatusDot, statusLabel } from "@/components/app/StatusDot";
 import { useEffect, useMemo, useState } from "react";
@@ -21,6 +22,8 @@ export const Route = createFileRoute("/agent/$agentId")({
       { name: "description", content: "שיחה ישירה עם סוכן AI על השרת" },
       { property: "og:title", content: `${loaderData?.agent.name ?? "סוכן"} · Michael AI` },
       { property: "og:description", content: "שיחה ישירה עם סוכן AI על השרת" },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
   component: AgentChat,
@@ -45,6 +48,7 @@ function AgentChat() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+    {agent.id === "hermes" && available && <HermesDailyLife />}
     {agent.id === "hermes" && available && <HermesLists />}
     <div className="min-h-0 flex-1">
     <ChatView

@@ -39,6 +39,10 @@ export const Route = createFileRoute("/video")({
   head: () => ({
     meta: [
       { title: "סרטונים · Michael AI" },
+      { property: "og:title", content: "סרטונים · Michael AI" },
+      { property: "og:description", content: "יצירת סרטונים עם מודלי וידאו דרך OpenRouter" },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       {
         name: "description",
         content: "יצירת סרטונים עם מודלי וידאו דרך OpenRouter",

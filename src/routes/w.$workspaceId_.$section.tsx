@@ -22,6 +22,8 @@ export const Route = createFileRoute("/w/$workspaceId_/$section")({
       { name: "description", content: "ניהול סביבת עבודה ב־Michael AI" },
       { property: "og:title", content: `${loaderData?.section.label ?? "סביבה"} · Michael AI` },
       { property: "og:description", content: "ניהול סביבת עבודה ב־Michael AI" },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: SectionPage,

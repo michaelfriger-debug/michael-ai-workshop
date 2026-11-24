@@ -23,6 +23,8 @@ export const Route = createFileRoute("/w/$workspaceId")({
       { name: "description", content: "הוראות, קבצים ושיחות של סביבת העבודה" },
       { property: "og:title", content: `${loaderData?.ws.name ?? "סביבת עבודה"} · Michael AI` },
       { property: "og:description", content: "הוראות, קבצים ושיחות של סביבת העבודה" },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: WorkspacePage,

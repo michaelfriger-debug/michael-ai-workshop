@@ -41,6 +41,10 @@ export const Route = createFileRoute("/story")({
   head: () => ({
     meta: [
       { title: "סיפור לסרט · Michael AI" },
+      { property: "og:title", content: "סיפור לסרט · Michael AI" },
+      { property: "og:description", content: "סוכן שהופך סיפור לסרט: אוטומטי או עם אישור אחרי כל סצנה" },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       {
         name: "description",
         content: "סוכן שהופך סיפור לסרט: אוטומטי או עם אישור אחרי כל סצנה",

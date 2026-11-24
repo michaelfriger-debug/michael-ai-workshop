@@ -23,6 +23,8 @@ export const Route = createFileRoute("/w/$workspaceId_/agents/$agentId")({
       { name: "description", content: "הגדרות סוכן: הוראות, חיבורים, תוכן, תזמון, כלים ומודל" },
       { property: "og:title", content: `${loaderData?.agent.name ?? "סוכן"} · Michael AI` },
       { property: "og:description", content: "הגדרות סוכן ב־Michael AI" },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: AgentPage,

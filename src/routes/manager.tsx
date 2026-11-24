@@ -7,7 +7,7 @@ import { createManagerJob, editManagerJob, getManagerJobs, getManagerRuns, manag
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/manager")({
-  head: () => ({ meta: [{ title: "מנהל · Michael AI" }, { name: "description", content: "משימות מתוזמנות והיסטוריית הרצות של Hermes" }] }),
+  head: () => ({ meta: [{ title: "מנהל · Michael AI" }, { name: "description", content: "משימות מתוזמנות והיסטוריית הרצות של Hermes" }, { property: "og:title", content: "מנהל · Michael AI" }, { property: "og:description", content: "משימות מתוזמנות והיסטוריית הרצות של Hermes" }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" }] }),
   component: ManagerPage,
 });
 

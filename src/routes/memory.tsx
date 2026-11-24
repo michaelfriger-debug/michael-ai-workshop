@@ -7,7 +7,7 @@ import { getMemFiles, restoreMemFile, saveMemFile, type MemAgent, type MemFile }
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/memory")({
-  head: () => ({ meta: [{ title: "זיכרון סוכנים · Michael AI" }, { name: "description", content: "מה Hermes ו-OpenClaw זוכרים עליך" }] }),
+  head: () => ({ meta: [{ title: "זיכרון סוכנים · Michael AI" }, { name: "description", content: "מה Hermes ו-OpenClaw זוכרים עליך" }, { property: "og:title", content: "זיכרון סוכנים · Michael AI" }, { property: "og:description", content: "מה Hermes ו-OpenClaw זוכרים עליך" }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" }] }),
   component: MemoryPage,
 });
 

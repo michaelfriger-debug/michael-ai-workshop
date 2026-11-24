@@ -31,6 +31,8 @@ export const Route = createFileRoute("/chat/$chatId")({
       { name: "description", content: "שיחה שמורה ב־Michael AI" },
       { property: "og:title", content: `${loaderData?.title ?? "שיחה"} · Michael AI` },
       { property: "og:description", content: "שיחה שמורה ב־Michael AI" },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: ChatPage,

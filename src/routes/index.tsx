@@ -12,6 +12,8 @@ export const Route = createFileRoute("/")({
       { name: "description", content: "פתח שיחה חדשה עם Hermes, OpenClaw או מודל לבחירתך." },
       { property: "og:title", content: "שיחה חדשה · Michael AI" },
       { property: "og:description", content: "פתח שיחה חדשה עם סוכני Michael AI." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: NewChat,

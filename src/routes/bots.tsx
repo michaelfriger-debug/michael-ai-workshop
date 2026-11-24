@@ -11,7 +11,7 @@ import {
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/bots")({
-  head: () => ({ meta: [{ title: "צוות בוטים · Michael AI" }, { name: "description", content: "מנהל שבונה ומנהל צוות בוטים לפרויקט" }] }),
+  head: () => ({ meta: [{ title: "צוות בוטים · Michael AI" }, { name: "description", content: "מנהל שבונה ומנהל צוות בוטים לפרויקט" }, { property: "og:title", content: "צוות בוטים · Michael AI" }, { property: "og:description", content: "מנהל שבונה ומנהל צוות בוטים לפרויקט" }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" }] }),
   component: BotsPage,
 });
 

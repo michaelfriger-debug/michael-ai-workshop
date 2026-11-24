@@ -10,6 +10,8 @@ export const Route = createFileRoute("/w/new")({
       { name: "description", content: "יצירת סביבת עבודה חדשה" },
       { property: "og:title", content: "סביבה חדשה · Michael AI" },
       { property: "og:description", content: "יצירת סביבת עבודה חדשה" },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: NewWorkspace,

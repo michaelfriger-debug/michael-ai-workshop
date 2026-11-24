@@ -13,7 +13,7 @@ import { SupervisionSheet } from "@/components/team/TeamSupervision";
 import { createChatSync } from "@/lib/chatSyncController";
 
 export const Route = createFileRoute("/groups")({
-  head: () => ({ meta: [{ title: "הצוות שלי · Michael AI" }, { name: "description", content: "בוטים וקבוצות עם זיכרון קבוע" }] }),
+  head: () => ({ meta: [{ title: "הצוות שלי · Michael AI" }, { name: "description", content: "בוטים וקבוצות עם זיכרון קבוע" }, { property: "og:title", content: "הצוות שלי · Michael AI" }, { property: "og:description", content: "בוטים וקבוצות עם זיכרון קבוע" }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" }] }),
   component: TeamPage,
 });
 
