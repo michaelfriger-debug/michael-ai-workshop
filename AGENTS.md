@@ -14,3 +14,4 @@
 - src/lib/api.ts is the only module that calls the backend (relative /api/... URLs, shapes copied from legacy/public/index.html); it switches to src/mocks when hostname contains "lovable" or VITE_USE_MOCKS=true.
 - Regular chat history and the selected model live only in src/lib/chatStore.ts (localStorage keys "michael-ai-chats-v2" / "michael-ai-model", legacy-identical shapes) — so old and new clients share history.
 - Hermes daily-life controls use component-memory habit checks and browser speech only; summaries read existing lists without API requests, persistence, or inferred completion dates, so this frontend-only experience does not imply server scheduling or saved streaks.
+- OpenClaw presentation uses browser-safe parsing of returned think tags and catalog capability metadata; only exact OpenClaw IDs returned by the existing model endpoint are selectable in its dedicated selector, because catalog availability does not prove VPS configuration.

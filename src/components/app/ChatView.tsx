@@ -17,6 +17,9 @@ import { PageHeader } from "./PageHeader";
 import { ChatActions } from "./ChatActions";
 import { speak, stopSpeaking } from "@/lib/voice";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { openClawOptions, splitThinking, underlyingModelId } from "@/lib/openclawPresentation";
+import { ThinkingMessage } from "./ThinkingMessage";
 
 /** Shrinks big screenshots/photos before upload (max 1800px, JPEG) so they upload fast and fit model limits. */
 async function shrinkImage(file: File): Promise<File> {
@@ -43,7 +46,7 @@ const OR_TTL = 24 * 60 * 60 * 1000;
 /** Same rule as the server's getAllowedModel(): "provider/model-name". */
 export const OPENROUTER_ID = /^[a-z0-9][a-z0-9-]*\/[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 
-type ModelOption = { id: string; name: string; icon?: string | undefined; price?: string | undefined; tools?: boolean | undefined; image?: boolean | undefined };
+type ModelOption = { id: string; name: string; icon?: string | undefined; price?: string | undefined; tools?: boolean | undefined; image?: boolean | undefined; reasoning?: boolean | undefined; available?: boolean | undefined };
 
 /** True when the cached OpenRouter list says this model outputs images. */
 /** Default model for the 🎨 image button. */
@@ -114,7 +117,7 @@ async function fetchOpenRouterModels(): Promise<ModelOption[]> {
     .filter((m) => typeof m.id === "string" && OPENROUTER_ID.test(m.id))
     .filter((m) => !m.architecture?.output_modalities || m.architecture.output_modalities.includes("text") || m.architecture.output_modalities.includes("image"))
     .filter((m) => isChatModel({ id: m.id, name: m.name || m.id }))
-    .map((m) => ({ id: m.id, name: m.name || m.id, price: m.architecture?.output_modalities?.includes("image") ? imagePriceLabel(m.pricing) : priceLabel(m.pricing), tools: (m.supported_parameters ?? []).includes("tools"), image: !!m.architecture?.output_modalities?.includes("image") }));
+    .map((m) => ({ id: m.id, name: m.name || m.id, price: m.architecture?.output_modalities?.includes("image") ? imagePriceLabel(m.pricing) : priceLabel(m.pricing), tools: (m.supported_parameters ?? []).includes("tools"), image: !!m.architecture?.output_modalities?.includes("image"), reasoning: (m.supported_parameters ?? []).includes("reasoning") }));
   list.sort((a, b) => a.name.localeCompare(b.name));
   writeJson(OR_CACHE_KEY, { at: Date.now(), models: list });
   return list;
@@ -124,7 +127,7 @@ function SectionLabel({ children }: { children: ReactNode }) {
   return <li role="presentation" className="px-3 pt-2 pb-1 text-xs text-muted-foreground">{children}</li>;
 }
 
-export function ModelSelector({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function ModelSelector({ value, onChange, openClawOnly = false }: { value: string; onChange: (v: string) => void; openClawOnly?: boolean }) {
   const [open, setOpen] = useState(false);
   const [models, setModels] = useState<ApiModel[]>([]);
   const [orModels, setOrModels] = useState<ModelOption[]>([]);
@@ -172,32 +175,36 @@ export function ModelSelector({ value, onChange }: { value: string; onChange: (v
 
   const byId = new Map<string, ModelOption>();
   orModels.forEach((m) => byId.set(m.id, m));
-  models.forEach((m) => byId.set(m.id, { id: m.id, name: m.name, icon: m.icon }));
+  models.forEach((m) => byId.set(m.id, { ...byId.get(underlyingModelId(m.id)), id: m.id, name: m.name, icon: m.icon }));
   const serverIds = new Set(models.map((m) => m.id));
+  const discovered = openClawOnly ? openClawOptions(orModels, serverIds) : [];
+  discovered.forEach((m) => { if (!byId.has(m.id)) byId.set(m.id, m); });
 
   const q = query.trim().toLowerCase();
   const match = (m: ModelOption) => !q || m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q);
-  const favList = favs.map((id) => byId.get(id) ?? { id, name: id }).filter(match);
-  const serverList: ModelOption[] = models.filter((m) => !favs.includes(m.id)).map((m) => ({ id: m.id, name: m.name, icon: m.icon })).filter(match);
-  const imageList = orModels.filter((m) => m.image && !serverIds.has(m.id) && !favs.includes(m.id) && match(m));
-  const orList = orModels.filter((m) => !m.image && !serverIds.has(m.id) && !favs.includes(m.id) && match(m)).slice(0, 80);
+  const favList = favs.filter((id) => !openClawOnly || (id.startsWith("openclaw:") && serverIds.has(id))).map((id) => byId.get(id) ?? { id, name: id }).filter(match);
+  const serverList: ModelOption[] = models.filter((m) => (!openClawOnly || m.id.startsWith("openclaw:")) && !favs.includes(m.id)).map((m) => byId.get(m.id) ?? m).filter(match);
+  const imageList = openClawOnly ? [] : orModels.filter((m) => m.image && !serverIds.has(m.id) && !favs.includes(m.id) && match(m));
+  const orList = (openClawOnly ? discovered.filter((m) => !serverIds.has(m.id) && match(m)) : orModels.filter((m) => !m.image && !serverIds.has(m.id) && !favs.includes(m.id) && match(m))).slice(0, 80);
   const nothing = favList.length + serverList.length + imageList.length + orList.length === 0;
 
   const label = byId.get(value)?.name ?? value;
 
-  const pick = (id: string) => { onChange(id); setOpen(false); setQuery(""); };
+  const pick = (id: string) => { if (openClawOnly && !serverIds.has(id)) return; onChange(id); setOpen(false); setQuery(""); };
   const row = (m: ModelOption) => {
     const fav = favs.includes(m.id);
     return (
       <li key={m.id} className="flex items-center">
-        <button
+        <Button variant="ghost"
           role="option"
+          disabled={m.available === false}
           aria-selected={m.id === value}
           onClick={() => pick(m.id)}
-          className={cn("flex min-h-11 min-w-0 flex-1 flex-col items-start justify-center rounded-md px-3 py-1 text-start text-sm hover:bg-accent", m.id === value && "bg-accent font-medium")}
+          className={cn("flex h-auto min-h-11 min-w-0 flex-1 flex-col items-start justify-center whitespace-normal rounded-md px-3 py-1 text-start text-sm", m.id === value && "bg-accent font-medium")}
         >
           <span className="flex w-full min-w-0 items-center gap-1.5">
             <span className="truncate">{m.icon ? `${m.icon} ` : ""}{m.name}</span>
+            {m.reasoning && <span className="shrink-0 rounded bg-accent px-1.5 py-0.5 text-[10px] text-accent-foreground">חשיבה</span>}
             {canBrowse(m.id) ? (
               <MonitorPlay className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-label="יכול לגלוש בדפדפן" />
             ) : (m.image ?? byId.get(m.id)?.image) ? (
@@ -209,14 +216,15 @@ export function ModelSelector({ value, onChange }: { value: string; onChange: (v
             ) : null}
           </span>
           {m.price && <span className="text-xs text-muted-foreground">{m.price}</span>}
-        </button>
-        <button
+          {m.available === false && <span className="text-xs text-muted-foreground">לא מוגדר בשרת</span>}
+        </Button>
+        <Button variant="ghost"
           aria-label={fav ? "הסר ממועדפים" : "הוסף למועדפים"}
           onClick={() => toggleFav(m.id)}
           className="grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent"
         >
           <Star className={cn("size-4", fav && "fill-current text-amber-500")} />
-        </button>
+        </Button>
       </li>
     );
   };
@@ -252,9 +260,9 @@ export function ModelSelector({ value, onChange }: { value: string; onChange: (v
             </div>
             <ul role="listbox" className="min-h-0 flex-1 overflow-y-auto">
               {favList.length > 0 && <><SectionLabel>מועדפים</SectionLabel>{favList.map(row)}</>}
-              {serverList.length > 0 && <><SectionLabel>מודלים קבועים</SectionLabel>{serverList.map(row)}</>}
+              {serverList.length > 0 && <><SectionLabel>{openClawOnly ? "OpenClaw · מודלים זמינים" : "מודלים קבועים"}</SectionLabel>{serverList.map(row)}</>}
               {imageList.length > 0 && <><SectionLabel>🎨 יצירת תמונות</SectionLabel>{imageList.map(row)}</>}
-              {orList.length > 0 && <><SectionLabel>OpenRouter</SectionLabel>{orList.map(row)}</>}
+              {orList.length > 0 && <><SectionLabel>{openClawOnly ? "מודלי חשיבה וקוד · דורשים הגדרה בשרת" : "OpenRouter"}</SectionLabel>{orList.map(row)}</>}
               {orModels.length === 0 && !loadingOr && <li className="px-3 py-2 text-xs text-muted-foreground">לחץ על ↻ כדי לטעון את כל המודלים מ־OpenRouter</li>}
               {loadingOr && orModels.length === 0 && <li className="px-3 py-2 text-xs text-muted-foreground">טוען מודלים…</li>}
               {nothing && q && <li className="px-3 py-2 text-sm text-muted-foreground">לא נמצאו מודלים</li>}
@@ -460,8 +468,10 @@ function InlineEdit({ role, initial, canResend, onCancel, onSave }: {
   );
 }
 
-function Bubble({ m, onRetry, onEdit }: { m: CostedMessage; onRetry: () => void; onEdit?: (() => void) | undefined }) {
-  const tr = useTranslation(m.role === "user" ? m.content.split("\n").filter((l) => !l.startsWith("📄 ")).join("\n").trim() || m.content : m.content);
+function Bubble({ m, onRetry, onEdit, openClaw = false }: { m: CostedMessage; onRetry: () => void; onEdit?: (() => void) | undefined; openClaw?: boolean }) {
+  const isOpenClaw = m.role === "assistant" && (m.model?.startsWith("openclaw:") ?? openClaw);
+  const answer = isOpenClaw ? splitThinking(m.content).answer : m.content;
+  const tr = useTranslation(m.role === "user" ? m.content.split("\n").filter((l) => !l.startsWith("📄 ")).join("\n").trim() || m.content : answer);
   if (m.error)
     return (
       <div role="alert" className="flex w-fit max-w-full flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-error-soft px-3 py-1 text-destructive">
@@ -496,7 +506,7 @@ function Bubble({ m, onRetry, onEdit }: { m: CostedMessage; onRetry: () => void;
     <div className="flex flex-col items-end gap-1">
       <div className="max-w-[92%] rounded-2xl bg-muted px-4 py-3 md:max-w-[75%]">
         {m.author && <div className="mb-1 text-sm text-muted-foreground">{m.author}</div>}
-        {m.content && <Markdown>{m.content}</Markdown>}
+        {m.content && (isOpenClaw ? <ThinkingMessage content={m.content} /> : <Markdown>{m.content}</Markdown>)}
         <TranslationView tr={tr} markdown />
         {m.images && m.images.length > 0 && (
           <div className={cn("grid gap-2", m.images.length > 1 && "sm:grid-cols-2", m.content && "mt-2")}>
@@ -509,8 +519,8 @@ function Bubble({ m, onRetry, onEdit }: { m: CostedMessage; onRetry: () => void;
         )}
         {m.content.trim() && (
           <div className="-mb-1 mt-1 flex">
-            <CopyButton text={m.content} className="text-muted-foreground hover:text-foreground" />
-            <SpeakButton text={m.content} />
+            <CopyButton text={answer} className="text-muted-foreground hover:text-foreground" />
+            <SpeakButton text={answer} />
             <TranslateButton tr={tr} className="text-muted-foreground hover:text-foreground" />
             {onEdit && (
               <button type="button" onClick={onEdit} aria-label="ערוך תשובה" title="ערוך" className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-black/10 hover:text-foreground dark:hover:bg-white/10">
@@ -981,7 +991,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
       {camera && <CameraSheet onClose={() => setCamera(false)} onCapture={(f, p) => { void onCapture(f, p); }} />}
       <PageHeader title={<span className="block max-w-[38vw] truncate sm:max-w-md" title={typeof (liveTitle ?? title) === "string" ? String(liveTitle ?? title) : undefined}>{liveTitle ?? title}</span>}>
         <div className="flex items-center gap-1">
-          <ModelSelector value={model} onChange={setModel} />
+          <ModelSelector value={model} onChange={setModel} openClawOnly={initialModel.startsWith("openclaw:")} />
           {headerActions}
           {isLocal && localId && (
             <ChatActions id={localId} title={liveTitle ?? "שיחה"} open={menuOpen} onOpenChange={setMenuOpen} />
@@ -1009,6 +1019,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
             <Bubble
               key={i}
               m={m}
+              openClaw={effectiveModel.startsWith("openclaw:")}
               onRetry={() => retry(i)}
               onEdit={!thinking && !m.error && (isLocal || m.role === "user")
                 ? () => { if (isLocal) setEditIdx(i); else { setText(m.content); setMessages((p) => p.slice(0, i)); } }
@@ -1016,7 +1027,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
             />
           ))}
           {thinking && (
-            <div className="flex justify-end">{streaming ? <div className="max-w-[92%] rounded-2xl bg-muted px-4 py-3 md:max-w-[75%]"><Markdown>{streaming}</Markdown></div> : <div className="rounded-2xl bg-muted px-4 py-3 text-sm text-muted-foreground animate-pulse">חושב...</div>}</div>
+            <div className="flex justify-end">{streaming ? <div className="min-w-0 max-w-[92%] rounded-2xl bg-muted px-4 py-3 md:max-w-[75%]">{effectiveModel.startsWith("openclaw:") ? <ThinkingMessage content={streaming} streaming /> : <Markdown>{streaming}</Markdown>}</div> : <div className="rounded-2xl bg-muted px-4 py-3 text-sm text-muted-foreground motion-safe:animate-pulse">חושב...</div>}</div>
           )}
           <div ref={endRef} />
         </div>
