@@ -16,9 +16,9 @@ const LIVE_PATHS: Record<string, string> = {
   hermes: "live-browser",
   openclaw: "live-browser-openclaw",
 };
-const fullUrl = (p: string) => `/${p}/vnc.html?autoconnect=1&resize=scale&path=${p}/websockify`;
+export const fullUrl = (p: string) => `/${p}/vnc.html?autoconnect=1&resize=scale&path=${p}/websockify`;
 /** View-only stream, rendered at the browser's real size and shrunk with CSS so the whole screen fits. */
-const thumbUrl = (p: string) => `/${p}/vnc_lite.html?path=${p}/websockify&view_only=true`;
+export const thumbUrl = (p: string) => `/${p}/vnc_lite.html?autoconnect=true&reconnect=true&path=${p}/websockify&view_only=true`;
 const SCREEN_W = 1366; // matches Xvfb / Chromium window size on the server
 const SCREEN_H = 900;
 const LITE_BAR = 26; // vnc_lite status bar height (hidden above the frame)

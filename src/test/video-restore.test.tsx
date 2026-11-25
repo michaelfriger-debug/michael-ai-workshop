@@ -5,6 +5,7 @@ import { getVideo } from "@/lib/api";
 
 vi.mock("@/components/app/PageHeader", () => ({ PageHeader: () => null }));
 vi.mock("@/components/app/SequenceBuilder", () => ({ SequenceBuilder: () => null }));
+vi.mock("@/components/app/CreateTabs", () => ({ CreateTabs: () => null }));
 vi.mock("@/lib/api", () => ({
   getVideo: vi.fn(async (id: string) => ({ id, status: "completed", url: "/refreshed.mp4" })),
   getVideoModels: vi.fn(async () => []),
