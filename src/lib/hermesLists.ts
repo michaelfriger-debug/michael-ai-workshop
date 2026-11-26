@@ -69,8 +69,6 @@ export function parseListCommand(input: string): ListCommand {
   if (m?.[1] && m[2]) return { kind: "add", list: clean(m[1]), items: splitItems(m[2]) };
   m = t.match(/^(?:תוסיף|הוסף|תרשום|רשום|תכניס)\s+(.+?)\s+(?:ל|ב)(?:ה)?רשימ(?:ת|ה של)\s+(.+)$/s);
   if (m?.[1] && m[2]) return { kind: "add", list: clean(m[2]), items: splitItems(m[1]) };
-  m = t.match(/^(?:תוסיף|הוסף|תרשום|רשום)?\s*משימה(?:\s+חדשה)?\s*:?\s+(.+)$/s);
-  if (m?.[1]) return { kind: "add", list: "משימות", items: [m[1].replace(/[.!]+$/, "")] };
   return { kind: "none" };
 }
 
