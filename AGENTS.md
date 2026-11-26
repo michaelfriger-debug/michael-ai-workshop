@@ -16,3 +16,4 @@
 - Hermes daily-life controls use component-memory habit checks and browser speech only; summaries read existing lists without API requests, persistence, or inferred completion dates, so this frontend-only experience does not imply server scheduling or saved streaks.
 - OpenClaw presentation uses browser-safe parsing of returned think tags and catalog capability metadata; only exact OpenClaw IDs returned by the existing model endpoint are selectable in its dedicated selector, because catalog availability does not prove VPS configuration.
 - Browser takeover is a shared AppShell dialog using existing per-agent noVNC URLs; it never collects credentials or claims to pause/hide the screen from the agent, because no server handoff protocol exists.
+- Voice call status is rendered by an inline button from actual chat listening/thinking/reading state; cancellation invalidates pending speech callbacks and auto-send timers to prevent unwanted restarts.

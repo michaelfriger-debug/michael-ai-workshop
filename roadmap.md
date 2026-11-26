@@ -3,6 +3,10 @@
 - [x] Test daily reset and summaries; verify mobile and desktop interactions (10 tests passed; no browser errors).
 - [x] Save changes without publishing.
 
+# Inline voice call
+- [x] Add inline listening/thinking/speaking feedback and cancel stale voice timers/callbacks without adding a screen.
+- [x] All 60 tests pass; desktop/mobile repeated turns, inline states and cancellation verified with simulated recognition, speech and VPS responses. Actual microphone/voice quality and VPS conversation remain unverified; save without publishing.
+
 # OpenClaw presentation upgrade
 - [x] Add a collapsible view for returned think tags, including partial streamed tags.
 - [x] Add reasoning/code discovery with exact server-approved OpenClaw model IDs; unconfigured models remain disabled.

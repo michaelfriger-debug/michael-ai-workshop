@@ -68,6 +68,9 @@
   --color-send: var(--send);
   --color-send-foreground: var(--send-foreground);
   --color-error-soft: var(--error-soft);
+  --color-voice-listening: var(--voice-listening);
+  --color-voice-thinking: var(--voice-thinking);
+  --color-voice-speaking: var(--voice-speaking);
   --font-sans: "Rubik", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 }
@@ -94,6 +97,9 @@
   --input: oklch(0.89 0.006 85);
   --ring: oklch(0.6 0.12 250);
   --success: oklch(0.62 0.13 160);
+  --voice-listening: oklch(0.45 0.13 155);
+  --voice-thinking: oklch(0.48 0.15 250);
+  --voice-speaking: oklch(0.48 0.15 305);
   --user-bubble: oklch(0.94 0.03 245);
   --user-bubble-foreground: oklch(0.35 0.1 250);
   --send: oklch(0.66 0.14 40);
@@ -130,6 +136,9 @@
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.65 0.12 250);
   --success: oklch(0.7 0.14 160);
+  --voice-listening: oklch(0.8 0.13 155);
+  --voice-thinking: oklch(0.8 0.11 250);
+  --voice-speaking: oklch(0.8 0.12 305);
   --user-bubble: oklch(0.32 0.05 250);
   --user-bubble-foreground: oklch(0.92 0.03 245);
   --send: oklch(0.68 0.14 40);
