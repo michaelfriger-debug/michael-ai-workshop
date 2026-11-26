@@ -7,3 +7,7 @@
 - [x] Add a collapsible view for returned think tags, including partial streamed tags.
 - [x] Add reasoning/code discovery with exact server-approved OpenClaw model IDs; unconfigured models remain disabled.
 - [x] Run focused tests and desktop/mobile chat checks against intercepted test responses; save without publishing or VPS changes. Actual VPS model configuration and reasoning delivery remain unverified.
+
+# Browser takeover
+- [x] Add shared Hermes/OpenClaw takeover dialog from sidebar and chat, preserving existing VPS endpoints and disclosing lack of automatic pause/screen privacy.
+- [x] Run 9 focused tests; verify desktop/mobile input, sizing, sidebar opening and preserved chat draft with intercepted frames (no runtime errors). Actual VPS/noVNC connectivity is unverified; no automatic detection/pause or screen privacy is implemented. Save without publishing.

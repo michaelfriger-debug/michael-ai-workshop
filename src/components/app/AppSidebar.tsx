@@ -10,21 +10,18 @@ import { StatusDot } from "./StatusDot";
 import { ChatActions } from "./ChatActions";
 import { WorkspaceActions } from "./WorkspaceActions";
 import { CreditsBadge } from "./CreditsBadge";
+import { Button } from "@/components/ui/button";
+import { LIVE_PATHS, thumbUrl, type LiveAgent } from "@/lib/liveBrowser";
+import { useBrowserTakeover } from "./BrowserTakeover";
+export { fullUrl, thumbUrl } from "@/lib/liveBrowser";
 
-/** Each agent has its own cloud browser (noVNC behind Caddy basic auth, same origin). */
-const LIVE_PATHS: Record<string, string> = {
-  hermes: "live-browser",
-  openclaw: "live-browser-openclaw",
-};
-export const fullUrl = (p: string) => `/${p}/vnc.html?autoconnect=1&resize=scale&path=${p}/websockify`;
-/** View-only stream, rendered at the browser's real size and shrunk with CSS so the whole screen fits. */
-export const thumbUrl = (p: string) => `/${p}/vnc_lite.html?autoconnect=true&reconnect=true&path=${p}/websockify&view_only=true`;
 const SCREEN_W = 1366; // matches Xvfb / Chromium window size on the server
 const SCREEN_H = 900;
 const LITE_BAR = 26; // vnc_lite status bar height (hidden above the frame)
 
 /** Small live preview of the cloud browser, full sidebar width. Click opens the full live view. */
-function LiveThumb({ path, name, onNavigate }: { path: string; name: string; onNavigate?: (() => void) | undefined }) {
+function LiveThumb({ agent, path, name, onNavigate }: { agent: LiveAgent; path: string; name: string; onNavigate?: (() => void) | undefined }) {
+  const takeover = useBrowserTakeover();
   const boxRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(0.18);
   useEffect(() => {
@@ -57,14 +54,12 @@ function LiveThumb({ path, name, onNavigate }: { path: string; name: string; onN
           transformOrigin: "top left",
         }}
       />
-      <a
-        href={fullUrl(path)}
-        target="_blank"
-        rel="noopener"
-        onClick={onNavigate}
-        aria-label={`פתח את הדפדפן של ${name} בצפייה מלאה`}
-        title={`הדפדפן של ${name} — לחץ לצפייה מלאה`}
-        className="absolute inset-0"
+      <Button
+        variant="ghost"
+        onClick={() => { onNavigate?.(); takeover.open(agent); }}
+        aria-label={`פתח חלונית השתלטות על ${name}`}
+        title={`הדפדפן של ${name} — פתח חלונית השתלטות`}
+        className="absolute inset-0 h-full w-full rounded-none p-0 hover:bg-transparent"
       />
       <span className="pointer-events-none absolute bottom-0.5 left-0.5 size-1.5 animate-pulse rounded-full bg-red-500" aria-hidden />
 
@@ -195,7 +190,8 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
 
         <Label>סוכנים</Label>
         {agents.map((a) => {
-          const livePath = LIVE_PATHS[a.id];
+          const liveAgent = a.id === "hermes" || a.id === "openclaw" ? a.id : null;
+          const livePath = liveAgent ? LIVE_PATHS[liveAgent] : null;
           return (
             <div key={a.id} className="mb-1 flex items-center gap-2">
               <Link to="/agent/$agentId" params={{ agentId: a.id }} onClick={onNavigate} className={cn(item, "min-w-0 flex-1 gap-2 px-2", is(`/agent/${a.id}`) && active)}>
@@ -203,7 +199,7 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
                 <span className="min-w-0 flex-1 truncate" title={a.name}>{a.short || a.name}</span>
                 <StatusDot status={a.status} />
               </Link>
-              {livePath && <LiveThumb path={livePath} name={a.name} onNavigate={onNavigate} />}
+              {liveAgent && livePath && <LiveThumb agent={liveAgent} path={livePath} name={a.name} onNavigate={onNavigate} />}
             </div>
           );
         })}

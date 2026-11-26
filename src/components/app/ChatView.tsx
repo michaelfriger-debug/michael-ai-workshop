@@ -20,6 +20,8 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { openClawOptions, splitThinking, underlyingModelId } from "@/lib/openclawPresentation";
 import { ThinkingMessage } from "./ThinkingMessage";
+import { useBrowserTakeover } from "./BrowserTakeover";
+import { liveAgentForModel } from "@/lib/liveBrowser";
 
 /** Shrinks big screenshots/photos before upload (max 1800px, JPEG) so they upload fast and fit model limits. */
 async function shrinkImage(file: File): Promise<File> {
@@ -553,6 +555,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   /** Extra header actions (e.g. "new chat" on agent pages). */
   headerActions?: ReactNode;
 }) {
+  const takeover = useBrowserTakeover();
   const [messages, setMessages] = useState<CostedMessage[]>(initialMessages);
   const [model, setModelState] = useState(initialModel);
   const [text, setText] = useState("");
@@ -683,6 +686,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   const totalCost = messages.reduce((s, m) => s + (typeof m.cost === "number" ? m.cost : 0), 0);
   const agentCapable = isLocal && OPENROUTER_ID.test(model);
   const effectiveModel = agentCapable && agentMode ? `openclaw:openrouter/${model}` : model;
+  const liveAgent = liveAgentForModel(effectiveModel);
 
   const respond = async (history: CostedMessage[], attachmentIds: string[]) => {
     const ctrl = new AbortController();
@@ -991,6 +995,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
       {camera && <CameraSheet onClose={() => setCamera(false)} onCapture={(f, p) => { void onCapture(f, p); }} />}
       <PageHeader title={<span className="block max-w-[38vw] truncate sm:max-w-md" title={typeof (liveTitle ?? title) === "string" ? String(liveTitle ?? title) : undefined}>{liveTitle ?? title}</span>}>
         <div className="flex items-center gap-1">
+          {liveAgent && <Button variant="ghost" size="icon" className="size-11 shrink-0" aria-label="פתח חלונית השתלטות" title="השתלטות על הדפדפן" onClick={() => takeover.open(liveAgent, () => { taRef.current?.focus(); })}><MonitorPlay /></Button>}
           <ModelSelector value={model} onChange={setModel} openClawOnly={initialModel.startsWith("openclaw:")} />
           {headerActions}
           {isLocal && localId && (
