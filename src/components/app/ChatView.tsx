@@ -882,6 +882,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
       const withAnswer = [...next, { role: "assistant" as const, content: listReply, createdAt: Date.now(), model: HERMES_MODEL }];
       setMessages(withAnswer);
       persist(withAnswer);
+      if (voiceModeRef.current) speakVoiceReplyRef.current(listReply, HERMES_MODEL);
       return;
     }
     void respond(next, pending.map((a) => a.id));
