@@ -10,3 +10,13 @@ describe("parseScript", () => {
     expect(parseScript("קריין: מוזיקה\n**דניאל**: טוב", ["דניאל", "נועה"])).toEqual([{ host: 0, text: "טוב" }]);
   });
 });
+
+import { sourcePodcastPrompt } from "@/lib/podcast";
+describe("sourcePodcastPrompt", () => {
+  it("embeds the pasted article and host line format", () => {
+    const p = sourcePodcastPrompt("  כתבה על בינה מלאכותית  ", ["דניאל", "נועה"], "רציני", "short");
+    expect(p).toContain("כתבה על בינה מלאכותית");
+    expect(p).toContain("דניאל: ...");
+    expect(p).toContain("16 תורות");
+  });
+});

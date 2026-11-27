@@ -2,8 +2,9 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Mic, Pause, Play, SkipBack, SkipForward, Square } from "lucide-react";
 import { PageHeader } from "@/components/app/PageHeader";
+import { CopyButton } from "@/components/app/ChatView";
 import { generatePodcastScript, getModels } from "@/lib/api";
-import { estimateMinutes, parseScript, podcastPrompt, type PodcastLength, type PodcastLine } from "@/lib/podcast";
+import { estimateMinutes, parseScript, podcastPrompt, sourcePodcastPrompt, type PodcastLength, type PodcastLine } from "@/lib/podcast";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/podcast")({
@@ -28,6 +29,7 @@ const RATES = [1, 1.25, 1.5];
 
 function PodcastPage() {
   const [topic, setTopic] = useState("");
+  const [mode, setMode] = useState<"topic" | "source">("topic");
   const [hosts, setHosts] = useState<[string, string]>(["דניאל", "נועה"]);
   const [tone, setTone] = useState(TONES[0]!);
   const [length, setLength] = useState<PodcastLength>("short");
@@ -75,7 +77,7 @@ function PodcastPage() {
     try {
       const { models, defaultModel } = await getModels();
       const model = defaultModel ?? models[0]?.id ?? "";
-      const raw = await generatePodcastScript(podcastPrompt(topic, hosts, tone, length), model, topic, hosts, (t) => setLines(parseScript(t, hosts)));
+      const raw = await generatePodcastScript(mode === "source" ? sourcePodcastPrompt(topic, hosts, tone, length) : podcastPrompt(topic, hosts, tone, length), model, mode === "source" ? topic.trim().slice(0, 60) : topic, hosts, (t) => setLines(parseScript(t, hosts)));
       const parsed = parseScript(raw, hosts);
       if (!parsed.length) throw new Error("לא התקבל תסריט תקין. נסה שוב.");
       setLines(parsed);
@@ -93,8 +95,13 @@ function PodcastPage() {
       <PageHeader title="פודקאסט" />
       <div className="mx-auto w-full max-w-3xl space-y-5 p-4">
         <section className="space-y-3 rounded-xl border border-border bg-card p-4">
-          <label className="block text-sm font-medium">נושא הפרק</label>
-          <textarea value={topic} onChange={(e) => setTopic(e.target.value)} rows={3} placeholder="למשל: מה קרה השבוע במניות הטכנולוגיה" className={cn(field, "py-2")} />
+          <div className="flex gap-2">
+            <button onClick={() => setMode("topic")} className={chip(mode === "topic")}>נושא</button>
+            <button onClick={() => setMode("source")} className={chip(mode === "source")}>כתבה / מסמך</button>
+          </div>
+          <label className="block text-sm font-medium">{mode === "source" ? "הדבק את הכתבה או הטקסט המלא" : "נושא הפרק"}</label>
+          <textarea value={topic} onChange={(e) => setTopic(e.target.value)} rows={mode === "source" ? 10 : 3} placeholder={mode === "source" ? "הדבק כאן כתבה, מאמר או סיכום – והמנחים יפרקו אותו לעומק" : "למשל: מה קרה השבוע במניות הטכנולוגיה"} className={cn(field, "py-2")} />
+          {mode === "source" && <p className="text-xs text-muted-foreground">{topic.length.toLocaleString()} תווים</p>}
           <div className="grid grid-cols-2 gap-3">
             {[0, 1].map((h) => (
               <div key={h}>
@@ -128,6 +135,7 @@ function PodcastPage() {
               <button aria-label="עצור" onClick={() => { stop(); setIdx(0); }} className="grid size-11 place-items-center rounded-full border border-border"><Square className="size-4" /></button>
               <button onClick={() => { const r = RATES[(RATES.indexOf(rate) + 1) % RATES.length]!; setRate(r); if (playing) playFrom(idx, r); }} className="min-h-11 rounded-full border border-border px-3 text-sm">{rate}x</button>
             </div>
+            <div className="flex justify-end"><CopyButton text={lines.map((l) => `${hosts[l.host]}: ${l.text}`).join("\n")} /></div>
             <p className="text-center text-xs text-muted-foreground">שורה {idx + 1} מתוך {lines.length} · כ־{estimateMinutes(lines)} דק׳</p>
             <div className="max-h-[50vh] space-y-2 overflow-y-auto">
               {lines.map((l, i) => (

@@ -12,6 +12,23 @@ ${hosts[0]}: ...
 ${hosts[1]}: ...`;
 }
 
+/** NotebookLM-style deep dive built from a pasted article/document. */
+export function sourcePodcastPrompt(source: string, hosts: [string, string], tone: string, length: PodcastLength): string {
+  return `המר את החומר המצורף לתסריט פודקאסט חי בסגנון Deep Dive, בעברית מדוברת וטבעית.
+${hosts[0]}: המנחה הסקרן והמאתגר – שואל את השאלות של המאזין ומבקש הסברים פשוטים ודוגמאות.
+${hosts[1]}: המומחית שקראה את החומר לעומק – מביאה תובנות ומסבירה בעזרת אנלוגיות. טון: ${tone}.
+פתיח עם Hook, פירוק 2–3 הנקודות המרכזיות והמפתיעות בחומר, וסגיר עם מסקנה מעשית. הישאר נאמן לחומר ואל תמציא עובדות.
+בערך ${LENGTH_LINES[length]} תורות דיבור. בלי כותרות, בלי Markdown, בלי הוראות במה.
+כל שורה בפורמט המדויק:
+${hosts[0]}: ...
+${hosts[1]}: ...
+
+החומר:
+"""
+${source.trim()}
+"""`;
+}
+
 export function parseScript(raw: string, hosts: [string, string]): PodcastLine[] {
   const out: PodcastLine[] = [];
   for (const line of raw.split("\n")) {
