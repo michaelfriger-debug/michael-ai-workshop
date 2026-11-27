@@ -56,6 +56,7 @@ export function useServerSpeech() {
       const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
       const fetchPart = async (part: string): Promise<Blob> => {
         const res = await fetch("/api/tts", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: part }), signal: ctrl.signal });
+        console.info("[tts] server", res.status);
         if (res.status !== 200) {
           let code = `http_${res.status}`;
           try { const j = await res.json() as { error?: unknown }; if (typeof j.error === "string") code = j.error; } catch { /* ignore */ }
@@ -69,6 +70,7 @@ export function useServerSpeech() {
         if (run !== runRef.current) return;
         clearTimeout(timer);
         ctrl.abort();
+        console.info("[tts] fallback", err instanceof TtsError ? err.code : err instanceof Error ? err.message || err.name : String(err));
         if (err instanceof TtsError && err.code === "daily_limit" && !dailyLimitToastShown) {
           dailyLimitToastShown = true;
           toast("המכסה היומית של הקול נגמרה, עובר לקול הרגיל");

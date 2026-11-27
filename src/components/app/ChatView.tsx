@@ -732,6 +732,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
         if (answer.trim()) persist(next);
         return next;
       });
+      if (voiceModeRef.current && answer.trim()) speakVoiceReplyRef.current(answer, effectiveModel);
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 0)) {
         setMessages((p) => [...p, { role: "assistant", content: "", error: e instanceof Error ? e.message : "אירעה שגיאה" }]);
@@ -813,19 +814,22 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
     if (voiceModeRef.current && text.trim() && !thinking && !uploading) { awaitingVoiceReply.current = true; send(); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [voiceSend, listening]);
-  useEffect(() => {
-    if (thinking || !awaitingVoiceReply.current) return;
+  /** Voice call only: read the final, complete reply with server TTS, then listen again. */
+  const speakVoiceReply = (answer: string, replyModel: string) => {
     awaitingVoiceReply.current = false;
-    const last = messages[messages.length - 1];
-    if (!voiceModeRef.current || !last || last.role !== "assistant" || last.error) return;
+    if (!voiceModeRef.current) return;
+    const spoken = replyModel.startsWith("openclaw:") ? splitThinking(answer).answer : answer;
+    if (!spoken.trim()) return;
     const session = voiceSessionRef.current;
     setVoiceSpeaking(true);
-    void serverSpeech.speak(last.model?.startsWith("openclaw:") ? splitThinking(last.content).answer : last.content).then(() => {
+    void serverSpeech.speak(spoken).then(() => {
       if (session !== voiceSessionRef.current) return;
       setVoiceSpeaking(false);
       if (voiceModeRef.current) toggleMicRef.current();
     });
-  }, [thinking, messages]);
+  };
+  const speakVoiceReplyRef = useRef(speakVoiceReply);
+  speakVoiceReplyRef.current = speakVoiceReply;
   const toggleVoiceMode = () => {
     const v = !voiceMode;
     voiceSessionRef.current++;
