@@ -1,10 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { Loader2, Mic, Pause, Play, SkipBack, SkipForward, Square } from "lucide-react";
+import { Hand, Loader2, Mic, Pause, Play, SkipBack, SkipForward, Square } from "lucide-react";
 import { PageHeader } from "@/components/app/PageHeader";
 import { CopyButton } from "@/components/app/ChatView";
 import { generatePodcastScript, getModels } from "@/lib/api";
-import { DYNAMICS, type PodcastDynamic, estimateMinutes, parseScript, podcastPrompt, sourcePodcastPrompt, type PodcastLength, type PodcastLine } from "@/lib/podcast";
+import { DYNAMICS, type PodcastDynamic, estimateMinutes, interruptionPrompt, parseScript, podcastPrompt, sourcePodcastPrompt, type PodcastLength, type PodcastLine } from "@/lib/podcast";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/podcast")({
@@ -40,15 +40,18 @@ function PodcastPage() {
   const [idx, setIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [rate, setRate] = useState(1);
+  const [interrupt, setInterrupt] = useState<null | { text: string; listening: boolean; busy: boolean }>(null);
+  const recRef = useRef<{ stop: () => void } | null>(null);
+  const silence = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tok = useRef(0);
   const lineRefs = useRef<(HTMLDivElement | null)[]>([]);
 
-  useEffect(() => () => { tok.current++; window.speechSynthesis?.cancel(); }, []);
+  useEffect(() => () => { tok.current++; window.speechSynthesis?.cancel(); recRef.current?.stop(); if (silence.current) clearTimeout(silence.current); }, []);
   useEffect(() => { lineRefs.current[idx]?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [idx]);
 
   const stop = () => { tok.current++; window.speechSynthesis?.cancel(); setPlaying(false); };
 
-  const playFrom = (i: number, r = rate) => {
+  const playFrom = (i: number, r = rate, list = lines) => {
     if (!("speechSynthesis" in window)) { setError("הדפדפן לא תומך בהקראה"); return; }
     tok.current++; window.speechSynthesis.cancel();
     const my = tok.current;
@@ -56,9 +59,10 @@ function PodcastPage() {
     setPlaying(true);
     const say = (k: number) => {
       if (my !== tok.current) return;
-      const l = lines[k];
+      const l = list[k];
       if (!l) { setPlaying(false); setIdx(0); return; }
       setIdx(k);
+      if (l.user) { say(k + 1); return; }
       const u = new SpeechSynthesisUtterance(l.text);
       u.lang = "he-IL";
       const v = he[l.host % Math.max(he.length, 1)];
@@ -85,6 +89,49 @@ function PodcastPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "היצירה נכשלה");
     } finally { setBusy(false); }
+  };
+
+  const stopListening = () => { if (silence.current) clearTimeout(silence.current); silence.current = null; const r = recRef.current; recRef.current = null; r?.stop(); };
+
+  const submitInterrupt = async (text: string) => {
+    stopListening();
+    if (!text.trim()) { setInterrupt(null); return; }
+    setInterrupt({ text, listening: false, busy: true });
+    const at = Math.min(idx + 1, lines.length);
+    const before = [...lines.slice(0, at), { host: 0 as const, text: text.trim(), user: true }];
+    try {
+      const { models, defaultModel } = await getModels();
+      const raw = await generatePodcastScript(interruptionPrompt(before, text, hosts, tone, dynamic), defaultModel ?? models[0]?.id ?? "", "התפרצות", hosts, () => {});
+      const reply = parseScript(raw, hosts);
+      if (!reply.length) throw new Error("המנחים לא הצליחו להגיב. נסה שוב.");
+      const next = [...before, ...reply, ...lines.slice(at)];
+      setLines(next); setInterrupt(null);
+      playFrom(at, rate, next);
+    } catch (e) {
+      setInterrupt({ text, listening: false, busy: false });
+      setError(e instanceof Error ? e.message : "התגובה נכשלה");
+    }
+  };
+
+  const startInterrupt = () => {
+    stop(); setError("");
+    const W = window as unknown as { SpeechRecognition?: new () => any; webkitSpeechRecognition?: new () => any };
+    const SR = W.SpeechRecognition ?? W.webkitSpeechRecognition;
+    if (!SR) { setInterrupt({ text: "", listening: false, busy: false }); return; }
+    const rec = new SR();
+    rec.lang = "he-IL"; rec.continuous = true; rec.interimResults = true;
+    let text = "";
+    rec.onresult = (ev: any) => {
+      text = Array.from(ev.results as ArrayLike<any>).map((r: any) => r[0]?.transcript ?? "").join(" ").trim();
+      setInterrupt({ text, listening: true, busy: false });
+      if (silence.current) clearTimeout(silence.current);
+      silence.current = setTimeout(() => { if (recRef.current === rec) void submitInterrupt(text); }, 1500);
+    };
+    rec.onerror = () => { if (recRef.current === rec) { recRef.current = null; setInterrupt((p) => p && { ...p, listening: false }); } };
+    rec.onend = () => { if (recRef.current === rec) { recRef.current = null; setInterrupt((p) => p && { ...p, listening: false }); } };
+    recRef.current = rec;
+    setInterrupt({ text: "", listening: true, busy: false });
+    try { rec.start(); } catch { recRef.current = null; setInterrupt({ text: "", listening: false, busy: false }); }
   };
 
   const jump = (d: number) => { const n = Math.min(Math.max(idx + d, 0), Math.max(lines.length - 1, 0)); setIdx(n); if (playing) playFrom(n); };
@@ -138,13 +185,27 @@ function PodcastPage() {
               <button aria-label="עצור" onClick={() => { stop(); setIdx(0); }} className="grid size-11 place-items-center rounded-full border border-border"><Square className="size-4" /></button>
               <button onClick={() => { const r = RATES[(RATES.indexOf(rate) + 1) % RATES.length]!; setRate(r); if (playing) playFrom(idx, r); }} className="min-h-11 rounded-full border border-border px-3 text-sm">{rate}x</button>
             </div>
-            <div className="flex justify-end"><CopyButton text={lines.map((l) => `${hosts[l.host]}: ${l.text}`).join("\n")} /></div>
+            {!interrupt ? (
+              <button onClick={startInterrupt} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-primary bg-primary/10 px-4 font-medium text-primary"><Hand className="size-4" /> התפרץ לשיחה</button>
+            ) : (
+              <div className="space-y-2 rounded-lg border border-primary/40 bg-primary/5 p-3">
+                <p className="flex items-center gap-2 text-sm font-medium">
+                  {interrupt.busy ? <><Loader2 className="size-4 animate-spin" /> המנחים מגיבים לך...</> : interrupt.listening ? <><Mic className="size-4 animate-pulse text-primary" /> מקשיב... דבר חופשי</> : "כתוב או אמור מה אתה רוצה להגיד"}
+                </p>
+                <textarea value={interrupt.text} disabled={interrupt.busy} rows={2} onChange={(e) => { stopListening(); setInterrupt({ text: e.target.value, listening: false, busy: false }); }} className={cn(field, "py-2")} placeholder="ההערה שלך למנחים" />
+                <div className="flex gap-2">
+                  <button disabled={interrupt.busy || !interrupt.text.trim()} onClick={() => void submitInterrupt(interrupt.text)} className="min-h-11 flex-1 rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground disabled:opacity-50">הגב עכשיו</button>
+                  <button disabled={interrupt.busy} onClick={() => { stopListening(); setInterrupt(null); }} className="min-h-11 rounded-lg border border-border px-3 text-sm disabled:opacity-50">ביטול</button>
+                </div>
+              </div>
+            )}
+            <div className="flex justify-end"><CopyButton text={lines.map((l) => `${l.user ? "מיכאל" : hosts[l.host]}: ${l.text}`).join("\n")} /></div>
             <p className="text-center text-xs text-muted-foreground">שורה {idx + 1} מתוך {lines.length} · כ־{estimateMinutes(lines)} דק׳</p>
             <div className="max-h-[50vh] space-y-2 overflow-y-auto">
               {lines.map((l, i) => (
                 <div key={i} ref={(el) => { lineRefs.current[i] = el; }} onClick={() => { setIdx(i); if (playing) playFrom(i); }}
                   className={cn("cursor-pointer rounded-lg p-2 text-sm transition", i === idx ? "bg-primary/10 ring-1 ring-primary" : "hover:bg-muted")}>
-                  <b className={l.host === 0 ? "text-primary" : "text-accent-foreground"}>{hosts[l.host]}:</b> {l.text}
+                  <b className={l.user ? "text-muted-foreground" : l.host === 0 ? "text-primary" : "text-accent-foreground"}>{l.user ? "מיכאל (אתה)" : hosts[l.host]}:</b> {l.text}
                 </div>
               ))}
             </div>

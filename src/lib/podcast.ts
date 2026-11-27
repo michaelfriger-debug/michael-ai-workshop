@@ -1,5 +1,5 @@
 /** Two-host Hebrew podcast: prompt + script parsing (pure, browser-safe). */
-export interface PodcastLine { host: 0 | 1; text: string }
+export interface PodcastLine { host: 0 | 1; text: string; /** listener interruption (not spoken) */ user?: boolean }
 export type PodcastLength = "short" | "medium" | "long";
 export type PodcastDynamic = "classic" | "debate" | "teacher" | "interview";
 export const DYNAMICS: { id: PodcastDynamic; label: string; roles: [string, string] }[] = [
@@ -63,4 +63,21 @@ export function parseScript(raw: string, hosts: [string, string]): PodcastLine[]
 export function estimateMinutes(lines: PodcastLine[]): number {
   const words = lines.reduce((n, l) => n + l.text.split(/\s+/).length, 0);
   return Math.max(1, Math.round(words / 140));
+}
+
+/** Live interruption: hosts react to the listener's comment, continuing from the script so far. */
+export function interruptionPrompt(lines: PodcastLine[], comment: string, hosts: [string, string], tone: string, dynamic: PodcastDynamic = "classic", listener = "מיכאל"): string {
+  const dyn = dynamicInstructions(dynamic, hosts);
+  const ctx = lines.slice(-12).map((l) => `${l.user ? listener : hosts[l.host]}: ${l.text}`).join("\n");
+  return `אתם מנחי פודקאסט חי בעברית מדוברת: ${hosts[0]} ו-${hosts[1]}. טון: ${tone}.${dyn ? "\n" + dyn : ""}
+המאזין ${listener} התפרץ לשיחה. הגיבו ישירות ובאופן אישי למה שאמר (פנו אליו בשמו), ואז חזרו בטבעיות לנושא.
+כתבו 3–5 תורות דיבור בלבד. בלי כותרות, בלי Markdown, בלי הוראות במה.
+כל שורה בפורמט המדויק:
+${hosts[0]}: ...
+${hosts[1]}: ...
+
+השיחה עד כה:
+${ctx}
+
+${listener}: ${comment.trim()}`;
 }
