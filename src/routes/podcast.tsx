@@ -4,7 +4,7 @@ import { Loader2, Mic, Pause, Play, SkipBack, SkipForward, Square } from "lucide
 import { PageHeader } from "@/components/app/PageHeader";
 import { CopyButton } from "@/components/app/ChatView";
 import { generatePodcastScript, getModels } from "@/lib/api";
-import { estimateMinutes, parseScript, podcastPrompt, sourcePodcastPrompt, type PodcastLength, type PodcastLine } from "@/lib/podcast";
+import { DYNAMICS, type PodcastDynamic, estimateMinutes, parseScript, podcastPrompt, sourcePodcastPrompt, type PodcastLength, type PodcastLine } from "@/lib/podcast";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/podcast")({
@@ -32,6 +32,7 @@ function PodcastPage() {
   const [mode, setMode] = useState<"topic" | "source">("topic");
   const [hosts, setHosts] = useState<[string, string]>(["דניאל", "נועה"]);
   const [tone, setTone] = useState(TONES[0]!);
+  const [dynamic, setDynamic] = useState<PodcastDynamic>("classic");
   const [length, setLength] = useState<PodcastLength>("short");
   const [lines, setLines] = useState<PodcastLine[]>([]);
   const [busy, setBusy] = useState(false);
@@ -77,7 +78,7 @@ function PodcastPage() {
     try {
       const { models, defaultModel } = await getModels();
       const model = defaultModel ?? models[0]?.id ?? "";
-      const raw = await generatePodcastScript(mode === "source" ? sourcePodcastPrompt(topic, hosts, tone, length) : podcastPrompt(topic, hosts, tone, length), model, mode === "source" ? topic.trim().slice(0, 60) : topic, hosts, (t) => setLines(parseScript(t, hosts)));
+      const raw = await generatePodcastScript(mode === "source" ? sourcePodcastPrompt(topic, hosts, tone, length, dynamic) : podcastPrompt(topic, hosts, tone, length, dynamic), model, mode === "source" ? topic.trim().slice(0, 60) : topic, hosts, (t) => setLines(parseScript(t, hosts)));
       const parsed = parseScript(raw, hosts);
       if (!parsed.length) throw new Error("לא התקבל תסריט תקין. נסה שוב.");
       setLines(parsed);
@@ -102,10 +103,12 @@ function PodcastPage() {
           <label className="block text-sm font-medium">{mode === "source" ? "הדבק את הכתבה או הטקסט המלא" : "נושא הפרק"}</label>
           <textarea value={topic} onChange={(e) => setTopic(e.target.value)} rows={mode === "source" ? 10 : 3} placeholder={mode === "source" ? "הדבק כאן כתבה, מאמר או סיכום – והמנחים יפרקו אותו לעומק" : "למשל: מה קרה השבוע במניות הטכנולוגיה"} className={cn(field, "py-2")} />
           {mode === "source" && <p className="text-xs text-muted-foreground">{topic.length.toLocaleString()} תווים</p>}
+          <label className="block text-sm font-medium">דינמיקת מנחים</label>
+          <div className="flex flex-wrap gap-2">{DYNAMICS.map((d) => <button key={d.id} onClick={() => setDynamic(d.id)} className={chip(dynamic === d.id)}>{d.label}</button>)}</div>
           <div className="grid grid-cols-2 gap-3">
             {[0, 1].map((h) => (
               <div key={h}>
-                <label className="mb-1 block text-xs text-muted-foreground">מנחה {h + 1}</label>
+                <label className="mb-1 block text-xs text-muted-foreground">מנחה {h + 1} · {DYNAMICS.find((d) => d.id === dynamic)!.roles[h]}</label>
                 <input value={hosts[h]} onChange={(e) => { const n = [...hosts] as [string, string]; n[h] = e.target.value; setHosts(n); }} className={field} />
               </div>
             ))}

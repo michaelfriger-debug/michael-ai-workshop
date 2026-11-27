@@ -20,3 +20,11 @@ describe("sourcePodcastPrompt", () => {
     expect(p).toContain("16 תורות");
   });
 });
+
+import { podcastPrompt as pp2, sourcePodcastPrompt as sp2 } from "@/lib/podcast";
+describe("host dynamics", () => {
+  it("debate adds skeptic instructions", () => { expect(pp2("x", ["א", "ב"], "t", "short", "debate")).toContain("ויכוח סוער"); });
+  it("teacher applies to source mode", () => { expect(sp2("x", ["א", "ב"], "t", "short", "teacher")).toContain("מורה ותלמיד"); });
+  it("interview adds interviewer", () => { expect(pp2("x", ["א", "ב"], "t", "short", "interview")).toContain("ראיון עיתונאי"); });
+  it("classic adds nothing", () => { expect(pp2("x", ["א", "ב"], "t", "short")).not.toContain("דינמיקה"); });
+});
