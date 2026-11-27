@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { Hand, Loader2, Mic, Pause, Play, SkipBack, SkipForward, Square } from "lucide-react";
+import { Download, Hand, Loader2, Mic, Pause, Play, Share2, SkipBack, SkipForward, Square, Trash2 } from "lucide-react";
+import { episodeFileName, episodeText, loadEpisodes, saveEpisodes, upsertEpisode, type SavedEpisode } from "@/lib/podcastLibrary";
 import { PageHeader } from "@/components/app/PageHeader";
 import { CopyButton } from "@/components/app/ChatView";
 import { generatePodcastScript, getModels } from "@/lib/api";
@@ -45,6 +46,33 @@ function PodcastPage() {
   const silence = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tok = useRef(0);
   const lineRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const [library, setLibrary] = useState<SavedEpisode[]>([]);
+  const [epId, setEpId] = useState<string | null>(null);
+  const [epTitle, setEpTitle] = useState("");
+  const [epAt, setEpAt] = useState(0);
+  useEffect(() => { setLibrary(loadEpisodes()); }, []);
+
+  const persist = (next: PodcastLine[], id: string, title: string, at: number) => {
+    const ep: SavedEpisode = { id, title, createdAt: at, hosts, dynamic, tone, minutes: estimateMinutes(next), lines: next };
+    setLibrary((prev) => { const l = upsertEpisode(prev, ep); saveEpisodes(l); return l; });
+  };
+  const openEpisode = (e: SavedEpisode) => {
+    stop(); setLines(e.lines); setHosts(e.hosts); setDynamic(e.dynamic); setTone(e.tone); setIdx(0);
+    setEpId(e.id); setEpTitle(e.title); setEpAt(e.createdAt); setError("");
+  };
+  const removeEpisode = (id: string) => {
+    setLibrary((prev) => { const l = prev.filter((e) => e.id !== id); saveEpisodes(l); return l; });
+    if (id === epId) { stop(); setLines([]); setEpId(null); }
+  };
+  const currentText = () => episodeText({ title: epTitle || "פרק", createdAt: epAt || Date.now(), hosts, minutes: estimateMinutes(lines), lines }, DYNAMICS.find((d) => d.id === dynamic)?.label);
+  const downloadScript = () => {
+    const blob = new Blob([currentText()], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob); const a = document.createElement("a");
+    a.href = url; a.download = episodeFileName(epTitle); document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  };
+  const canShare = typeof navigator !== "undefined" && "share" in navigator;
+  const shareScript = async () => { try { await navigator.share({ title: epTitle, text: currentText() }); } catch { /* cancelled */ } };
 
   useEffect(() => () => { tok.current++; window.speechSynthesis?.cancel(); recRef.current?.stop(); if (silence.current) clearTimeout(silence.current); }, []);
   useEffect(() => { lineRefs.current[idx]?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [idx]);
@@ -86,6 +114,8 @@ function PodcastPage() {
       const parsed = parseScript(raw, hosts);
       if (!parsed.length) throw new Error("לא התקבל תסריט תקין. נסה שוב.");
       setLines(parsed);
+      const id = `${Date.now()}`; const title = topic.trim().replace(/\s+/g, " ").slice(0, 60); const at = Date.now();
+      setEpId(id); setEpTitle(title); setEpAt(at); persist(parsed, id, title, at);
     } catch (e) {
       setError(e instanceof Error ? e.message : "היצירה נכשלה");
     } finally { setBusy(false); }
@@ -106,6 +136,7 @@ function PodcastPage() {
       if (!reply.length) throw new Error("המנחים לא הצליחו להגיב. נסה שוב.");
       const next = [...before, ...reply, ...lines.slice(at)];
       setLines(next); setInterrupt(null);
+      if (epId) persist(next, epId, epTitle, epAt);
       playFrom(at, rate, next);
     } catch (e) {
       setInterrupt({ text, listening: false, busy: false });
@@ -199,7 +230,11 @@ function PodcastPage() {
                 </div>
               </div>
             )}
-            <div className="flex justify-end"><CopyButton text={lines.map((l) => `${l.user ? "מיכאל" : hosts[l.host]}: ${l.text}`).join("\n")} /></div>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <CopyButton text={lines.map((l) => `${l.user ? "מיכאל" : hosts[l.host]}: ${l.text}`).join("\n")} />
+              <button onClick={downloadScript} className="flex min-h-11 items-center gap-1 rounded-lg border border-border px-3 text-sm"><Download className="size-4" /> הורד קובץ</button>
+              {canShare && <button onClick={() => void shareScript()} className="flex min-h-11 items-center gap-1 rounded-lg border border-border px-3 text-sm"><Share2 className="size-4" /> שתף</button>}
+            </div>
             <p className="text-center text-xs text-muted-foreground">שורה {idx + 1} מתוך {lines.length} · כ־{estimateMinutes(lines)} דק׳</p>
             <div className="max-h-[50vh] space-y-2 overflow-y-auto">
               {lines.map((l, i) => (
@@ -209,6 +244,21 @@ function PodcastPage() {
                 </div>
               ))}
             </div>
+          </section>
+        )}
+
+        {library.length > 0 && (
+          <section className="space-y-2 rounded-xl border border-border bg-card p-4">
+            <h2 className="font-semibold">הפרקים שלי</h2>
+            {library.map((e) => (
+              <div key={e.id} className={cn("flex items-center gap-2 rounded-lg border p-2", e.id === epId ? "border-primary bg-primary/5" : "border-border")}>
+                <button onClick={() => openEpisode(e)} className="min-h-11 min-w-0 flex-1 text-start">
+                  <span className="block truncate text-sm font-medium">{e.title || "פרק"}</span>
+                  <span className="block text-xs text-muted-foreground">{new Date(e.createdAt).toLocaleDateString("he-IL")} · {e.hosts.join(" ו")} · כ־{e.minutes} דק׳</span>
+                </button>
+                <button aria-label="מחק פרק" onClick={() => removeEpisode(e.id)} className="grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground hover:text-destructive"><Trash2 className="size-4" /></button>
+              </div>
+            ))}
           </section>
         )}
       </div>
