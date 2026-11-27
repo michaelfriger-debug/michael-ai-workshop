@@ -7,6 +7,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { ApiError, CHAT_ACCEPT, HERMES_MODEL, MAX_UPLOAD_BYTES, getModels, generateImage, getWorkspaceList, streamChat, uploadChatAttachment, workspaceReply, type ApiModel, type ChatUsage } from "@/lib/api";
 import { autoTitle, createLocalChat, getLocalChat, getStoredModel, saveLocalChat, setStoredModel, useLocalChats, type LegacyMessage } from "@/lib/chatStore";
 import { applyListCommand, parseListCommand } from "@/lib/hermesLists";
+import { useServerSpeech } from "@/hooks/use-server-speech";
 import { useWakeLock } from "@/hooks/use-wake-lock";
 import { setChatActive } from "@/lib/activeChats";
 import { ARCHIVE_ACCEPT, archiveToText, extractArchive, isArchive } from "@/lib/archive";
@@ -579,6 +580,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   const silenceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => { try { const v = localStorage.getItem("michael-ai-voice-mode") === "1"; setVoiceMode(v); voiceModeRef.current = v; } catch { /* ignore */ } }, []);
   useWakeLock(voiceMode);
+  const serverSpeech = useServerSpeech();
   const fileRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const isLocal = !(workspaceId && chatId);
@@ -747,6 +749,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   const baseTextRef = useRef("");
   const wantRef = useRef(false);
   const toggleMic = () => {
+    serverSpeech.stop();
     stopSpeaking();
     setVoiceSpeaking(false);
     if (listening) { wantRef.current = false; recRef.current?.stop(); return; }
@@ -768,6 +771,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
         for (let i = 0; i < e.results.length; i++) s += e.results[i]?.[0].transcript ?? "";
         session = s.trim();
         setText(baseTextRef.current + session);
+        if (voiceModeRef.current && session) serverSpeech.stop();
         if (voiceModeRef.current && session) {
           if (silenceRef.current) clearTimeout(silenceRef.current);
           silenceRef.current = setTimeout(() => { voiceSendRef.current = true; wantRef.current = false; recRef.current?.stop(); }, 1500);
@@ -796,6 +800,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
     voiceSendRef.current = false;
     if (silenceRef.current) clearTimeout(silenceRef.current);
     if (recRef.current) { recRef.current.onend = null; recRef.current.stop(); }
+    serverSpeech.stop();
     stopSpeaking();
   }, []);
   // Voice mode: send after a pause, read the reply aloud, then listen again.
@@ -815,7 +820,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
     if (!voiceModeRef.current || !last || last.role !== "assistant" || last.error) return;
     const session = voiceSessionRef.current;
     setVoiceSpeaking(true);
-    speak(last.model?.startsWith("openclaw:") ? splitThinking(last.content).answer : last.content, () => {
+    void serverSpeech.speak(last.model?.startsWith("openclaw:") ? splitThinking(last.content).answer : last.content).then(() => {
       if (session !== voiceSessionRef.current) return;
       setVoiceSpeaking(false);
       if (voiceModeRef.current) toggleMicRef.current();
@@ -832,11 +837,12 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
       setVoiceSend(false);
       if (silenceRef.current) { clearTimeout(silenceRef.current); silenceRef.current = null; }
       setVoiceSpeaking(false);
+      serverSpeech.stop();
       stopSpeaking();
       wantRef.current = false;
       recRef.current?.stop();
     }
-    else { toast("מצב שיחה קולית: דבר, והרמס יענה בקול"); if (!listening) toggleMic(); }
+    else { serverSpeech.unlock(); toast("מצב שיחה קולית: דבר, והרמס יענה בקול"); if (!listening) toggleMic(); }
   };
 
   // Camera: take a photo, attach it and send with the chosen question

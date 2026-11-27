@@ -17,3 +17,4 @@
 - OpenClaw presentation uses browser-safe parsing of returned think tags and catalog capability metadata; only exact OpenClaw IDs returned by the existing model endpoint are selectable in its dedicated selector, because catalog availability does not prove VPS configuration.
 - Browser takeover is a shared AppShell dialog using existing per-agent noVNC URLs; it never collects credentials or claims to pause/hide the screen from the agent, because no server handoff protocol exists.
 - Voice call status is rendered by an inline button from actual chat listening/thinking/reading state; cancellation invalidates pending speech callbacks and auto-send timers to prevent unwanted restarts.
+- Voice-call replies use the reusable useServerSpeech hook (server /api/tts with silent speechSynthesis fallback); stop() never resolves speak() so cancelled playback can't restart listening.

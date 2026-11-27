@@ -48,6 +48,7 @@ beforeEach(() => {
   vi.stubGlobal("speechSynthesis", { cancel: vi.fn(), getVoices: () => [], speak: (u: Utterance) => { utterance = u; } });
   vi.mocked(streamChat).mockImplementation(() => new Promise<string>((resolve) => { reply = resolve; }));
   Element.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("offline"))));
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
@@ -61,8 +62,9 @@ describe("inline continuous voice", () => {
     expect(streamChat).toHaveBeenCalledTimes(1);
     expect(vi.mocked(streamChat).mock.calls[0]?.[0].messages.at(-1)?.content).toBe("שלום הרמס");
     await act(async () => reply?.("שלום מיכאל"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(utterance?.text).toBe("שלום מיכאל");
-    act(() => utterance?.onend?.());
+    await act(async () => { utterance?.onend?.(); await Promise.resolve(); });
     expect(Recognition.starts).toBe(2);
     act(() => Recognition.latest?.result("מה שלומך"));
     await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
@@ -86,10 +88,31 @@ describe("inline continuous voice", () => {
     act(() => Recognition.latest?.result("שלום"));
     await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
     await act(async () => reply?.("שלום לך"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     const stale = utterance;
     turnOff();
     act(() => stale?.onend?.());
     expect(Recognition.starts).toBe(1);
     expect(window.speechSynthesis.cancel).toHaveBeenCalled();
+  });
+
+  it("plays the reply from the server voice and listens again when it ends", async () => {
+    const audios: { onended: (() => void) | null; play: () => Promise<void>; pause: () => void; src: string }[] = [];
+    vi.stubGlobal("Audio", class { src = ""; onended: (() => void) | null = null; onerror = null; constructor() { audios.push(this); } play() { return Promise.resolve(); } pause() {} });
+    URL.createObjectURL = vi.fn(() => "blob:x");
+    URL.revokeObjectURL = vi.fn();
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(new Blob(["mp3"]), { status: 200 })));
+    vi.stubGlobal("fetch", fetchMock);
+    start();
+    fireEvent.click(screen.getByRole("button", { name: "שיחה קולית" }));
+    act(() => Recognition.latest?.result("שלום"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    await act(async () => reply?.("שלום מיכאל"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(fetchMock).toHaveBeenCalledWith("/api/tts", expect.objectContaining({ method: "POST", body: JSON.stringify({ text: "שלום מיכאל" }) }));
+    expect(utterance).toBeUndefined();
+    expect(Recognition.starts).toBe(1);
+    await act(async () => { audios[0]?.onended?.(); await vi.advanceTimersByTimeAsync(0); });
+    expect(Recognition.starts).toBe(2);
   });
 });
