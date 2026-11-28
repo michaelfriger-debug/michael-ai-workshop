@@ -34,18 +34,23 @@ import {
   type VideoVoiceoverSettings,
 } from "@/components/app/VideoVoiceover";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { VideoGenerationControls } from "@/components/app/VideoGenerationControls";
+import { EMPTY_GENERATION, composeGenerationPrompt, hasGenerationSettings, type GenerationSettings } from "@/lib/videoGeneration";
+import { generationDemo } from "@/mocks/videoGeneration";
+import { isMockMode } from "@/lib/api";
 
 export const Route = createFileRoute("/video")({
   head: () => ({
     meta: [
       { title: "סרטונים · Michael AI" },
       { property: "og:title", content: "סרטונים · Michael AI" },
-      { property: "og:description", content: "יצירת סרטונים עם מודלי וידאו דרך OpenRouter" },
+      { property: "og:description", content: "סטודיו הסרטונים של Michael AI: יצירה, תמונות ייחוס ובקרות בימוי בהדגמה" },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
       {
         name: "description",
-        content: "יצירת סרטונים עם מודלי וידאו דרך OpenRouter",
+        content: "סטודיו הסרטונים של Michael AI: יצירה, תמונות ייחוס ובקרות בימוי בהדגמה",
       },
     ],
   }),
@@ -215,6 +220,11 @@ function VideoPage() {
   const [loadingModels, setLoadingModels] = useState(true);
   const [modelId, setModelId] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [generation, setGeneration] = useState<GenerationSettings>({ ...EMPTY_GENERATION });
+  const [demoMode, setDemoMode] = useState(false);
+  const [demoPreview, setDemoPreview] = useState<{ prompt: string; aspect: string; images: { label: string; image: { name: string; dataUrl: string } }[] } | null>(null);
+  const advancedSelected = hasGenerationSettings(generation);
+  useEffect(() => { setDemoMode(isMockMode()); }, []);
 
   const [showPromptBuilder, setShowPromptBuilder] = useState(false);
   const [promptParts, setPromptParts] = useState<PromptParts>({
@@ -544,7 +554,7 @@ function VideoPage() {
   };
 
   const submit = async () => {
-    if (!model || submitting || extensionLock.current) return;
+    if (!model || submitting || extensionLock.current || advancedSelected) return;
 
     const text = prompt.trim();
 
@@ -756,7 +766,7 @@ function VideoPage() {
 
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto grid max-w-6xl gap-4 p-4 md:p-6 lg:grid-cols-2">
-          <section className="h-fit rounded-xl border border-border bg-card p-4">
+          <section className="min-w-0 h-fit rounded-xl border border-border bg-card p-4">
             <h2 className="flex items-center gap-2 text-lg font-semibold">
               <Clapperboard className="size-5" />
               סרטון חדש
@@ -875,6 +885,8 @@ function VideoPage() {
               placeholder="רחפן טס מעל חוף תל אביב בשקיעה, תנועת מצלמה איטית"
               className="w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-base outline-none"
             />
+
+            <VideoGenerationControls value={generation} onChange={setGeneration} disabled={submitting} demoMode={demoMode} />
 
             <label
               className="mb-1.5 mt-4 block text-sm text-muted-foreground"
@@ -1077,10 +1089,22 @@ function VideoPage() {
                 </bdi>
               </div>
 
-              <button
+              <Button
                 type="button"
                 onClick={() => {
-                  void submit();
+                  if (advancedSelected) {
+                    if (!prompt.trim() && !image) { toast.error("כתוב תיאור או העלה תמונת פתיחה"); return; }
+                    if (generation.lastFrame && !image) { toast.error("העלה גם תמונת פתיחה לחיבור בין פריימים"); return; }
+                    setDemoPreview({
+                      prompt: composeGenerationPrompt(prompt, generation),
+                      aspect: aspect ?? "16:9",
+                      images: [
+                        ...(image ? [{ label: "תמונת פתיחה", image }] : []),
+                        ...(generation.lastFrame ? [{ label: "תמונת סיום", image: generation.lastFrame }] : []),
+                        ...(generation.character ? [{ label: "תמונת דמות", image: generation.character }] : []),
+                      ],
+                    });
+                  } else void submit();
                 }}
                 disabled={
                   !model ||
@@ -1092,9 +1116,17 @@ function VideoPage() {
                 {submitting && (
                   <Loader2 className="size-4 animate-spin" />
                 )}
-                צור סרטון
-              </button>
+                {advancedSelected ? "הצג הדגמה" : "צור סרטון"}
+              </Button>
             </div>
+            {advancedSelected && <p className="mt-2 text-xs text-muted-foreground">הדגמה בלבד · ללא חיוב וללא שליחה לשרת</p>}
+            {demoPreview && <div className="mt-5 border-t border-border pt-4" aria-label="תצוגת הדגמת בימוי">
+              <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold">תצוגת הדגמה · <bdi>{demoPreview.aspect}</bdi></h3><Button type="button" variant="ghost" size="icon" className="size-11" aria-label="סגור הדגמה" onClick={() => setDemoPreview(null)}><X /></Button></div>
+              <video src={generationDemo.url} controls preload="metadata" className="mt-2 aspect-video w-full rounded-md bg-muted" />
+              <p className="mt-2 text-xs text-muted-foreground">{generationDemo.label}</p>
+              {demoPreview.images.length > 0 && <div className="mt-3 flex flex-wrap gap-3">{demoPreview.images.map(({ label, image: reference }) => <figure key={label} className="w-20"><img src={reference.dataUrl} alt={label} className="aspect-square w-full rounded-md border border-border object-contain" /><figcaption className="mt-1 text-xs">{label}</figcaption></figure>)}</div>}
+              <details className="mt-3"><summary className="min-h-11 cursor-pointer text-sm">תיאור ההפקה שהוכן</summary><p dir="auto" className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{demoPreview.prompt}</p></details>
+            </div>}
           </section>
 
           {picked.length > 0 && (

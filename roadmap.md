@@ -1,3 +1,7 @@
+# Video generation controls
+- [x] Add frontend-only first/last-frame, character reference, camera, style and lighting controls, preserving existing creation.
+- [x] Verify demo flow, image validation and mobile/desktop layout: 76 tests passed; sample playback, three reference images, validation and reset verified at 384px/1440px with no creation requests or page errors. Advanced VPS generation is not connected; save without publishing.
+
 # Hermes daily life
 - [x] Add temporary daily habit checks and morning/evening spoken summaries to Hermes.
 - [x] Test daily reset and summaries; verify mobile and desktop interactions (10 tests passed; no browser errors).
