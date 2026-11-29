@@ -1,3 +1,8 @@
+# Video audio tools
+- [ ] Connect real chapter-3 processing to VPS — blocked on current server code/service documentation; no matching endpoints exist in the checked-in legacy server.
+- [x] Add six chapter-3 preparation tools with temporary uploads and explicit separation from VPS processing.
+- [x] Test validation and demo preparation: 16 focused tests passed; 1440px/384px browser flows verified source uploads, preparation download, consent, reset and sample plans without audio/video processing requests, page errors or horizontal overflow. Preview build OK.
+
 # Video generation controls
 - [x] Add frontend-only first/last-frame, character reference, camera, style and lighting controls, preserving existing creation.
 - [x] Verify demo flow, image validation and mobile/desktop layout: 76 tests passed; sample playback, three reference images, validation and reset verified at 384px/1440px with no creation requests or page errors. Advanced VPS generation is not connected; save without publishing.

@@ -36,6 +36,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { VideoGenerationControls } from "@/components/app/VideoGenerationControls";
+import { VideoAudioStudio } from "@/components/app/VideoAudioStudio";
 import { EMPTY_GENERATION, composeGenerationPrompt, hasGenerationSettings, type GenerationSettings } from "@/lib/videoGeneration";
 import { generationDemo } from "@/mocks/videoGeneration";
 import { isMockMode } from "@/lib/api";
@@ -765,6 +766,7 @@ function VideoPage() {
       <CreateTabs />
 
       <div className="flex-1 overflow-y-auto">
+        <VideoAudioStudio />
         <div className="mx-auto grid max-w-6xl gap-4 p-4 md:p-6 lg:grid-cols-2">
           <section className="min-w-0 h-fit rounded-xl border border-border bg-card p-4">
             <h2 className="flex items-center gap-2 text-lg font-semibold">
