@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { DEFAULT_AUDIO_SETTINGS, sampleBeatCuts, validateAudioDemo, validateAudioFile, type AudioSettings, type AudioTool } from "@/lib/videoAudio";
 import { audioDemo, audioMoods, audioTools } from "@/mocks/videoAudio";
+import { LipSyncStudio } from "@/components/app/LipSyncStudio";
 
 function SourcePicker({ label, kind, videoOnly = false, onChange }: {
   label: string; kind: "visual" | "audio"; videoOnly?: boolean; onChange: (file: File | null) => void;
@@ -95,6 +96,7 @@ export function VideoAudioStudio() {
           {needsVisual && <SourcePicker kind="visual" label={tool === "lip" ? "תמונה או סרטון מקור" : "סרטון מקור"} videoOnly={tool !== "lip"} onChange={(file) => { setVisual(file); setPrepared(null); }} />}
           {needsAudio && <SourcePicker kind="audio" label={tool === "clone" ? "דוגמת קול" : tool === "beat" ? "מוזיקה לעריכה" : "הקלטת שמע"} onChange={(file) => { setAudio(file); setPrepared(null); }} />}
         </div>
+        {tool === "lip" && <LipSyncStudio visual={visual} audio={audio} />}
         {tool === "clone" && <>
           <label className="block text-sm" htmlFor="audio-script">טקסט לקריינות</label>
           <textarea id="audio-script" rows={3} value={settings.script} onChange={(event) => patch({ script: event.target.value })} className="w-full resize-y rounded-md border border-input bg-background p-3 text-base" />
@@ -118,7 +120,7 @@ export function VideoAudioStudio() {
         {(needsVisual || needsAudio) && <p className="text-xs text-muted-foreground">קובץ מקור עד 25MB להכנת ההגדרות. התצוגה וההאזנה הן למקור בלבד.</p>}
         <div className="flex flex-wrap gap-2">
           <Button className="min-h-11" variant="outline" onClick={prepare}>הכן הגדרות</Button>
-          <Button className="min-h-11" disabled>הפעל ב־VPS · טרם חובר</Button>
+          {tool !== "lip" && <Button className="min-h-11" disabled>הפעל ב־VPS · טרם חובר</Button>}
           <Button variant="ghost" className="min-h-11" onClick={() => { setSettings({ ...DEFAULT_AUDIO_SETTINGS }); resetSources(); }}><RotateCcw />אפס</Button>
         </div>
         {prepared && <div role="status" className="space-y-2 border-t border-border pt-3"><p className="text-sm">ההגדרות מוכנות בלבד — לא נוצר פלט מעובד.</p><Button variant="outline" className="min-h-11" onClick={download}><Download />הורד הגדרות</Button></div>}

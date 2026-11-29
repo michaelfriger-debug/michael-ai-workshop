@@ -1,4 +1,6 @@
 # Video audio tools
+- [ ] Connect OpenRouter audio-driven jobs, durable VPS history and duplicate-charge protection — blocked on current /api/videos server implementation; do not submit paid requests or invent endpoints.
+- [x] Add lip-sync image/MP3 preparation, confirmed audio-model selection, resolution, adjustable trial range and cost estimates; 91 tests passed, desktop/mobile uploads and estimates verified against intercepted catalog responses, zero generation POSTs and no runtime errors or overflow. Real generation, durable history, polling recovery and MP4 output remain blocked on the current VPS implementation.
 - [ ] Connect real chapter-3 processing to VPS — blocked on current server code/service documentation; no matching endpoints exist in the checked-in legacy server.
 - [x] Add six chapter-3 preparation tools with temporary uploads and explicit separation from VPS processing.
 - [x] Test validation and demo preparation: 16 focused tests passed; 1440px/384px browser flows verified source uploads, preparation download, consent, reset and sample plans without audio/video processing requests, page errors or horizontal overflow. Preview build OK.

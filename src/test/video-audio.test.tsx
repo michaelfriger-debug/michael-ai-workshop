@@ -4,7 +4,7 @@ import { VideoAudioStudio } from "@/components/app/VideoAudioStudio";
 import { DEFAULT_AUDIO_SETTINGS, sampleBeatCuts, validateAudioDemo, validateAudioFile } from "@/lib/videoAudio";
 import { audioDemo } from "@/mocks/videoAudio";
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("chapter-3 preparation", () => {
   it("requires both visual and audio sources for lip sync", () => {
@@ -39,6 +39,7 @@ describe("chapter-3 preparation", () => {
     expect(sampleBeatCuts(audioDemo.beats, 0, 8)).toEqual([]);
   });
   it("prepares music locally without issuing a processing request", () => {
+    vi.stubEnv("VITE_USE_MOCKS", "true");
     const request = vi.fn(() => Promise.reject(new Error("Unexpected processing request")));
     vi.stubGlobal("fetch", request);
     render(<VideoAudioStudio />);
