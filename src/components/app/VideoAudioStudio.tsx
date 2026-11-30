@@ -79,7 +79,7 @@ export function VideoAudioStudio() {
   const needsVisual = tool === "lip" || tool === "beat" || tool === "sfx";
   const needsAudio = tool === "lip" || tool === "clone" || tool === "beat" || tool === "denoise";
   return <section className="mx-auto max-w-6xl px-4 pt-4 md:px-6" dir="rtl" aria-label="כלי קול וסאונד">
-    <details className="border-y border-border py-3">
+    <details open className="border-y border-border py-3">
       <summary className="min-h-11 cursor-pointer text-base font-semibold"><AudioLines className="me-2 inline size-5" />קול, שפתיים וסאונד <span className="text-xs font-normal text-muted-foreground">· ממתין לחיבור VPS</span></summary>
       <p role="status" className="mb-4 text-sm text-muted-foreground">עיבוד אמיתי טרם חובר. הקבצים נשארים זמנית בדפדפן; לא יישלחו ולא יעובדו.</p>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-6" role="tablist" aria-label="כלי סאונד">
