@@ -38,3 +38,34 @@ export function splitAt(clips: TClip[], t: number, newUid: string): TClip[] | nu
 
 export function clampStart(c: TClip, v: number) { return r1(Math.min(Math.max(0, v), c.end - MIN_CLIP)); }
 export function clampEnd(c: TClip, v: number) { return r1(Math.max(Math.min(c.duration, v), c.start + MIN_CLIP)); }
+
+// ---------- captions ----------
+export interface TCaption { uid: string; start: number; end: number; text: string }
+export interface Segment { start: number; end: number; text: string }
+export const CAPTION_MIN = 0.2;
+
+/** Recognised speech lives in source-file time. Map the parts that fall inside a clip of that source onto the timeline. */
+export function captionsFromSegments(segs: Segment[], clips: TClip[], key: string): Segment[] {
+  const offs = offsets(clips); const out: Segment[] = [];
+  clips.forEach((c, i) => {
+    if (sourceKey(c.source) !== key) return;
+    for (const g of segs) {
+      const a = Math.max(g.start, c.start), b = Math.min(g.end, c.end);
+      if (b - a < CAPTION_MIN) continue;
+      out.push({ start: r1b(offs[i]! + (a - c.start) / c.speed), end: r1b(offs[i]! + (b - c.start) / c.speed), text: g.text });
+    }
+  });
+  return out.sort((x, y) => x.start - y.start);
+}
+const r1b = (x: number) => Math.round(x * 100) / 100;
+
+/** The timeline has hard cuts; a crossfade overlaps clips by `td` seconds each, so later captions move earlier by td per clip boundary. */
+export function toOutputCaptions(caps: TCaption[], clips: TClip[], td: number): Segment[] {
+  const offs = offsets(clips); const total = timelineLength(clips) - td * Math.max(0, clips.length - 1);
+  const idx = (t: number) => { let i = 0; for (let k = 0; k < clips.length; k++) if (t >= offs[k]! - 1e-6) i = k; return i; };
+  return caps.map((c) => {
+    const s = Math.max(0, c.start - td * idx(c.start));
+    const e = Math.min(total, c.end - td * idx(Math.max(c.start, c.end - 1e-3)));
+    return { start: r1b(s), end: r1b(e), text: c.text };
+  }).filter((c) => c.end - c.start >= CAPTION_MIN);
+}

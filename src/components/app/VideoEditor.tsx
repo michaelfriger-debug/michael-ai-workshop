@@ -5,10 +5,10 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
   cancelEditJob, createEditJob, EDIT_FINAL, EDIT_SPEEDS, EDIT_STATUS_LABEL, EDIT_UPLOAD_TYPES, editContentType, editFileUrl,
-  getEditInfo, getEditJob, getEditSources, uploadEditVideo,
-  type EditFormat, type EditJob, type EditLimits, type EditSources, type EditSource, type EditTransitionType,
+  getEditInfo, getEditJob, getEditSources, getTranscript, startTranscribe, uploadEditVideo,
+  type CaptionStyle, type EditFormat, type EditJob, type EditLimits, type EditSources, type EditSource, type EditTransitionType, type TranscribeLang,
 } from "@/lib/videoEdit";
-import { clampEnd, clampStart, effLen, locate, offsets, r1, sourceKey, splitAt, timelineLength, type TClip } from "@/lib/timeline";
+import { captionsFromSegments, clampEnd, clampStart, effLen, locate, offsets, r1, sourceKey, splitAt, timelineLength, toOutputCaptions, type TCaption, type TClip } from "@/lib/timeline";
 import { isMockMode } from "@/lib/api";
 
 const sec = (x: number) => `${r1(x)} שנ׳`;
@@ -57,6 +57,12 @@ export function VideoEditor() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [captions, setCaptions] = useState<TCaption[]>([]);
+  const [capStyle, setCapStyle] = useState<CaptionStyle>({ size: "medium", position: "bottom", bg: "box" });
+  const [lang, setLang] = useState<TranscribeLang>("he");
+  const [recognizing, setRecognizing] = useState(false);
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const fileRef = useRef<HTMLInputElement>(null);
   const keyRef = useRef<{ sig: string; key: string } | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -94,7 +100,10 @@ export function VideoEditor() {
   const curClip = loc ? clips[loc.index]! : null;
   const curUrl = curClip ? urls.current.get(sourceKey(curClip.source)) ?? null : null;
 
+  const capsOn = !!limits?.captions; const trOn = !!limits?.transcribe?.available;
+  const activeCap = captions.find((c) => t >= c.start && t < c.end) ?? null;
   const problems: string[] = [];
+  if (captions.some((c) => !c.text.trim() || c.end - c.start < 0.2)) problems.push("יש כתובית בלי טקסט או קצרה מ-0.2 שניות.");
   if (limits && total > limits.max_total_seconds) problems.push(`התוצאה ארוכה מדי (מקסימום ${limits.max_total_seconds} שניות).`);
   if (limits && format === "gif" && total > limits.max_gif_seconds) problems.push(`GIF יכול להיות עד ${limits.max_gif_seconds} שניות.`);
   if (transition === "fade" && clips.length > 1 && clips.some((c) => effLen(c) < tSeconds * 2)) problems.push("יש קטע קצר מדי למעבר שבחרת.");
@@ -187,6 +196,36 @@ export function VideoEditor() {
     box.addEventListener("pointermove", mv); box.addEventListener("pointerup", up); box.addEventListener("pointercancel", up);
   };
 
+  const addCaption = () => {
+    if (!capsOn) return;
+    if (captions.length >= (limits?.captions?.max ?? 200)) { toast.error("יש יותר מדי כתוביות."); return; }
+    const a = Math.min(t, Math.max(0, length - 0.2)); const b = Math.min(length, a + 2);
+    if (b - a < 0.2) { toast("הוסף קודם קטע לציר."); return; }
+    setCaptions((cur) => [...cur, { uid: newKey(), start: r1(a), end: r1(b), text: "כתובית חדשה" }].sort((x, y) => x.start - y.start));
+  };
+  const patchCap = (uid: string, p: Partial<TCaption>) => setCaptions((cur) => cur.map((c) => (c.uid === uid ? { ...c, ...p } : c)));
+  const runRecognition = async () => {
+    if (recognizing || !clips.length) return;
+    setRecognizing(true);
+    try {
+      const keys = new Map<string, EditSource>(); clips.forEach((c) => keys.set(sourceKey(c.source), c.source));
+      const found: TCaption[] = [];
+      for (const [key, source] of keys) {
+        let tr = await startTranscribe(source, lang);
+        for (let i = 0; i < 1200 && tr.status !== "completed" && tr.status !== "failed"; i++) {
+          if (!alive.current) return;
+          await new Promise((r) => setTimeout(r, isMockMode() ? 600 : 2500));
+          tr = await getTranscript(tr.transcript_id);
+        }
+        if (tr.status !== "completed" || !tr.segments) throw new Error(tr.error ? "זיהוי הדיבור נכשל. אפשר לנסות שוב." : "זיהוי הדיבור לא הסתיים.");
+        captionsFromSegments(tr.segments, clips, key).forEach((g) => found.push({ uid: newKey(), ...g }));
+      }
+      if (!alive.current) return;
+      setCaptions(found.sort((x, y) => x.start - y.start));
+      toast.success(found.length ? `נוצרו ${found.length} כתוביות. אפשר לתקן אותן ברשימה.` : "לא זוהה דיבור בקטעים שבציר.");
+    } catch (e) { if (alive.current) toast.error(errorText(e)); } finally { if (alive.current) setRecognizing(false); }
+  };
+
   const onFile = async (file: File | undefined) => {
     if (!file) return;
     if (!EDIT_UPLOAD_TYPES.includes(editContentType(file))) { toast.error("אפשר להעלות MP4, MOV או WEBM."); return; }
@@ -205,6 +244,7 @@ export function VideoEditor() {
     clips: clips.map((c) => ({ source: c.source, start: c.start, end: c.end, speed: c.speed })),
     transition: transition === "none" ? { type: "none" as const } : { type: "fade" as const, duration: tSeconds },
     output: { format },
+    ...(capsOn && captions.length ? { captions: toOutputCaptions(captions, clips, transition === "fade" ? tSeconds : 0), caption_style: capStyle } : {}),
   });
   const exportIt = async () => {
     if (busy || !clips.length || problems.length) return;
@@ -253,9 +293,10 @@ export function VideoEditor() {
       </div>
 
       <div className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4">
-        <div className="flex aspect-video max-h-[22rem] w-full items-center justify-center overflow-hidden rounded-lg bg-black">
+        <div className="relative flex aspect-video max-h-[22rem] w-full items-center justify-center overflow-hidden rounded-lg bg-black">
           <video ref={videoRef} playsInline className={cn("h-full w-full", !curUrl && "hidden")} aria-label="תצוגה מקדימה"
             onLoadedMetadata={(e) => { if (pending.current !== null) { e.currentTarget.currentTime = pending.current; pending.current = null; } }} />
+          {capsOn && activeCap && <p className={cn("pointer-events-none absolute inset-x-0 mx-auto max-w-[90%] text-center text-lg font-bold text-white sm:text-2xl", capStyle.position === "top" ? "top-4" : "bottom-4", capStyle.bg === "box" ? "w-fit rounded bg-black/70 px-3 py-1" : "[text-shadow:0_0_4px_#000,0_0_4px_#000,0_0_6px_#000]")}>{activeCap.text}</p>}
           {!curUrl && <p className="px-4 text-center text-sm text-white/70">{clips.length ? "אין תצוגה מקדימה בדפדפן לקטע הזה. הוא ייערך בשרת בייצוא." : "העלה סרטון כדי להתחיל."}</p>}
         </div>
         <div className="flex items-center justify-between gap-2" dir="ltr">
@@ -275,7 +316,7 @@ export function VideoEditor() {
 
         <div dir="ltr" className="relative overflow-x-auto rounded-lg border border-border bg-muted/30 touch-pan-x" role="group" aria-label="ציר זמן"
           onPointerDown={(e) => { if (e.target === e.currentTarget || (e.target as HTMLElement).dataset["ruler"]) scrub(e); }}>
-          <div data-ruler="1" className="relative" style={{ width: trackW, height: 112 }}>
+          <div data-ruler="1" className="relative" style={{ width: trackW, height: capsOn ? 150 : 112 }}>
             <div data-ruler="1" className="relative h-7 cursor-col-resize border-b border-border">
               {marks.map((m) => <span key={m} data-ruler="1" className="absolute top-1 h-5 border-l border-border pl-1 text-[11px] text-muted-foreground" style={{ left: m * pps }}>{Math.floor(m / 60)}:{String(m % 60).padStart(2, "0")}</span>)}
             </div>
@@ -291,11 +332,46 @@ export function VideoEditor() {
                   className="absolute inset-y-0 right-0 z-10 w-3 cursor-ew-resize bg-white/70 touch-none" onPointerDown={startTrim(c, "end")} onKeyDown={trimKey(c, "end")} />
               </div>;
             })}
+            {capsOn && captions.map((c) => <button key={c.uid} type="button" aria-label={`כתובית: ${c.text}`} onClick={() => seek(c.start)}
+              className="absolute top-[98px] h-8 overflow-hidden whitespace-nowrap rounded-md border border-violet-400/60 bg-violet-500/30 px-2 text-start text-[11px] text-foreground"
+              style={{ left: c.start * pps, width: Math.max((c.end - c.start) * pps, 14) }} dir="rtl">{c.text}</button>)}
             <div className="pointer-events-none absolute inset-y-0 z-20 w-0.5 bg-foreground" style={{ left: t * pps }}><span className="-ml-[5px] block h-3 w-3 rounded-b-full bg-foreground" /></div>
             <p className="absolute bottom-1 left-2 text-[11px] text-muted-foreground" dir="rtl">טקסט, שכבות ומוזיקה יתווספו בשלב הבא.</p>
           </div>
         </div>
       </div>
+    </div>
+
+    <div className="space-y-3 rounded-xl border border-border bg-card p-4">
+      <h2 className="text-lg font-semibold">כתוביות</h2>
+      {!capsOn && <p className="text-sm text-muted-foreground">כתוביות יהיו זמינות אחרי עדכון השרת.</p>}
+      {capsOn && <>
+        <div className="flex flex-wrap items-center gap-2">
+          <div role="group" aria-label="שפת הדיבור" className="flex gap-2">
+            {([["he", "עברית"], ["en", "אנגלית"]] as const).map(([id, label]) => <Button key={id} variant="outline" aria-pressed={lang === id} className={cn("min-h-11", lang === id && "border-primary bg-accent")} onClick={() => setLang(id)}>{label}</Button>)}
+          </div>
+          <Button className="min-h-11" disabled={!trOn || recognizing || !clips.length} onClick={() => void runRecognition()}>
+            {recognizing && <Loader2 className="animate-spin" />}{recognizing ? "מזהה דיבור…" : captions.length ? "זהה דיבור מחדש" : "צור כתוביות אוטומטית"}
+          </Button>
+          <Button variant="outline" className="min-h-11" disabled={!clips.length} onClick={addCaption}><Plus />הוסף כתובית בסמן</Button>
+        </div>
+        <p className="text-xs text-muted-foreground">{trOn ? "הזיהוי רץ על השרת שלך, ללא עלות. סרטון של דקה לוקח כמה דקות. זיהוי מחדש מחליף את הרשימה." : "זיהוי אוטומטי עוד לא הותקן בשרת. אפשר להוסיף כתוביות ידנית."}</p>
+        <div className="flex flex-wrap gap-4">
+          {([["size", "גודל", [["small", "קטן"], ["medium", "בינוני"], ["large", "גדול"]]], ["position", "מיקום", [["bottom", "למטה"], ["top", "למעלה"]]], ["bg", "רקע", [["box", "תיבה כהה"], ["outline", "קו מתאר"]]]] as const).map(([key, title, opts]) =>
+            <div key={key} role="group" aria-label={title} className="flex flex-wrap items-center gap-2"><span className="text-sm text-muted-foreground">{title}</span>
+              {opts.map(([id, label]) => <Button key={id} variant="outline" aria-pressed={capStyle[key] === id} className={cn("min-h-11", capStyle[key] === id && "border-primary bg-accent")} onClick={() => setCapStyle((c) => ({ ...c, [key]: id }))}>{label}</Button>)}
+            </div>)}
+        </div>
+        {captions.length > 0 && <ul className="space-y-2">
+          {captions.map((c, i) => <li key={c.uid} className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2">
+            <input value={c.text} maxLength={120} aria-label={`טקסט כתובית ${i + 1}`} onChange={(e) => patchCap(c.uid, { text: e.target.value })} className="min-h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base" />
+            <input type="number" inputMode="decimal" step={0.1} min={0} value={c.start} aria-label={`התחלת כתובית ${i + 1}`} className="min-h-11 w-20 rounded-md border border-input bg-background px-2 text-base" onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) patchCap(c.uid, { start: Math.max(0, Math.min(v, c.end - 0.2)) }); }} />
+            <input type="number" inputMode="decimal" step={0.1} min={0} value={c.end} aria-label={`סוף כתובית ${i + 1}`} className="min-h-11 w-20 rounded-md border border-input bg-background px-2 text-base" onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) patchCap(c.uid, { end: Math.min(length, Math.max(v, c.start + 0.2)) }); }} />
+            <Button size="icon" variant="ghost" className="min-h-11 min-w-11" aria-label={`מחק כתובית ${i + 1}`} onClick={() => setCaptions((cur) => cur.filter((x) => x.uid !== c.uid))}><Trash2 /></Button>
+          </li>)}
+        </ul>}
+        <p className="text-xs text-muted-foreground">הכתוביות נצרבות בסרטון בייצוא. הזמנים שלהן נקבעים על ציר התוצאה.</p>
+      </>}
     </div>
 
     <div className="grid gap-4 lg:grid-cols-2">

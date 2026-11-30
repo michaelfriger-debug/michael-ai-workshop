@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# One-time setup of the LOCAL speech recogniser for automatic captions. Separate from the captions update on purpose: it downloads ~3 GB.
+#   creates : $APP/whisper/venv   (a Python virtual environment with faster-whisper)
+#             $APP/whisper/model  (the Hebrew model ivrit-ai/whisper-large-v3-turbo-ct2, Apache-2.0, from huggingface.co)
+# What it does NOT do: no restart of michael-ai (the editor notices the model by itself), no change to any existing file, service, Caddy or config,
+#   nothing is installed system-wide (no apt, no global pip). Nothing here is paid: it is free software and a free model; the cost is disk, RAM and CPU time.
+# Needs: the captions update installed ($APP/video_transcribe.py), outbound HTTPS to pypi.org and huggingface.co, about 8 GB free disk, 4 GB RAM.
+# If anything fails, everything this script created is removed again.
+# Usage: bash setup_transcribe.txt --check   (read-only: requirements and reachability, creates nothing)
+#        bash setup_transcribe.txt           (asks to type SETUP-MODEL before creating anything)
+set -euo pipefail
+MODE="${1:-install}"
+APP="${MAI_APP:-/opt/michael-ai}"
+W="$APP/whisper"
+PY="${PYTHON:-python3}"
+MODEL_ID="${MAI_MODEL_ID:-ivrit-ai/whisper-large-v3-turbo-ct2}"
+TTY="${MAI_TTY:-/dev/tty}"
+say() { printf '%s\n' "$*"; }
+ok() { say "OK      $*"; }
+die() { say "STOP    $*"; say "RESULT: STOPPED. Nothing was left behind."; exit 1; }
+[ "$MODE" = install ] || [ "$MODE" = --check ] || die "unknown option $MODE (use --check or nothing)"
+[ "$(id -u)" = "0" ] || die "run as root"
+exec 9>"${MAI_LOCK:-/run/lock/mai-setup-transcribe.lock}"
+flock -n 9 || die "another run of this script is in progress"
+
+say "== 1. requirements (read-only)"
+for c in curl flock ffmpeg "$PY"; do command -v "$c" >/dev/null || die "$c not found"; done
+[ -f "$APP/video_transcribe.py" ] || die "$APP/video_transcribe.py not found: install the captions update first"
+"$PY" -c 'import sys; assert sys.version_info >= (3, 9)' 2>/dev/null || die "python3 is older than 3.9"
+"$PY" -m venv --help >/dev/null 2>&1 || die "python3 has no venv module (apt install python3-venv)"
+FREE_MB="$(df -Pm "$APP" | awk 'NR==2{print $4}')"; [ "${FREE_MB:-0}" -ge 8192 ] || die "less than 8 GB free on the disk of $APP ($FREE_MB MB)"
+MEM_MB="$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)"; [ "${MEM_MB:-0}" -ge 4096 ] || die "less than 4 GB RAM available now ($MEM_MB MB); recognition of the large model needs about 3-4 GB"
+if [ -z "${MAI_MODEL_SOURCE_DIR:-}" ]; then
+  for u in "${MAI_PYPI_URL:-https://pypi.org/simple/faster-whisper/}" "${MAI_HF_URL:-https://huggingface.co/$MODEL_ID/resolve/main/config.json}"; do
+    C="$(curl -s -m 20 -L -o /dev/null -w '%{http_code}' "$u" || true)"; [ "$C" = 200 ] || die "cannot reach $u (HTTP $C): this server needs outbound HTTPS to pypi.org and huggingface.co"
+  done
+  ok "pypi.org and huggingface.co are reachable"
+else ok "using a local model folder instead of a download: $MAI_MODEL_SOURCE_DIR"; fi
+ok "python3 with venv, $FREE_MB MB free disk, $MEM_MB MB RAM available"
+if [ -f "$W/model/model.bin" ] && [ -x "$W/venv/bin/python" ]; then say "ALREADY SET UP: $W has a venv and a model. Nothing was changed."; exit 0; fi
+[ ! -e "$W" ] || die "$W exists but is not complete; remove it ( rm -rf $W ) and run this again"
+if [ "$MODE" = --check ]; then say "RESULT: CHECK PASSED. Nothing was changed."; exit 0; fi
+
+say "== 2. confirmation"
+say "   This downloads about 3 GB and creates $W. It does not restart anything. Nothing has been changed yet."
+read -r -p "Type SETUP-MODEL to continue: " ANS < "$TTY" || ANS=""
+[ "$ANS" = SETUP-MODEL ] || die "not confirmed"
+
+OWNER="$(stat -c %u "$APP/video_transcribe.py")"; GROUP="$(stat -c %g "$APP/video_transcribe.py")"
+cleanup() { trap - ERR INT TERM; set +e; rm -rf "$W"; say "RESULT: FAILED ($1). Everything this script created was removed again."; exit 1; }
+trap 'cleanup "step failed at line $LINENO"' ERR
+trap 'cleanup "interrupted"' INT TERM
+trap '' HUP PIPE
+mkdir -p "$W"; chmod 755 "$W"
+say "== 3. virtual environment and faster-whisper"
+"$PY" -m venv "$W/venv"
+"$W/venv/bin/pip" install --quiet --disable-pip-version-check faster-whisper
+"$W/venv/bin/python" -c 'import faster_whisper' || cleanup "faster-whisper does not import"
+ok "faster-whisper installed in $W/venv"
+say "== 4. model"
+if [ -n "${MAI_MODEL_SOURCE_DIR:-}" ]; then cp -r "$MAI_MODEL_SOURCE_DIR" "$W/model.part"
+else "$W/venv/bin/python" -c 'import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2])' "$MODEL_ID" "$W/model.part"; fi
+[ -s "$W/model.part/model.bin" ] || cleanup "the model download is incomplete (no model.bin)"
+mv "$W/model.part" "$W/model"
+ok "model in $W/model ($(du -sm "$W/model" | cut -f1) MB)"
+say "== 5. real test: recognise a short generated audio file with the installed script"
+ffmpeg -nostdin -y -v error -f lavfi -i "sine=frequency=300:duration=3" -ar 16000 -ac 1 "$W/test.wav"
+OUTJ="$("$W/venv/bin/python" "$APP/video_transcribe.py" --model "$W/model" --language he --audio "$W/test.wav")" || cleanup "the recognition test failed"
+grep -q '"segments"' <<< "$OUTJ" || cleanup "the recognition test returned no result"
+rm -f "$W/test.wav"
+chown -R "$OWNER:$GROUP" "$W"
+trap - ERR INT TERM
+ok "recognition works (this was a tone, so it is expected to find no words)"
+say "RESULT: SET UP. Automatic captions are now available in the editor (no restart needed). Free, runs on this server."
+say "        Remove everything again with: rm -rf $W"

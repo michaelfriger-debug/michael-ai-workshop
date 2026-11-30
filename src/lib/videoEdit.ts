@@ -15,6 +15,19 @@ export const EDIT_SPEEDS = [0.25, 0.5, 1, 1.5, 2] as const;
 export interface EditLimits {
   max_upload_bytes: number; max_clips: number; max_total_seconds: number; max_gif_seconds: number;
   speeds: number[]; transitions: string[]; formats: string[]; transition_seconds: { min: number; max: number }; upload_types: string[];
+  /** Absent on a server that has not been updated with captions yet. */
+  captions?: { max: number; max_text: number; sizes: string[]; positions: string[]; backgrounds: string[] };
+  transcribe?: { available: boolean; languages: string[]; max_source_seconds: number };
+}
+export type CaptionSize = "small" | "medium" | "large";
+export type CaptionPosition = "bottom" | "top";
+export type CaptionBg = "box" | "outline";
+export interface CaptionStyle { size: CaptionSize; position: CaptionPosition; bg: CaptionBg }
+export interface EditCaption { start: number; end: number; text: string }
+export type TranscribeLang = "he" | "en";
+export interface EditTranscript {
+  transcript_id: string; status: "queued" | "processing" | "completed" | "failed"; language: TranscribeLang; error: string | null;
+  segments: EditCaption[] | null; created_at: string; updated_at: string; idempotent_replay?: boolean;
 }
 export interface EditUpload { upload_id: string; name: string; bytes: number; duration_seconds: number; width: number; height: number; has_audio: boolean; expires_at: string }
 export interface EditStudioClip { job_id: string; prompt: string; seconds: number; created_at: string }
@@ -24,11 +37,12 @@ export interface EditClipSpec { source: EditSource; start: number; end: number; 
 export interface EditRequest {
   idempotency_key: string; clips: EditClipSpec[];
   transition: { type: EditTransitionType; duration?: number }; output: { format: EditFormat };
+  captions?: EditCaption[]; caption_style?: CaptionStyle;
 }
 export interface EditJob {
   id: string; status: EditStatus; format: EditFormat; clips: number; transition: { type: EditTransitionType; duration: number };
   output_seconds: number; error: string | null; created_at: string; updated_at: string; file_url: string | null; file_bytes: number | null;
-  idempotent_replay?: boolean;
+  idempotent_replay?: boolean; captions?: number;
 }
 
 export class EditError extends ApiError {
@@ -62,6 +76,14 @@ const MESSAGES: Record<string, string> = {
   not_ready: "הקובץ עוד לא מוכן.",
   not_found: "העריכה לא נמצאה.",
   cannot_cancel: "אי אפשר לבטל עריכה שכבר התחילה.",
+  bad_captions: "רשימת הכתוביות לא תקינה.",
+  bad_caption: "כתובית לא תקינה. צריך טקסט עד 120 תווים, ואורך של 0.2 שניות לפחות בתוך אורך הסרטון.",
+  too_many_captions: "יש יותר מדי כתוביות.",
+  bad_caption_style: "עיצוב הכתוביות לא נתמך.",
+  transcribe_not_installed: "זיהוי הדיבור עוד לא הותקן בשרת.",
+  bad_language: "השפה לא נתמכת.",
+  source_too_long_for_transcribe: "הסרטון ארוך מדי לזיהוי דיבור אוטומטי.",
+  source_has_no_audio: "בסרטון הזה אין קול.",
 };
 export function editMessage(code: string, status?: number): string {
   return MESSAGES[code] ?? (status !== undefined && status >= 500 ? "שגיאת שרת. נסה שוב בעוד רגע." : `הבקשה נכשלה (${code})`);
@@ -133,6 +155,15 @@ export function uploadEditVideo(file: File, onProgress?: (p: number) => void): P
     xhr.send(file);
   });
 }
+/** Starts speech recognition on the server (free, local). The same source and language is only recognised once. */
+export async function startTranscribe(source: EditSource, language: TranscribeLang): Promise<EditTranscript> {
+  if (isMockMode()) return mock.transcribe(source, language);
+  return call<EditTranscript>("/api/videos/edit/transcribe", postJson({ source, language }));
+}
+export async function getTranscript(id: string): Promise<EditTranscript> {
+  if (isMockMode()) return mock.transcript(id);
+  return call<EditTranscript>(`/api/videos/edit/transcripts/${encodeURIComponent(id)}`);
+}
 /** Safe to repeat with the same idempotency_key (the same job comes back). */
 export async function createEditJob(body: EditRequest): Promise<EditJob> {
   if (isMockMode()) return mock.create(body);
@@ -152,7 +183,10 @@ const mock = (() => {
   const LIMITS: EditLimits = {
     max_upload_bytes: 300 * 1024 * 1024, max_clips: 12, max_total_seconds: 180, max_gif_seconds: 15,
     speeds: [...EDIT_SPEEDS], transitions: ["none", "fade"], formats: ["mp4", "gif"], transition_seconds: { min: 0.5, max: 2 }, upload_types: EDIT_UPLOAD_TYPES,
+    captions: { max: 200, max_text: 120, sizes: ["small", "medium", "large"], positions: ["bottom", "top"], backgrounds: ["box", "outline"] },
+    transcribe: { available: true, languages: ["he", "en"], max_source_seconds: 600 },
   };
+  const transcripts = new Map<string, EditTranscript & { startedAt: number }>();
   const uploads: EditUpload[] = [];
   const jobs = new Map<string, EditJob & { startedAt: number }>();
   const keys = new Map<string, string>();
@@ -190,6 +224,18 @@ const mock = (() => {
       };
       jobs.set(id, j); keys.set(body.idempotency_key, id);
       return wait(view(j));
+    },
+    async transcribe(source: EditSource, language: TranscribeLang) {
+      const id = `vt_${Math.random().toString(16).slice(2).padEnd(24, "0").slice(0, 24)}`; const now = new Date().toISOString();
+      const t = { transcript_id: id, status: "queued" as const, language, error: null, segments: null, created_at: now, updated_at: now, startedAt: Date.now() };
+      void source; transcripts.set(id, t);
+      return wait<EditTranscript>({ ...t });
+    },
+    transcript: async (id: string) => {
+      const t = transcripts.get(id); if (!t) throw new EditError(editMessage("not_found"), 404, "not_found", {});
+      const age = Date.now() - t.startedAt; const done = age > 1500;
+      const segments = done ? [{ start: 0.5, end: 3, text: "ברוכים הבאים לסרטון" }, { start: 3.5, end: 7, text: "היום נדבר על עריכה" }, { start: 8, end: 12, text: "קודם כל חותכים את הקטע" }] : null;
+      return wait<EditTranscript>({ ...t, status: done ? "completed" : "processing", segments }, 80);
     },
     get: async (id: string) => { const j = jobs.get(id); if (!j) throw new EditError(editMessage("not_found"), 404, "not_found", {}); return wait(view(j), 80); },
     cancel: async (id: string) => { const j = jobs.get(id); if (!j) throw new EditError(editMessage("not_found"), 404, "not_found", {}); j.status = "cancelled"; return wait(view(j), 80); },
