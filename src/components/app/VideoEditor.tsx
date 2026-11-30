@@ -9,6 +9,7 @@ import {
   type CaptionStyle, type EditFormat, type EditJob, type EditLimits, type EditSources, type EditSource, type EditTransitionType, type TranscribeLang,
 } from "@/lib/videoEdit";
 import { captionsFromSegments, clampEnd, clampStart, effLen, locate, offsets, r1, sourceKey, splitAt, timelineLength, toOutputCaptions, type TCaption, type TClip } from "@/lib/timeline";
+import { clearDraft, loadDraft, saveDraft } from "@/lib/projectDraft";
 import { isMockMode } from "@/lib/api";
 
 const sec = (x: number) => `${r1(x)} שנ׳`;
@@ -62,6 +63,7 @@ export function VideoEditor() {
   const [lang, setLang] = useState<TranscribeLang>("he");
   const [recognizing, setRecognizing] = useState(false);
   const alive = useRef(true);
+  const restoredRef = useRef(false);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const fileRef = useRef<HTMLInputElement>(null);
   const keyRef = useRef<{ sig: string; key: string } | null>(null);
@@ -74,8 +76,32 @@ export function VideoEditor() {
     try {
       const [info, src] = await Promise.all([getEditInfo(), getEditSources()]);
       setLimits(info.limits); setJobs(info.jobs); setSources(src); setLoadError(null);
+      if (!restoredRef.current) {
+        restoredRef.current = true;
+        const draft = loadDraft();
+        if (draft) {
+          const validKeys = new Set([...src.uploads.map((u) => u.upload_id), ...src.studio_clips.map((j) => j.job_id)]);
+          const kept = draft.clips.filter((c) => validKeys.has(sourceKey(c.source)));
+          if (!kept.length) { clearDraft(); }
+          else {
+            setClips(kept); setCapStyle(draft.capStyle); setLang(draft.lang); setTransition(draft.transition); setTSeconds(draft.tSeconds); setFormat(draft.format);
+            setCaptions(kept.length === draft.clips.length ? draft.captions : []);
+            toast(kept.length === draft.clips.length ? "שוחזרה טיוטת העריכה הקודמת." : "שוחזרה טיוטה, אבל חלק מהקטעים בה פגו.");
+          }
+        }
+      }
     } catch (e) { setLoadError(errorText(e)); } finally { setLoading(false); }
   }, []);
+
+  // autosave the draft locally (not sent anywhere); skipped until the restore above has had its one chance to run
+  useEffect(() => {
+    if (!restoredRef.current) return;
+    const t = setTimeout(() => {
+      if (clips.length) saveDraft({ clips, captions, capStyle, lang, transition, tSeconds, format });
+      else clearDraft();
+    }, 400);
+    return () => clearTimeout(t);
+  }, [clips, captions, capStyle, lang, transition, tSeconds, format]);
   useEffect(() => { void reload(); }, [reload]);
   useEffect(() => { const m = urls.current; return () => { m.forEach((u) => URL.revokeObjectURL(u)); m.clear(); }; }, []);
 
