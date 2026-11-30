@@ -37,6 +37,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { VideoGenerationControls } from "@/components/app/VideoGenerationControls";
 import { VideoAudioStudio } from "@/components/app/VideoAudioStudio";
+import { VideoEditor } from "@/components/app/VideoEditor";
 import { EMPTY_GENERATION, composeGenerationPrompt, hasGenerationSettings, type GenerationSettings } from "@/lib/videoGeneration";
 import { generationDemo } from "@/mocks/videoGeneration";
 import { isMockMode } from "@/lib/api";
@@ -220,7 +221,7 @@ function Chips<T extends string | number>({
   );
 }
 
-type VideoSubTab = "generate" | "studio";
+type VideoSubTab = "generate" | "studio" | "edit";
 
 function VideoPage() {
   const [activeSubTab, setActiveSubTab] = useState<VideoSubTab>("generate");
@@ -830,6 +831,33 @@ function VideoPage() {
           >
             קול, שפתיים וסאונד
           </button>
+
+          <button
+            type="button"
+            role="tab"
+            id="video-subtab-edit"
+            aria-selected={activeSubTab === "edit"}
+            aria-controls="video-subpanel-edit"
+            tabIndex={activeSubTab === "edit" ? 0 : -1}
+            onClick={() => setActiveSubTab("edit")}
+            className={cn(
+              "min-h-11 shrink-0 whitespace-nowrap rounded-t-lg border-b-2 px-4 text-sm font-medium",
+              activeSubTab === "edit"
+                ? "border-primary text-foreground"
+                : "border-transparent text-muted-foreground hover:text-foreground",
+            )}
+          >
+            עריכת וידאו
+          </button>
+        </div>
+
+        <div
+          id="video-subpanel-edit"
+          role="tabpanel"
+          aria-labelledby="video-subtab-edit"
+          hidden={activeSubTab !== "edit"}
+        >
+          {activeSubTab === "edit" && <VideoEditor />}
         </div>
 
         <div
