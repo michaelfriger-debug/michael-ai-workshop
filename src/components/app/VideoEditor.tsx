@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ArrowLeft, ArrowRight, Loader2, Pause, Play, Plus, Scissors, Trash2, Upload } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, Loader2, Pause, Play, Plus, Scissors, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
-  cancelEditJob, createEditJob, EDIT_FINAL, EDIT_SPEEDS, EDIT_STATUS_LABEL, EDIT_TRANSITION_LABEL, EDIT_UPLOAD_TYPES, editContentType, editFileUrl,
+  cancelEditJob, createEditJob, EDIT_AUDIO_MODE_LABEL, EDIT_FINAL, EDIT_SPEEDS, EDIT_STATUS_LABEL, EDIT_TRANSITION_LABEL, EDIT_UPLOAD_TYPES, editContentType, editFileUrl,
   getEditInfo, getEditJob, getEditSources, getTranscript, PIP_POSITION_LABEL, startTranscribe, uploadEditVideo,
-  type CaptionStyle, type EditFormat, type EditJob, type EditLimits, type EditSources, type EditSource, type EditTransitionType, type PipPosition, type TranscribeLang,
+  type AudioMode, type CaptionStyle, type EditFormat, type EditJob, type EditLimits, type EditSources, type EditSource, type EditTransitionType, type PipPosition, type TranscribeLang,
 } from "@/lib/videoEdit";
 import { captionsFromSegments, clampEnd, clampStart, effLen, locate, offsets, r1, sourceKey, splitAt, timelineLength, toOutputCaptions, type TCaption, type TClip } from "@/lib/timeline";
-import { clearDraft, loadDraft, saveDraft, type DraftPip } from "@/lib/projectDraft";
+import { clearDraft, loadDraft, saveDraft, type DraftAudio, type DraftPip } from "@/lib/projectDraft";
 import { isMockMode } from "@/lib/api";
+
+type SettingsSection = "transition" | "pip" | "audio" | "captions" | "format";
 
 const sec = (x: number) => `${r1(x)} שנ׳`;
 const clock = (x: number) => { const t = Math.max(0, x); return `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}.${Math.floor((t * 10) % 10)}`; };
@@ -31,7 +33,7 @@ function JobCard({ job, onCancel, busy }: { job: EditJob; onCancel: () => void; 
       <span className="font-medium">{EDIT_STATUS_LABEL[job.status]}</span>
       <span className="text-xs text-muted-foreground">{fmtTime(job.created_at)}</span>
     </div>
-    <p className="text-sm">{job.clips} קטעים · {sec(job.output_seconds)} · {job.format.toUpperCase()}{job.transition.type !== "none" ? ` · מעבר ${EDIT_TRANSITION_LABEL[job.transition.type] ?? job.transition.type} ${job.transition.duration} שנ׳` : ""}{job.pip ? " · PiP" : ""}</p>
+    <p className="text-sm">{job.clips} קטעים · {sec(job.output_seconds)} · {job.format.toUpperCase()}{job.transition.type !== "none" ? ` · מעבר ${EDIT_TRANSITION_LABEL[job.transition.type] ?? job.transition.type} ${job.transition.duration} שנ׳` : ""}{job.pip ? " · PiP" : ""}{job.audio ? " · פס קול נפרד" : ""}</p>
     {job.status === "failed" && job.error && <p role="alert" className="text-sm text-destructive">העריכה נכשלה. אפשר לנסות שוב. ({job.error})</p>}
     {job.status === "completed" && <div className="space-y-2">
       {job.format === "mp4" && play && <video controls playsInline preload="metadata" src={play} className="w-full rounded-md bg-black" aria-label="הסרטון הערוך" />}
@@ -40,6 +42,14 @@ function JobCard({ job, onCancel, busy }: { job: EditJob; onCancel: () => void; 
     </div>}
     {job.status === "queued" && <Button variant="outline" className="min-h-11" disabled={busy} onClick={onCancel}>ביטול</Button>}
   </li>;
+}
+
+function SecHeader({ title, open, onClick }: { title: string; open: boolean; onClick: () => void }) {
+  return <button type="button" aria-expanded={open} onClick={onClick}
+    className="flex min-h-11 w-full items-center justify-between gap-2 border-t border-border px-4 py-3 text-start first:border-t-0">
+    <span className="text-sm font-semibold">{title}</span>
+    <ChevronDown className={cn("size-4 text-muted-foreground transition-transform", open && "rotate-180")} />
+  </button>;
 }
 
 export function VideoEditor() {
@@ -64,6 +74,10 @@ export function VideoEditor() {
   const [recognizing, setRecognizing] = useState(false);
   const [pipOn, setPipOn] = useState(false);
   const [pip, setPip] = useState<DraftPip | null>(null);
+  const [audioOn, setAudioOn] = useState(false);
+  const [audio, setAudio] = useState<DraftAudio | null>(null);
+  const [openSec, setOpenSec] = useState<Record<SettingsSection, boolean>>({ transition: true, pip: false, audio: false, captions: false, format: false });
+  const toggleSec = (k: SettingsSection) => setOpenSec((s) => ({ ...s, [k]: !s[k] }));
   const alive = useRef(true);
   const restoredRef = useRef(false);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -90,6 +104,8 @@ export function VideoEditor() {
             setCaptions(kept.length === draft.clips.length ? draft.captions : []);
             const pipKept = draft.pip && validKeys.has(sourceKey(draft.pip.source)) ? draft.pip : null;
             setPip(pipKept); setPipOn(!!pipKept);
+            const audioKept = draft.audio && validKeys.has(sourceKey(draft.audio.source)) ? draft.audio : null;
+            setAudio(audioKept); setAudioOn(!!audioKept);
             toast(kept.length === draft.clips.length ? "שוחזרה טיוטת העריכה הקודמת." : "שוחזרה טיוטה, אבל חלק מהקטעים בה פגו.");
           }
         }
@@ -101,11 +117,11 @@ export function VideoEditor() {
   useEffect(() => {
     if (!restoredRef.current) return;
     const t = setTimeout(() => {
-      if (clips.length) saveDraft({ clips, captions, capStyle, lang, transition, tSeconds, format, pip: pipOn ? pip : null });
+      if (clips.length) saveDraft({ clips, captions, capStyle, lang, transition, tSeconds, format, pip: pipOn ? pip : null, audio: audioOn ? audio : null });
       else clearDraft();
     }, 400);
     return () => clearTimeout(t);
-  }, [clips, captions, capStyle, lang, transition, tSeconds, format, pipOn, pip]);
+  }, [clips, captions, capStyle, lang, transition, tSeconds, format, pipOn, pip, audioOn, audio]);
   useEffect(() => { void reload(); }, [reload]);
   useEffect(() => { const m = urls.current; return () => { m.forEach((u) => URL.revokeObjectURL(u)); m.clear(); }; }, []);
 
@@ -141,6 +157,10 @@ export function VideoEditor() {
   if (pipOn && !pip?.source) problems.push("בחר מקור לתמונה-בתוך-תמונה, או כבה אותה.");
   if (pipOn && pip && pip.end - pip.start < 0.5) problems.push("טווח הזמן של תמונה-בתוך-תמונה קצר מדי (חצי שנייה לפחות).");
   if (pipOn && pip && pip.end > total + 0.05) problems.push("תמונה-בתוך-תמונה חורגת מאורך התוצאה.");
+  if (audioOn && !audio?.source) problems.push("בחר מקור לפס הקול הנפרד, או כבה אותו.");
+  if (audioOn && audio && audio.end - audio.start < 0.5) problems.push("טווח הזמן של פס הקול הנפרד קצר מדי (חצי שנייה לפחות).");
+  if (audioOn && audio && audio.end > total + 0.05) problems.push("פס הקול הנפרד חורג מאורך התוצאה.");
+  if (audioOn && format === "gif") problems.push("פס קול נפרד אפשרי רק בייצוא MP4, לא ב-GIF.");
 
   // ---- preview player (plays the local file; the final render happens on the server)
   const showAt = useCallback((time: number, autoplay: boolean) => {
@@ -279,6 +299,9 @@ export function VideoEditor() {
     output: { format },
     ...(capsOn && captions.length ? { captions: toOutputCaptions(captions, clips, transition !== "none" ? tSeconds : 0), caption_style: capStyle } : {}),
     ...(pipOn && pip?.source ? { pip: { source: pip.source, position: pip.position, size: pip.size, start: r1(Math.max(0, pip.start)), end: r1(Math.min(pip.end, total)) } } : {}),
+    ...(audioOn && audio?.source && format === "mp4"
+      ? { audio: { source: audio.source, mode: audio.mode, volume: audio.volume, orig_volume: audio.origVolume, start: r1(Math.max(0, audio.start)), end: r1(Math.min(audio.end, total)) } }
+      : {}),
   });
   const exportIt = async () => {
     if (busy || !clips.length || problems.length) return;
@@ -302,8 +325,8 @@ export function VideoEditor() {
   const marks = Array.from({ length: Math.floor(trackW / pps / step) + 1 }, (_, i) => i * step);
   const numInput = "min-h-11 w-24 rounded-md border border-input bg-background px-3 text-base";
 
-  return <section className="mx-auto max-w-6xl space-y-4 p-4 md:p-6" dir="rtl" aria-label="עריכת וידאו">
-    <div className="grid gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
+  return <section className="mx-auto max-w-[1600px] space-y-4 p-4 md:p-6" dir="rtl" aria-label="עריכת וידאו">
+    <div className="grid gap-4 xl:grid-cols-[14rem_minmax(0,1fr)_22rem]">
       <div className="space-y-3 rounded-xl border border-border bg-card p-4">
         <h2 className="text-lg font-semibold">מדיה</h2>
         <input ref={fileRef} type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" className="sr-only" id="edit-file" aria-label="העלאת סרטון" onChange={(e) => void onFile(e.target.files?.[0])} />
@@ -327,7 +350,7 @@ export function VideoEditor() {
       </div>
 
       <div className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4">
-        <div className="relative flex aspect-video max-h-[22rem] w-full items-center justify-center overflow-hidden rounded-lg bg-black">
+        <div className="relative flex aspect-video max-h-[28rem] w-full items-center justify-center overflow-hidden rounded-lg bg-black">
           <video ref={videoRef} playsInline className={cn("h-full w-full", !curUrl && "hidden")} aria-label="תצוגה מקדימה"
             onLoadedMetadata={(e) => { if (pending.current !== null) { e.currentTarget.currentTime = pending.current; pending.current = null; } }} />
           {capsOn && activeCap && <p className={cn("pointer-events-none absolute inset-x-0 mx-auto max-w-[90%] text-center text-lg font-bold text-white sm:text-2xl", capStyle.position === "top" ? "top-4" : "bottom-4", capStyle.bg === "box" ? "w-fit rounded bg-black/70 px-3 py-1" : "[text-shadow:0_0_4px_#000,0_0_4px_#000,0_0_6px_#000]")}>{activeCap.text}</p>}
@@ -370,80 +393,47 @@ export function VideoEditor() {
               className="absolute top-[98px] h-8 overflow-hidden whitespace-nowrap rounded-md border border-violet-400/60 bg-violet-500/30 px-2 text-start text-[11px] text-foreground"
               style={{ left: c.start * pps, width: Math.max((c.end - c.start) * pps, 14) }} dir="rtl">{c.text}</button>)}
             <div className="pointer-events-none absolute inset-y-0 z-20 w-0.5 bg-foreground" style={{ left: t * pps }}><span className="-ml-[5px] block h-3 w-3 rounded-b-full bg-foreground" /></div>
-            <p className="absolute bottom-1 left-2 text-[11px] text-muted-foreground" dir="rtl">טקסט, שכבות ומוזיקה יתווספו בשלב הבא.</p>
           </div>
+        </div>
+
+        <div className="rounded-lg border border-border p-3">
+          <h2 className="text-sm font-semibold">{sel ? `קטע ${selIndex + 1}: ${sel.label}` : "מאפייני קטע"}</h2>
+          {!sel && <p className="mt-1 text-sm text-muted-foreground">בחר קטע בציר כדי לשנות חיתוך ומהירות.</p>}
+          {sel && <div className="mt-2 space-y-3">
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <label className="flex items-center gap-2">התחלה
+                <input type="number" inputMode="decimal" min={0} max={r1(sel.duration)} step={0.1} value={sel.start} className={numInput} aria-label="התחלה בשניות"
+                  onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) patch(sel.uid, { start: clampStart(sel, v) }); }} /></label>
+              <label className="flex items-center gap-2">סוף
+                <input type="number" inputMode="decimal" min={0} max={r1(sel.duration)} step={0.1} value={sel.end} className={numInput} aria-label="סוף בשניות"
+                  onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) patch(sel.uid, { end: clampEnd(sel, v) }); }} /></label>
+            </div>
+            <div role="group" aria-label="מהירות" className="flex flex-wrap gap-2">
+              {EDIT_SPEEDS.map((s) => <Button key={s} variant="outline" aria-pressed={sel.speed === s} className={cn("min-h-11 min-w-14", sel.speed === s && "border-primary bg-accent")} onClick={() => patch(sel.uid, { speed: s })}>{s}x</Button>)}
+            </div>
+            <p className="text-xs text-muted-foreground">אורך המקור {sec(sel.duration)} · בתוצאה {sec(effLen(sel))}</p>
+          </div>}
         </div>
       </div>
-    </div>
 
-    <div className="space-y-3 rounded-xl border border-border bg-card p-4">
-      <h2 className="text-lg font-semibold">כתוביות</h2>
-      {!capsOn && <p className="text-sm text-muted-foreground">כתוביות יהיו זמינות אחרי עדכון השרת.</p>}
-      {capsOn && <>
-        <div className="flex flex-wrap items-center gap-2">
-          <div role="group" aria-label="שפת הדיבור" className="flex gap-2">
-            {([["he", "עברית"], ["en", "אנגלית"]] as const).map(([id, label]) => <Button key={id} variant="outline" aria-pressed={lang === id} className={cn("min-h-11", lang === id && "border-primary bg-accent")} onClick={() => setLang(id)}>{label}</Button>)}
-          </div>
-          <Button className="min-h-11" disabled={!trOn || recognizing || !clips.length} onClick={() => void runRecognition()}>
-            {recognizing && <Loader2 className="animate-spin" />}{recognizing ? "מזהה דיבור…" : captions.length ? "זהה דיבור מחדש" : "צור כתוביות אוטומטית"}
-          </Button>
-          <Button variant="outline" className="min-h-11" disabled={!clips.length} onClick={addCaption}><Plus />הוסף כתובית בסמן</Button>
-        </div>
-        <p className="text-xs text-muted-foreground">{trOn ? "הזיהוי רץ על השרת שלך, ללא עלות. סרטון של דקה לוקח כמה דקות. זיהוי מחדש מחליף את הרשימה." : "זיהוי אוטומטי עוד לא הותקן בשרת. אפשר להוסיף כתוביות ידנית."}</p>
-        <div className="flex flex-wrap gap-4">
-          {([["size", "גודל", [["small", "קטן"], ["medium", "בינוני"], ["large", "גדול"]]], ["position", "מיקום", [["bottom", "למטה"], ["top", "למעלה"]]], ["bg", "רקע", [["box", "תיבה כהה"], ["outline", "קו מתאר"]]]] as const).map(([key, title, opts]) =>
-            <div key={key} role="group" aria-label={title} className="flex flex-wrap items-center gap-2"><span className="text-sm text-muted-foreground">{title}</span>
-              {opts.map(([id, label]) => <Button key={id} variant="outline" aria-pressed={capStyle[key] === id} className={cn("min-h-11", capStyle[key] === id && "border-primary bg-accent")} onClick={() => setCapStyle((c) => ({ ...c, [key]: id }))}>{label}</Button>)}
-            </div>)}
-        </div>
-        {captions.length > 0 && <ul className="space-y-2">
-          {captions.map((c, i) => <li key={c.uid} className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2">
-            <input value={c.text} maxLength={120} aria-label={`טקסט כתובית ${i + 1}`} onChange={(e) => patchCap(c.uid, { text: e.target.value })} className="min-h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base" />
-            <input type="number" inputMode="decimal" step={0.1} min={0} value={c.start} aria-label={`התחלת כתובית ${i + 1}`} className="min-h-11 w-20 rounded-md border border-input bg-background px-2 text-base" onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) patchCap(c.uid, { start: Math.max(0, Math.min(v, c.end - 0.2)) }); }} />
-            <input type="number" inputMode="decimal" step={0.1} min={0} value={c.end} aria-label={`סוף כתובית ${i + 1}`} className="min-h-11 w-20 rounded-md border border-input bg-background px-2 text-base" onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) patchCap(c.uid, { end: Math.min(length, Math.max(v, c.start + 0.2)) }); }} />
-            <Button size="icon" variant="ghost" className="min-h-11 min-w-11" aria-label={`מחק כתובית ${i + 1}`} onClick={() => setCaptions((cur) => cur.filter((x) => x.uid !== c.uid))}><Trash2 /></Button>
-          </li>)}
-        </ul>}
-        <p className="text-xs text-muted-foreground">הכתוביות נצרבות בסרטון בייצוא. הזמנים שלהן נקבעים על ציר התוצאה.</p>
-      </>}
-    </div>
+      <div className="h-fit space-y-0 overflow-hidden rounded-xl border border-border bg-card xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto">
+        <div className="p-4 pb-0"><h2 className="text-lg font-semibold">הגדרות</h2><p className="mt-0.5 text-xs text-muted-foreground">כל התוספות במקום אחד</p></div>
 
-    <div className="grid gap-4 lg:grid-cols-2">
-      <div className="space-y-3 rounded-xl border border-border bg-card p-4">
-        <h2 className="text-lg font-semibold">{sel ? `קטע ${selIndex + 1}: ${sel.label}` : "מאפייני קטע"}</h2>
-        {!sel && <p className="text-sm text-muted-foreground">בחר קטע בציר כדי לשנות חיתוך ומהירות.</p>}
-        {sel && <>
-          <div className="flex flex-wrap items-center gap-3 text-sm">
-            <label className="flex items-center gap-2">התחלה
-              <input type="number" inputMode="decimal" min={0} max={r1(sel.duration)} step={0.1} value={sel.start} className={numInput} aria-label="התחלה בשניות"
-                onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) patch(sel.uid, { start: clampStart(sel, v) }); }} /></label>
-            <label className="flex items-center gap-2">סוף
-              <input type="number" inputMode="decimal" min={0} max={r1(sel.duration)} step={0.1} value={sel.end} className={numInput} aria-label="סוף בשניות"
-                onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) patch(sel.uid, { end: clampEnd(sel, v) }); }} /></label>
-          </div>
-          <div role="group" aria-label="מהירות" className="flex flex-wrap gap-2">
-            {EDIT_SPEEDS.map((s) => <Button key={s} variant="outline" aria-pressed={sel.speed === s} className={cn("min-h-11 min-w-14", sel.speed === s && "border-primary bg-accent")} onClick={() => patch(sel.uid, { speed: s })}>{s}x</Button>)}
-          </div>
-          <p className="text-xs text-muted-foreground">אורך המקור {sec(sel.duration)} · בתוצאה {sec(effLen(sel))}</p>
-        </>}
-      </div>
-
-      <div className="h-fit rounded-xl border border-border bg-card p-4">
-        <h2 className="text-lg font-semibold">הגדרות ייצוא</h2>
-        <fieldset className="mt-3">
-          <legend className="mb-2 text-sm font-medium">מעבר בין קטעים</legend>
+        <SecHeader title="מעבר בין קטעים" open={openSec.transition} onClick={() => toggleSec("transition")} />
+        {openSec.transition && <div className="space-y-3 px-4 pb-4">
           <div className="flex flex-wrap gap-2" role="group" aria-label="סוג מעבר">
             {(limits?.transitions ?? ["none", "fade"]).map((id) => <Button key={id} variant="outline" aria-pressed={transition === id} className={cn("min-h-11", transition === id && "border-primary bg-accent")} onClick={() => setTransition(id as EditTransitionType)}>{EDIT_TRANSITION_LABEL[id as EditTransitionType] ?? id}</Button>)}
           </div>
-          {transition !== "none" && <label className="mt-3 flex flex-wrap items-center gap-3 text-sm">משך המעבר
+          {transition !== "none" && <label className="flex flex-wrap items-center gap-3 text-sm">משך המעבר
             <select value={tSeconds} onChange={(e) => setTSeconds(Number(e.target.value))} className="min-h-11 rounded-md border border-input bg-background px-3 text-base">
               {[0.5, 1, 1.5, 2].map((s) => <option key={s} value={s}>{s} שנ׳</option>)}
             </select>
           </label>}
-          {transition !== "none" && <p className="mt-1 text-xs text-muted-foreground">המעבר נראה בקובץ המיוצא, לא בתצוגה המקדימה.</p>}
-        </fieldset>
-        <fieldset className="mt-4">
-          <legend className="mb-2 text-sm font-medium">תמונה-בתוך-תמונה (PiP)</legend>
+          {transition !== "none" && <p className="text-xs text-muted-foreground">המעבר נראה בקובץ המיוצא, לא בתצוגה המקדימה.</p>}
+        </div>}
+
+        <SecHeader title="תמונה-בתוך-תמונה (PiP)" open={openSec.pip} onClick={() => toggleSec("pip")} />
+        {openSec.pip && <div className="space-y-3 px-4 pb-4">
           {!limits?.pip_positions && <p className="text-sm text-muted-foreground">PiP יהיה זמין אחרי עדכון השרת.</p>}
           {limits?.pip_positions && <>
             <Button variant="outline" className={cn("min-h-11", pipOn && "border-primary bg-accent")} onClick={() => {
@@ -455,7 +445,7 @@ export function VideoEditor() {
                 if (first) setPip({ source: first, label, position: "br", size: 0.3, start: 0, end: Math.min(2, total) });
               }
             }}><Plus />{pipOn ? "הסר שכבת PiP" : "הוסף שכבת PiP"}</Button>
-            {pipOn && pip && <div className="mt-3 space-y-3">
+            {pipOn && pip && <div className="space-y-3">
               <label className="flex flex-wrap items-center gap-2 text-sm">מקור
                 <select value={sourceKey(pip.source)} onChange={(e) => {
                   const u = sources.uploads.find((x) => x.upload_id === e.target.value);
@@ -481,21 +471,106 @@ export function VideoEditor() {
               </div>
             </div>}
           </>}
-        </fieldset>
-        <fieldset className="mt-4">
-          <legend className="mb-2 text-sm font-medium">פורמט</legend>
+        </div>}
+
+        <SecHeader title="פס קול נפרד" open={openSec.audio} onClick={() => toggleSec("audio")} />
+        {openSec.audio && <div className="space-y-3 px-4 pb-4">
+          {!limits?.audio_modes && <p className="text-sm text-muted-foreground">פס קול נפרד יהיה זמין אחרי עדכון השרת.</p>}
+          {limits?.audio_modes && <>
+            <Button variant="outline" className={cn("min-h-11", audioOn && "border-primary bg-accent")} onClick={() => {
+              if (audioOn) { setAudioOn(false); return; }
+              setAudioOn(true);
+              if (!audio) {
+                const first = sources.uploads[0] ? { upload_id: sources.uploads[0].upload_id } : sources.studio_clips[0] ? { job_id: sources.studio_clips[0].job_id } : null;
+                const label = sources.uploads[0]?.name ?? sources.studio_clips[0]?.prompt ?? "";
+                if (first) setAudio({ source: first, label, mode: "replace", volume: 0.85, origVolume: 0.3, start: 0, end: Math.min(2, total) });
+              }
+            }}><Plus />{audioOn ? "הסר פס קול נפרד" : "הוסף פס קול נפרד"}</Button>
+            {audioOn && audio && <div className="space-y-3">
+              <div role="group" aria-label="מצב שמע" className="flex flex-wrap gap-2">
+                {(limits.audio_modes as AudioMode[]).map((id) => <Button key={id} size="sm" variant="outline" aria-pressed={audio.mode === id} className={cn("min-h-11 flex-1", audio.mode === id && "border-primary bg-accent")} onClick={() => setAudio({ ...audio, mode: id })}>{EDIT_AUDIO_MODE_LABEL[id]}</Button>)}
+              </div>
+              <label className="flex flex-wrap items-center gap-2 text-sm">מקור
+                <select value={sourceKey(audio.source)} onChange={(e) => {
+                  const u = sources.uploads.find((x) => x.upload_id === e.target.value);
+                  const s = sources.studio_clips.find((x) => x.job_id === e.target.value);
+                  if (u) setAudio({ ...audio, source: { upload_id: u.upload_id }, label: u.name });
+                  else if (s) setAudio({ ...audio, source: { job_id: s.job_id }, label: s.prompt || "קליפ מהסטודיו" });
+                }} className="min-h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base">
+                  {sources.uploads.filter((u) => u.has_audio).map((u) => <option key={u.upload_id} value={u.upload_id}>{u.name}</option>)}
+                  {sources.studio_clips.map((s) => <option key={s.job_id} value={s.job_id}>{s.prompt || "קליפ מהסטודיו"}</option>)}
+                </select>
+              </label>
+              <label className="flex flex-wrap items-center gap-3 text-sm">עוצמת הפס הנוסף {Math.round(audio.volume * 100)}%
+                <input type="range" min={limits.audio_volume?.min ?? 0} max={limits.audio_volume?.max ?? 1} step={0.01} value={audio.volume} onChange={(e) => setAudio({ ...audio, volume: Number(e.target.value) })} className="min-h-11 flex-1 accent-primary" />
+              </label>
+              {audio.mode === "mix" && <label className="flex flex-wrap items-center gap-3 text-sm">עוצמת השמע המקורי {Math.round(audio.origVolume * 100)}%
+                <input type="range" min={limits.audio_volume?.min ?? 0} max={limits.audio_volume?.max ?? 1} step={0.01} value={audio.origVolume} onChange={(e) => setAudio({ ...audio, origVolume: Number(e.target.value) })} className="min-h-11 flex-1 accent-primary" />
+              </label>}
+              <div className="flex flex-wrap items-center gap-3 text-sm">
+                <label className="flex items-center gap-2">מ-שנייה
+                  <input type="number" inputMode="decimal" min={0} step={0.1} value={audio.start} className="min-h-11 w-20 rounded-md border border-input bg-background px-2 text-base" onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) setAudio({ ...audio!, start: Math.max(0, Math.min(v, audio!.end - 0.5)) }); }} /></label>
+                <label className="flex items-center gap-2">עד-שנייה
+                  <input type="number" inputMode="decimal" min={0} step={0.1} value={audio.end} className="min-h-11 w-20 rounded-md border border-input bg-background px-2 text-base" onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) setAudio({ ...audio!, end: Math.max(v, audio!.start + 0.5) }); }} /></label>
+              </div>
+              <p className="text-xs text-muted-foreground">{audio.mode === "replace" ? "השמע המקורי מושתק לגמרי בטווח הזה ומוחלף בפס הנוסף." : "שני השמעים מתנגנים יחד בטווח הזה, כל אחד בעוצמה שנקבעה לו."}</p>
+            </div>}
+          </>}
+        </div>}
+
+        <SecHeader title="כתוביות" open={openSec.captions} onClick={() => toggleSec("captions")} />
+        {openSec.captions && <div className="space-y-3 px-4 pb-4">
+          {!capsOn && <p className="text-sm text-muted-foreground">כתוביות יהיו זמינות אחרי עדכון השרת.</p>}
+          {capsOn && <>
+            <div role="group" aria-label="שפת הדיבור" className="flex gap-2">
+              {([["he", "עברית"], ["en", "אנגלית"]] as const).map(([id, label]) => <Button key={id} variant="outline" aria-pressed={lang === id} className={cn("min-h-11 flex-1", lang === id && "border-primary bg-accent")} onClick={() => setLang(id)}>{label}</Button>)}
+            </div>
+            <Button className="min-h-11 w-full" disabled={!trOn || recognizing || !clips.length} onClick={() => void runRecognition()}>
+              {recognizing && <Loader2 className="animate-spin" />}{recognizing ? "מזהה דיבור…" : captions.length ? "זהה דיבור מחדש" : "צור כתוביות אוטומטית"}
+            </Button>
+            <p className="text-xs text-muted-foreground">{trOn ? "הזיהוי רץ על השרת שלך, ללא עלות. זיהוי מחדש מחליף את הרשימה." : "זיהוי אוטומטי עוד לא הותקן בשרת. אפשר להוסיף כתוביות ידנית למטה."}</p>
+            <div className="flex flex-col gap-3">
+              {([["size", "גודל", [["small", "קטן"], ["medium", "בינוני"], ["large", "גדול"]]], ["position", "מיקום", [["bottom", "למטה"], ["top", "למעלה"]]], ["bg", "רקע", [["box", "תיבה כהה"], ["outline", "קו מתאר"]]]] as const).map(([key, title, opts]) =>
+                <div key={key} role="group" aria-label={title} className="space-y-1"><span className="text-xs text-muted-foreground">{title}</span>
+                  <div className="flex flex-wrap gap-2">{opts.map(([id, label]) => <Button key={id} size="sm" variant="outline" aria-pressed={capStyle[key] === id} className={cn("min-h-11", capStyle[key] === id && "border-primary bg-accent")} onClick={() => setCapStyle((c) => ({ ...c, [key]: id }))}>{label}</Button>)}</div>
+                </div>)}
+            </div>
+          </>}
+        </div>}
+
+        <SecHeader title="פורמט ייצוא" open={openSec.format} onClick={() => toggleSec("format")} />
+        {openSec.format && <div className="space-y-2 px-4 pb-4">
           <div className="flex flex-wrap gap-2" role="group" aria-label="פורמט ייצוא">
-            {([["mp4", "MP4 וידאו"], ["gif", "GIF"]] as const).map(([id, label]) => <Button key={id} variant="outline" aria-pressed={format === id} className={cn("min-h-11", format === id && "border-primary bg-accent")} onClick={() => setFormat(id)}>{label}</Button>)}
+            {([["mp4", "MP4 וידאו"], ["gif", "GIF"]] as const).map(([id, label]) => <Button key={id} variant="outline" aria-pressed={format === id} className={cn("min-h-11 flex-1", format === id && "border-primary bg-accent")} onClick={() => setFormat(id)}>{label}</Button>)}
           </div>
-          {format === "gif" && <p className="mt-2 text-xs text-muted-foreground">GIF ללא קול, עד {limits?.max_gif_seconds ?? 15} שניות.</p>}
-        </fieldset>
-        <p className="mt-4 text-sm">אורך התוצאה: <strong>{sec(total)}</strong> · {clips.length} קטעים</p>
-        {problems.map((p) => <p key={p} role="alert" className="mt-1 text-sm text-destructive">{p}</p>)}
-        <Button className="mt-4 min-h-11 w-full" disabled={busy || !clips.length || problems.length > 0} onClick={() => void exportIt()}>
-          {busy && <Loader2 className="animate-spin" />}ייצא
-        </Button>
+          {format === "gif" && <p className="text-xs text-muted-foreground">GIF ללא קול, עד {limits?.max_gif_seconds ?? 15} שניות.</p>}
+        </div>}
+
+        <div className="border-t border-border bg-card p-4">
+          <p className="text-sm">אורך התוצאה: <strong>{sec(total)}</strong> · {clips.length} קטעים</p>
+          {problems.map((p) => <p key={p} role="alert" className="mt-1 text-sm text-destructive">{p}</p>)}
+          <Button className="mt-3 min-h-11 w-full" disabled={busy || !clips.length || problems.length > 0} onClick={() => void exportIt()}>
+            {busy && <Loader2 className="animate-spin" />}ייצא
+          </Button>
+        </div>
       </div>
     </div>
+
+    {capsOn && <div className="space-y-3 rounded-xl border border-border bg-card p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold">רשימת כתוביות</h2>
+        <Button variant="outline" className="min-h-11" disabled={!clips.length} onClick={addCaption}><Plus />הוסף כתובית בסמן</Button>
+      </div>
+      {captions.length > 0 ? <ul className="space-y-2">
+        {captions.map((c, i) => <li key={c.uid} className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2">
+          <input value={c.text} maxLength={120} aria-label={`טקסט כתובית ${i + 1}`} onChange={(e) => patchCap(c.uid, { text: e.target.value })} className="min-h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base" />
+          <input type="number" inputMode="decimal" step={0.1} min={0} value={c.start} aria-label={`התחלת כתובית ${i + 1}`} className="min-h-11 w-20 rounded-md border border-input bg-background px-2 text-base" onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) patchCap(c.uid, { start: Math.max(0, Math.min(v, c.end - 0.2)) }); }} />
+          <input type="number" inputMode="decimal" step={0.1} min={0} value={c.end} aria-label={`סוף כתובית ${i + 1}`} className="min-h-11 w-20 rounded-md border border-input bg-background px-2 text-base" onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) patchCap(c.uid, { end: Math.min(length, Math.max(v, c.start + 0.2)) }); }} />
+          <Button size="icon" variant="ghost" className="min-h-11 min-w-11" aria-label={`מחק כתובית ${i + 1}`} onClick={() => setCaptions((cur) => cur.filter((x) => x.uid !== c.uid))}><Trash2 /></Button>
+        </li>)}
+      </ul> : <p className="text-sm text-muted-foreground">עוד אין כתוביות. אפשר ליצור אוטומטית מהגדרות, או להוסיף ידנית בסמן.</p>}
+      <p className="text-xs text-muted-foreground">הכתוביות נצרבות בסרטון בייצוא. הזמנים שלהן נקבעים על ציר התוצאה.</p>
+    </div>}
 
     <div className="rounded-xl border border-border bg-card p-4">
       <h2 className="text-lg font-semibold">העריכות שלי</h2>

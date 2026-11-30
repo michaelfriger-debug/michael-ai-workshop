@@ -2,17 +2,19 @@
 // doesn't lose it. Exported jobs are never lost this way: the server already keeps them (GET /api/videos/edit).
 // Nothing here is sent anywhere; it is local to this browser only.
 import type { TCaption, TClip } from "@/lib/timeline";
-import type { CaptionStyle, EditFormat, EditSource, EditTransitionType, PipPosition, TranscribeLang } from "@/lib/videoEdit";
+import type { AudioMode, CaptionStyle, EditFormat, EditSource, EditTransitionType, PipPosition, TranscribeLang } from "@/lib/videoEdit";
 
 const KEY = "mai-video-editor-draft-v1";
 const TRANSITIONS: EditTransitionType[] = ["none", "fade", "fadeblack", "wipeleft", "circleopen", "pixelize"];
 const PIP_POSITIONS: PipPosition[] = ["tl", "tr", "bl", "br"];
+const AUDIO_MODES: AudioMode[] = ["replace", "mix"];
 
 export interface DraftPip { source: EditSource; label: string; position: PipPosition; size: number; start: number; end: number }
+export interface DraftAudio { source: EditSource; label: string; mode: AudioMode; volume: number; origVolume: number; start: number; end: number }
 
 export interface ProjectDraft {
   clips: TClip[]; captions: TCaption[]; capStyle: CaptionStyle; lang: TranscribeLang;
-  transition: EditTransitionType; tSeconds: number; format: EditFormat; pip: DraftPip | null;
+  transition: EditTransitionType; tSeconds: number; format: EditFormat; pip: DraftPip | null; audio: DraftAudio | null;
 }
 
 export function saveDraft(d: ProjectDraft): void {
@@ -36,6 +38,11 @@ export function loadDraft(): ProjectDraft | null {
         && (PIP_POSITIONS as string[]).includes(d.pip.position) && typeof d.pip.size === "number"
         && typeof d.pip.start === "number" && typeof d.pip.end === "number"
         ? { source: d.pip.source, label: typeof d.pip.label === "string" ? d.pip.label : "", position: d.pip.position, size: d.pip.size, start: d.pip.start, end: d.pip.end }
+        : null,
+      audio: d.audio && typeof d.audio === "object" && d.audio.source && typeof d.audio.source === "object"
+        && (AUDIO_MODES as string[]).includes(d.audio.mode) && typeof d.audio.volume === "number" && typeof d.audio.origVolume === "number"
+        && typeof d.audio.start === "number" && typeof d.audio.end === "number"
+        ? { source: d.audio.source, label: typeof d.audio.label === "string" ? d.audio.label : "", mode: d.audio.mode, volume: d.audio.volume, origVolume: d.audio.origVolume, start: d.audio.start, end: d.audio.end }
         : null,
     };
   } catch { return null; }

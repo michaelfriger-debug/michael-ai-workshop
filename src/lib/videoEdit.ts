@@ -16,6 +16,9 @@ export const EDIT_TRANSITION_LABEL: Record<EditTransitionType, string> = {
 export type PipPosition = "tl" | "tr" | "bl" | "br";
 export const PIP_POSITION_LABEL: Record<PipPosition, string> = { tl: "שמאל-עליון", tr: "ימין-עליון", bl: "שמאל-תחתון", br: "ימין-תחתון" };
 export interface PipSpec { source: EditSource; position: PipPosition; size: number; start: number; end: number }
+export type AudioMode = "replace" | "mix";
+export const EDIT_AUDIO_MODE_LABEL: Record<AudioMode, string> = { replace: "החלפה מלאה", mix: "מיקס עם המקור" };
+export interface AudioSpec { source: EditSource; mode: AudioMode; volume: number; orig_volume: number; start: number; end: number }
 export const EDIT_SPEEDS = [0.25, 0.5, 1, 1.5, 2] as const;
 
 export interface EditLimits {
@@ -26,6 +29,8 @@ export interface EditLimits {
   transcribe?: { available: boolean; languages: string[]; max_source_seconds: number };
   /** Absent on a server that has not been updated with picture-in-picture yet. */
   pip_positions?: string[]; pip_size?: { min: number; max: number };
+  /** Absent on a server that has not been updated with a separate audio track yet. */
+  audio_modes?: AudioMode[]; audio_volume?: { min: number; max: number };
 }
 export type CaptionSize = "small" | "medium" | "large";
 export type CaptionPosition = "bottom" | "top";
@@ -45,12 +50,12 @@ export interface EditClipSpec { source: EditSource; start: number; end: number; 
 export interface EditRequest {
   idempotency_key: string; clips: EditClipSpec[];
   transition: { type: EditTransitionType; duration?: number }; output: { format: EditFormat };
-  captions?: EditCaption[]; caption_style?: CaptionStyle; pip?: PipSpec;
+  captions?: EditCaption[]; caption_style?: CaptionStyle; pip?: PipSpec; audio?: AudioSpec;
 }
 export interface EditJob {
   id: string; status: EditStatus; format: EditFormat; clips: number; transition: { type: EditTransitionType; duration: number };
   output_seconds: number; error: string | null; created_at: string; updated_at: string; file_url: string | null; file_bytes: number | null;
-  idempotent_replay?: boolean; captions?: number; pip?: boolean;
+  idempotent_replay?: boolean; captions?: number; pip?: boolean; audio?: boolean;
 }
 
 export class EditError extends ApiError {
@@ -97,6 +102,14 @@ const MESSAGES: Record<string, string> = {
   bad_pip_range: "טווח הזמן של תמונה-בתוך-תמונה לא תקין.",
   pip_source_not_found: "מקור תמונה-בתוך-תמונה פג או לא נמצא. העלה אותו מחדש.",
   pip_source_too_short: "הסרטון שנבחר לתמונה-בתוך-תמונה קצר מדי לטווח הזמן שנבחר.",
+  audio_track_requires_mp4: "פס קול נפרד אפשרי רק בייצוא MP4, לא ב-GIF.",
+  bad_audio_mode: "מצב פס הקול הנפרד לא נתמך.",
+  bad_audio_volume: "עוצמת פס הקול הנפרד לא תקינה.",
+  bad_audio_orig_volume: "עוצמת השמע המקורי לא תקינה.",
+  bad_audio_range: "טווח הזמן של פס הקול הנפרד לא תקין.",
+  audio_source_not_found: "מקור פס הקול הנפרד פג או לא נמצא. העלה אותו מחדש.",
+  audio_source_has_no_audio: "בקובץ שנבחר לפס הקול הנפרד אין קול.",
+  audio_source_too_short: "הסרטון שנבחר לפס הקול הנפרד קצר מדי לטווח הזמן שנבחר.",
 };
 export function editMessage(code: string, status?: number): string {
   return MESSAGES[code] ?? (status !== undefined && status >= 500 ? "שגיאת שרת. נסה שוב בעוד רגע." : `הבקשה נכשלה (${code})`);
@@ -199,6 +212,7 @@ const mock = (() => {
     captions: { max: 200, max_text: 120, sizes: ["small", "medium", "large"], positions: ["bottom", "top"], backgrounds: ["box", "outline"] },
     transcribe: { available: true, languages: ["he", "en"], max_source_seconds: 600 },
     pip_positions: ["tl", "tr", "bl", "br"], pip_size: { min: 0.15, max: 0.6 },
+    audio_modes: ["replace", "mix"], audio_volume: { min: 0, max: 1 },
   };
   const transcripts = new Map<string, EditTranscript & { startedAt: number }>();
   const uploads: EditUpload[] = [];
@@ -234,7 +248,7 @@ const mock = (() => {
       const j = {
         id, status: "queued" as EditStatus, format: body.output.format, clips: body.clips.length,
         transition: { type: body.transition.type, duration: td }, output_seconds: Math.round((eff - td * (body.clips.length - 1)) * 1000) / 1000,
-        error: null, created_at: now, updated_at: now, file_url: null, file_bytes: null, startedAt: Date.now(), pip: !!body.pip,
+        error: null, created_at: now, updated_at: now, file_url: null, file_bytes: null, startedAt: Date.now(), pip: !!body.pip, audio: !!body.audio,
       };
       jobs.set(id, j); keys.set(body.idempotency_key, id);
       return wait(view(j));
