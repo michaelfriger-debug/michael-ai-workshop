@@ -1051,7 +1051,7 @@ function VideoPage() {
                 לא נמצאו מודלים תואמים
               </p>
             ) : (
-              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="mt-2 divide-y divide-border overflow-hidden rounded-lg border border-border">
                 {filteredModels.map((candidate) => {
                   const price = minPrice(candidate);
                   const selected = candidate.id === modelId;
@@ -1063,19 +1063,24 @@ function VideoPage() {
                       aria-pressed={selected}
                       onClick={() => setModelId(candidate.id)}
                       className={cn(
-                        "flex min-h-11 flex-col items-start gap-0.5 rounded-lg border border-border px-3 py-2 text-start hover:bg-accent",
-                        selected && "border-primary bg-accent",
+                        "flex min-h-11 w-full items-center justify-between gap-3 px-3 py-2.5 text-start hover:bg-accent",
+                        selected && "bg-accent",
                       )}
                     >
-                      <span className="text-sm font-medium">
+                      <span
+                        className={cn(
+                          "truncate text-sm",
+                          selected && "font-medium",
+                        )}
+                      >
                         {candidate.name}
                       </span>
                       {price != null ? (
-                        <span className="text-xs text-muted-foreground">
+                        <span className="shrink-0 text-xs text-muted-foreground">
                           <bdi dir="ltr">{`מ־$${price.toFixed(3)}/שנ׳`}</bdi>
                         </span>
                       ) : (
-                        <span className="text-xs text-muted-foreground">
+                        <span className="shrink-0 text-xs text-muted-foreground">
                           מחיר לפי טוקנים
                         </span>
                       )}
