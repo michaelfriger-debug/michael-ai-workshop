@@ -32,9 +32,9 @@ MARK='const videoStudio = () => require("./videoStudio").forServer('
 VS_EXPECT=deaf18511b85b2536eacefedefed34961b2eebef8af96d7619d2d39867b4af02   # the videoStudio.js that must already be installed (this update does not change it)
 declare -A WANT=(
   [videoEdit.js]=5b2a3dcbc9864862537275d88660c68e8560b730b2b6e6d3373b8c8acaeaa4ea
-  [video_transcribe.py]=3688e3792fde25482b9ede09f5b319fecb50d4ba5da52444b54f545977b7784b
+  [video_transcribe.py]=f5d2b345f53f3290c19aab36b0902aebe000bf23f91b5d09b5ba006b7fc4a123
   [videoStudio.test.js]=8fa6c31a2b470ee530cc9f5f4977da9afe6a7252b7c166bfbebf04f780aa7a66
-  [videoEdit.test.js]=8069e7f20e9018b9f7363e55a1816e64396e78c5ded32eb8af6f07b88cc9ee2c
+  [videoEdit.test.js]=ad6a02038d92ec8148e38b4440c9f128aaa949a369f2790c3b651323d1b45a11
 )
 
 LOGF=""

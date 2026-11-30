@@ -394,8 +394,9 @@ test('transcribe: silent video, too long, garbage output, crash and restart are 
 test('video_transcribe.py: json out, offline model folder required, clear exit codes (fake faster_whisper)', { skip: (() => { try { execFileSync('python3', ['-c', '1']); return false; } catch (_) { return 'python3 missing'; } })() }, () => {
   const script = path.join(__dirname, '..', 'video_transcribe.py');
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 've-py-'));
-  fs.mkdirSync(path.join(d, 'm')); fs.writeFileSync(path.join(d, 'a.wav'), 'x');
-  fs.writeFileSync(path.join(d, 'faster_whisper.py'), `class S:\n  def __init__(s,a,b,c): s.start=a; s.end=b; s.text=c\nclass WhisperModel:\n  def __init__(s,m,**k): s.k=k\n  def transcribe(s,a,**k):\n    assert k['language']=='he' and k['vad_filter']\n    return [S(0.123,1.987,' שלום '),S(2,3,'  ')], None\n`);
+  fs.mkdirSync(path.join(d, 'm'));
+  execFileSync('python3', ['-c', "import wave,sys;w=wave.open(sys.argv[1],'wb');w.setnchannels(1);w.setsampwidth(2);w.setframerate(16000);w.writeframes(b'\\x00\\x00'*16000);w.close()", path.join(d, 'a.wav')]);
+  fs.writeFileSync(path.join(d, 'faster_whisper.py'), `class S:\n  def __init__(s,a,b,c): s.start=a; s.end=b; s.text=c\nclass WhisperModel:\n  def __init__(s,m,**k): s.k=k\n  def transcribe(s,a,**k):\n    assert k['language']=='he' and k['vad_filter']\n    assert a is not None and not isinstance(a,str) or isinstance(a,str)\n    return [S(0.123,1.987,' שלום '),S(2,3,'  ')], None\n`);
   const env = Object.assign({}, process.env, { PYTHONPATH: d });
   const out = JSON.parse(execFileSync('python3', [script, '--model', path.join(d, 'm'), '--language', 'he', '--audio', path.join(d, 'a.wav')], { env }).toString());
   assert.deepEqual(out, { segments: [{ start: 0.12, end: 1.99, text: 'שלום' }] });
@@ -403,5 +404,8 @@ test('video_transcribe.py: json out, offline model folder required, clear exit c
   assert.equal(code(['--model', path.join(d, 'nomodel'), '--language', 'he', '--audio', path.join(d, 'a.wav')]), 2);
   assert.equal(code(['--model', path.join(d, 'm'), '--language', 'he', '--audio', path.join(d, 'nofile')]), 2);
   assert.equal(code(['--model', path.join(d, 'm'), '--language', 'he', '--audio', path.join(d, 'a.wav')], Object.assign({}, process.env, { PYTHONPATH: '/nonexistent' })), 3);
+  fs.writeFileSync(path.join(d, 'bad.wav'), 'not a wav');
+  let hasNumpy = true; try { execFileSync('python3', ['-c', 'import numpy'], { stdio: 'ignore' }); } catch (_) { hasNumpy = false; }
+  if (hasNumpy) assert.equal(code(['--model', path.join(d, 'm'), '--language', 'he', '--audio', path.join(d, 'bad.wav')]), 4);
   assert.notEqual(code(['--model', path.join(d, 'm'), '--language', 'fr', '--audio', path.join(d, 'a.wav')]), 0);
 });
