@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   AlertCircle,
+  ChevronDown,
   Clapperboard,
   Download,
   ImagePlus,
@@ -386,6 +387,7 @@ function VideoPage() {
   );
 
   const [modelQuery, setModelQuery] = useState("");
+  const [modelOpen, setModelOpen] = useState(false);
   const [modelFamily, setModelFamily] = useState("הכל");
 
   const families = useMemo(() => {
@@ -998,95 +1000,120 @@ function VideoPage() {
 
             <VideoGenerationControls value={generation} onChange={setGeneration} disabled={submitting} demoMode={demoMode} />
 
-            <div className="mb-1.5 mt-4 flex items-center justify-between">
-              <span className="text-sm text-muted-foreground">מודל</span>
-              {!loadingModels && (
-                <span className="text-xs text-muted-foreground">
-                  {models.length} מודלים זמינים
-                </span>
-              )}
-            </div>
-
-            <label htmlFor="video-model-search" className="sr-only">
-              חיפוש מודל
-            </label>
-            <input
-              id="video-model-search"
-              type="text"
-              value={modelQuery}
-              onChange={(event) => setModelQuery(event.target.value)}
-              placeholder="חיפוש מודל..."
-              disabled={loadingModels}
-              className="min-h-11 w-full rounded-lg border border-input bg-background px-3 text-base"
-            />
-
-            <div
-              className="mt-2 flex flex-wrap gap-2"
-              role="group"
-              aria-label="סינון לפי ספק"
+            <button
+              type="button"
+              onClick={() => setModelOpen((open) => !open)}
+              aria-expanded={modelOpen}
+              className="mt-4 flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-border px-3 py-2 text-start hover:bg-accent"
             >
-              {families.map((family) => (
-                <button
-                  key={family}
-                  type="button"
-                  aria-pressed={modelFamily === family}
-                  onClick={() => setModelFamily(family)}
+              <span className="flex min-w-0 flex-col items-start">
+                <span className="text-sm text-muted-foreground">מודל</span>
+                <span className="truncate text-sm font-medium">
+                  {model?.name ?? "בחר מודל"}
+                </span>
+              </span>
+              <span className="flex shrink-0 items-center gap-2">
+                {!loadingModels && (
+                  <span className="text-xs text-muted-foreground">
+                    {models.length} זמינים
+                  </span>
+                )}
+                <ChevronDown
                   className={cn(
-                    "min-h-9 rounded-full border border-border px-3 text-xs hover:bg-accent",
-                    modelFamily === family &&
-                      "border-primary bg-accent font-medium",
+                    "size-4 text-muted-foreground transition-transform",
+                    modelOpen && "rotate-180",
                   )}
+                />
+              </span>
+            </button>
+
+            {modelOpen && (
+              <div className="mt-2 space-y-2">
+                <label htmlFor="video-model-search" className="sr-only">
+                  חיפוש מודל
+                </label>
+                <input
+                  id="video-model-search"
+                  type="text"
+                  value={modelQuery}
+                  onChange={(event) => setModelQuery(event.target.value)}
+                  placeholder="חיפוש מודל..."
+                  disabled={loadingModels}
+                  className="min-h-11 w-full rounded-lg border border-input bg-background px-3 text-base"
+                />
+
+                <div
+                  className="flex flex-wrap gap-2"
+                  role="group"
+                  aria-label="סינון לפי ספק"
                 >
-                  {family}
-                </button>
-              ))}
-            </div>
-
-            {loadingModels ? (
-              <p className="mt-3 text-sm text-muted-foreground">
-                טוען מודלים…
-              </p>
-            ) : filteredModels.length === 0 ? (
-              <p className="mt-3 text-sm text-muted-foreground">
-                לא נמצאו מודלים תואמים
-              </p>
-            ) : (
-              <div className="mt-2 divide-y divide-border overflow-hidden rounded-lg border border-border">
-                {filteredModels.map((candidate) => {
-                  const price = minPrice(candidate);
-                  const selected = candidate.id === modelId;
-
-                  return (
+                  {families.map((family) => (
                     <button
-                      key={candidate.id}
+                      key={family}
                       type="button"
-                      aria-pressed={selected}
-                      onClick={() => setModelId(candidate.id)}
+                      aria-pressed={modelFamily === family}
+                      onClick={() => setModelFamily(family)}
                       className={cn(
-                        "flex min-h-11 w-full items-center justify-between gap-3 px-3 py-2.5 text-start hover:bg-accent",
-                        selected && "bg-accent",
+                        "min-h-9 rounded-full border border-border px-3 text-xs hover:bg-accent",
+                        modelFamily === family &&
+                          "border-primary bg-accent font-medium",
                       )}
                     >
-                      <span
-                        className={cn(
-                          "truncate text-sm",
-                          selected && "font-medium",
-                        )}
-                      >
-                        {candidate.name}
-                      </span>
-                      {price != null ? (
-                        <span className="shrink-0 text-xs text-muted-foreground">
-                          <bdi dir="ltr">{`מ־$${price.toFixed(3)}/שנ׳`}</bdi>
-                        </span>
-                      ) : (
-                        <span className="shrink-0 text-xs text-muted-foreground">
-                          מחיר לפי טוקנים
-                        </span>
-                      )}
+                      {family}
                     </button>
-                  );
-                })}
+                  ))}
+                </div>
+
+                {loadingModels ? (
+                  <p className="text-sm text-muted-foreground">
+                    טוען מודלים…
+                  </p>
+                ) : filteredModels.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    לא נמצאו מודלים תואמים
+                  </p>
+                ) : (
+                  <div className="divide-y divide-border overflow-hidden rounded-lg border border-border">
+                    {filteredModels.map((candidate) => {
+                      const price = minPrice(candidate);
+                      const selected = candidate.id === modelId;
+
+                      return (
+                        <button
+                          key={candidate.id}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => {
+                            setModelId(candidate.id);
+                            setModelOpen(false);
+                          }}
+                          className={cn(
+                            "flex min-h-11 w-full items-center justify-between gap-3 px-3 py-2.5 text-start hover:bg-accent",
+                            selected && "bg-accent",
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "truncate text-sm",
+                              selected && "font-medium",
+                            )}
+                          >
+                            {candidate.name}
+                          </span>
+                          {price != null ? (
+                            <span className="shrink-0 text-xs text-muted-foreground">
+                              <bdi dir="ltr">{`מ־$${price.toFixed(3)}/שנ׳`}</bdi>
+                            </span>
+                          ) : (
+                            <span className="shrink-0 text-xs text-muted-foreground">
+                              מחיר לפי טוקנים
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
