@@ -131,6 +131,10 @@ const elapsed = (from: number, now: number) => {
 const minPrice = (model: VideoModel) =>
   videoPricePerSecond(model);
 
+/** Provider label parsed from "Provider: Model Name"; falls back to "אחר" when the name has no prefix. */
+const familyOf = (model: VideoModel) =>
+  model.name.includes(":") ? model.name.split(":")[0]!.trim() : "אחר";
+
 const PROMPT_FIELDS = [
   {
     key: "subject",
@@ -379,6 +383,23 @@ function VideoPage() {
     () => models.find((candidate) => candidate.id === modelId),
     [models, modelId],
   );
+
+  const [modelQuery, setModelQuery] = useState("");
+  const [modelFamily, setModelFamily] = useState("הכל");
+
+  const families = useMemo(() => {
+    const set = new Set(models.map(familyOf));
+    return ["הכל", ...Array.from(set).sort()];
+  }, [models]);
+
+  const filteredModels = useMemo(() => {
+    const query = modelQuery.trim().toLowerCase();
+    return models.filter(
+      (candidate) =>
+        (modelFamily === "הכל" || familyOf(candidate) === modelFamily) &&
+        (!query || candidate.name.toLowerCase().includes(query)),
+    );
+  }, [models, modelFamily, modelQuery]);
 
   useEffect(() => {
     if (!model) return;
@@ -949,43 +970,91 @@ function VideoPage() {
 
             <VideoGenerationControls value={generation} onChange={setGeneration} disabled={submitting} demoMode={demoMode} />
 
-            <label
-              className="mb-1.5 mt-4 block text-sm text-muted-foreground"
-              htmlFor="video-model"
-            >
-              מודל
-            </label>
+            <div className="mb-1.5 mt-4 flex items-center justify-between">
+              <span className="text-sm text-muted-foreground">מודל</span>
+              {!loadingModels && (
+                <span className="text-xs text-muted-foreground">
+                  {models.length} מודלים זמינים
+                </span>
+              )}
+            </div>
 
-            <select
-              id="video-model"
-              value={modelId}
-              onChange={(event) =>
-                setModelId(event.target.value)
-              }
+            <label htmlFor="video-model-search" className="sr-only">
+              חיפוש מודל
+            </label>
+            <input
+              id="video-model-search"
+              type="text"
+              value={modelQuery}
+              onChange={(event) => setModelQuery(event.target.value)}
+              placeholder="חיפוש מודל..."
               disabled={loadingModels}
               className="min-h-11 w-full rounded-lg border border-input bg-background px-3 text-base"
+            />
+
+            <div
+              className="mt-2 flex flex-wrap gap-2"
+              role="group"
+              aria-label="סינון לפי ספק"
             >
-              {loadingModels && <option>טוען מודלים…</option>}
+              {families.map((family) => (
+                <button
+                  key={family}
+                  type="button"
+                  aria-pressed={modelFamily === family}
+                  onClick={() => setModelFamily(family)}
+                  className={cn(
+                    "min-h-9 rounded-full border border-border px-3 text-xs hover:bg-accent",
+                    modelFamily === family &&
+                      "border-primary bg-accent font-medium",
+                  )}
+                >
+                  {family}
+                </button>
+              ))}
+            </div>
 
-              {models.map((candidate) => {
-                const price = minPrice(candidate);
+            {loadingModels ? (
+              <p className="mt-3 text-sm text-muted-foreground">
+                טוען מודלים…
+              </p>
+            ) : filteredModels.length === 0 ? (
+              <p className="mt-3 text-sm text-muted-foreground">
+                לא נמצאו מודלים תואמים
+              </p>
+            ) : (
+              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {filteredModels.map((candidate) => {
+                  const price = minPrice(candidate);
+                  const selected = candidate.id === modelId;
 
-                return (
-                  <option
-                    key={candidate.id}
-                    value={candidate.id}
-                  >
-                    {candidate.name}
-                    {price != null
-                      ? ` · מ־$${price.toFixed(3)}/שנ׳`
-                      : ""}
-                  </option>
-                );
-              })}
-            </select>
+                  return (
+                    <button
+                      key={candidate.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setModelId(candidate.id)}
+                      className={cn(
+                        "flex min-h-11 flex-col items-start gap-0.5 rounded-lg border border-border px-3 py-2 text-start hover:bg-accent",
+                        selected && "border-primary bg-accent",
+                      )}
+                    >
+                      <span className="text-sm font-medium">
+                        {candidate.name}
+                      </span>
+                      {price != null && (
+                        <span className="text-xs text-muted-foreground">
+                          <bdi dir="ltr">{`מ־$${price.toFixed(3)}/שנ׳`}</bdi>
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {model?.description && (
-              <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+              <p className="mt-2 line-clamp-2 text-xs text-muted-foreground">
                 {model.description}
               </p>
             )}
