@@ -877,7 +877,7 @@ function VideoPage() {
           aria-labelledby="video-subtab-generate"
           hidden={activeSubTab !== "generate"}
         >
-        <div className="mx-auto grid max-w-6xl gap-4 p-4 md:p-6 lg:grid-cols-2">
+        <div className="mx-auto flex max-w-2xl flex-col gap-4 p-4 md:p-6">
           <section className="min-w-0 h-fit rounded-xl border border-border bg-card p-4">
             <h2 className="flex items-center gap-2 text-lg font-semibold">
               <Clapperboard className="size-5" />
