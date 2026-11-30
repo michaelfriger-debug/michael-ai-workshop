@@ -50,6 +50,8 @@ function PodcastPage() {
   const [epId, setEpId] = useState<string | null>(null);
   const [epTitle, setEpTitle] = useState("");
   const [epAt, setEpAt] = useState(0);
+  const [view, setView] = useState<"text" | "studio">("text");
+  const [angle, setAngle] = useState<"split" | "auto" | "wide">("auto");
   useEffect(() => { setLibrary(loadEpisodes()); }, []);
 
   const persist = (next: PodcastLine[], id: string, title: string, at: number) => {
@@ -201,14 +203,58 @@ function PodcastPage() {
 
         {lines.length > 0 && (
           <section className="space-y-3 rounded-xl border border-border bg-card p-4">
-            <div className="flex items-center justify-between gap-2">
-              {[0, 1].map((h) => (
-                <div key={h} className={cn("flex flex-1 items-center gap-2 rounded-lg border p-2 transition", playing && lines[idx]?.host === h ? "border-primary bg-primary/10" : "border-border")}>
-                  <span className={cn("grid size-9 place-items-center rounded-full bg-muted font-bold", playing && lines[idx]?.host === h && "animate-pulse bg-primary text-primary-foreground")}>{hosts[h]?.[0]}</span>
-                  <span className="truncate text-sm">{hosts[h]}</span>
-                </div>
-              ))}
+            <div className="flex justify-center">
+              <div className="flex rounded-lg border border-border bg-background p-1">
+                <button onClick={() => setView("text")} className={cn("min-h-9 rounded-md px-3 text-xs font-semibold", view === "text" ? "bg-primary text-primary-foreground" : "text-muted-foreground")}>תסריט טקסט</button>
+                <button onClick={() => setView("studio")} className={cn("min-h-9 rounded-md px-3 text-xs font-semibold", view === "studio" ? "bg-primary text-primary-foreground" : "text-muted-foreground")}>אולפן וידאו</button>
+              </div>
             </div>
+            {view === "text" ? (
+              <div className="flex items-center justify-between gap-2">
+                {[0, 1].map((h) => (
+                  <div key={h} className={cn("flex flex-1 items-center gap-2 rounded-lg border p-2 transition", playing && lines[idx]?.host === h ? "border-primary bg-primary/10" : "border-border")}>
+                    <span className={cn("grid size-9 place-items-center rounded-full bg-muted font-bold", playing && lines[idx]?.host === h && "animate-pulse bg-primary text-primary-foreground")}>{hosts[h]?.[0]}</span>
+                    <span className="truncate text-sm">{hosts[h]}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex flex-wrap gap-2">
+                  {([["split", "מסך מפוצל"], ["auto", "במאי אוטומטי"], ["wide", "מבט רחב"]] as const).map(([id, label]) => (
+                    <button key={id} onClick={() => setAngle(id)} className={cn("min-h-9 rounded-full border px-3 text-xs font-semibold", angle === id ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground")}>{label}</button>
+                  ))}
+                </div>
+                <div className="relative flex min-h-[220px] items-center justify-center gap-10 overflow-hidden rounded-xl bg-gradient-to-b from-neutral-800 to-neutral-950 p-7">
+                  {[0, 1].map((h) => {
+                    const active = playing && lines[idx]?.host === h;
+                    const scaled = angle !== "split" && active;
+                    const dimmed = angle === "auto" && playing && !active;
+                    return (
+                      <div key={h} className="flex flex-col items-center gap-2 transition-transform" style={{ transform: scaled ? "scale(1.1)" : dimmed ? "scale(0.9)" : "scale(1)" }}>
+                        <div className={cn("grid size-20 place-items-center rounded-full text-2xl font-bold text-white", h === 0 ? "bg-primary" : "bg-accent", active && "ring-4 ring-primary/40")}>{hosts[h]?.[0]}</div>
+                        <span className="flex items-center gap-1.5 text-sm font-medium text-neutral-50">
+                          {hosts[h]}
+                          {active && (
+                            <span className="flex h-2.5 items-end gap-0.5">
+                              <span className="h-1.5 w-0.5 animate-pulse rounded-sm bg-primary" />
+                              <span className="h-2.5 w-0.5 animate-pulse rounded-sm bg-primary" style={{ animationDelay: "120ms" }} />
+                              <span className="h-1 w-0.5 animate-pulse rounded-sm bg-primary" style={{ animationDelay: "240ms" }} />
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    );
+                  })}
+                  {lines[idx] && !lines[idx]?.user && (
+                    <div className="absolute inset-x-3 bottom-3 flex items-baseline gap-2 rounded-lg bg-black/55 px-3 py-2">
+                      <span className="shrink-0 text-xs font-bold text-primary">{hosts[lines[idx]!.host]}:</span>
+                      <span className="truncate text-xs text-neutral-50">{lines[idx]!.text}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
             <div className="flex items-center justify-center gap-2">
               <button aria-label="אחורה" onClick={() => jump(-1)} className="grid size-11 place-items-center rounded-full border border-border"><SkipForward className="size-4" /></button>
               <button aria-label={playing ? "השהה" : "נגן"} onClick={() => (playing ? stop() : playFrom(idx))} className="grid size-14 place-items-center rounded-full bg-primary text-primary-foreground">{playing ? <Pause className="size-6" /> : <Play className="size-6" />}</button>
