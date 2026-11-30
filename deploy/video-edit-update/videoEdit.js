@@ -1,0 +1,318 @@
+'use strict';
+// Video editing (stage 1): trim, join, speed, crossfade, export mp4 / gif with local ffmpeg.
+// Loaded by videoStudio.js, which owns the HTTP entry point, identity check, SQLite file and helpers.
+// Nothing here calls a paid provider: the only cost is local CPU and disk, so it is bounded by hard limits instead of money caps.
+//  - sources are ids of the caller's own uploads / finished studio jobs: no URLs and no paths ever come from the browser;
+//  - one ffmpeg job at a time, with a timeout and an output size cap; a half-written output is never served;
+//  - the same idempotency key never creates a second job; a restart re-queues unfinished work (it is free to repeat).
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const EDIT_DEFAULTS = {
+  edit_enabled: true,
+  edit_max_upload_bytes: 300 * 1024 * 1024,
+  edit_max_source_seconds: 900,
+  edit_max_clips: 12,
+  edit_max_total_seconds: 180,
+  edit_max_gif_seconds: 15,
+  edit_max_out_bytes: 400 * 1024 * 1024,
+  edit_job_timeout_ms: 10 * 60 * 1000,
+  edit_upload_ttl_min: 24 * 60,
+  edit_out_ttl_days: 7,
+  edit_max_queued: 3,
+};
+const SPEEDS = [0.25, 0.5, 1, 1.5, 2];
+const TRANSITIONS = ['none', 'fade'];
+const FORMATS = ['mp4', 'gif'];
+const MIME = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm' };
+const rid = (p) => p + crypto.randomBytes(12).toString('hex');
+const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+const r3 = (x) => Math.round(x * 1000) / 1000;
+
+function sniffVideo(buf) { // magic bytes: do not trust the declared type
+  if (buf.length >= 12 && buf.toString('latin1', 4, 8) === 'ftyp') return buf.toString('latin1', 8, 12).startsWith('qt') ? 'mov' : 'mp4';
+  if (buf.length >= 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return 'webm';
+  return '';
+}
+
+// ffmpeg filter graph for a validated spec. Pure function: tested without running ffmpeg.
+function buildGraph(spec, target) {
+  const { clips, transition, format } = spec;
+  const W = target.w, H = target.h;
+  const withAudio = format === 'mp4';
+  const parts = [];
+  clips.forEach((c, i) => {
+    parts.push(`[${i}:v]trim=start=${c.start}:end=${c.end},setpts=(PTS-STARTPTS)/${c.speed},fps=30,scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[v${i}]`);
+    if (!withAudio) return;
+    if (c.has_audio) {
+      let tempo = c.speed === 1 ? '' : (c.speed < 0.5 ? 'atempo=0.5,atempo=' + (c.speed / 0.5) + ',' : 'atempo=' + c.speed + ',');
+      parts.push(`[${i}:a]atrim=start=${c.start}:end=${c.end},asetpts=PTS-STARTPTS,${tempo}aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[a${i}]`);
+    } else {
+      parts.push(`anullsrc=r=44100:cl=stereo,atrim=duration=${c.eff},asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:channel_layouts=stereo[a${i}]`);
+    }
+  });
+  const n = clips.length;
+  if (n === 1) {
+    parts.push('[v0]null[v]');
+    if (withAudio) parts.push('[a0]anull[a]');
+  } else if (transition.type === 'none') {
+    parts.push(clips.map((_, i) => `[v${i}]` + (withAudio ? `[a${i}]` : '')).join('') + `concat=n=${n}:v=1:a=${withAudio ? 1 : 0}[v]` + (withAudio ? '[a]' : ''));
+  } else {
+    const td = transition.duration;
+    let cum = clips[0].eff, vin = '[v0]', ain = '[a0]';
+    for (let i = 1; i < n; i++) {
+      const last = i === n - 1;
+      parts.push(`${vin}[v${i}]xfade=transition=fade:duration=${td}:offset=${r3(cum - td)}[${last ? 'v' : 'x' + i}]`);
+      if (withAudio) parts.push(`${ain}[a${i}]acrossfade=d=${td}[${last ? 'a' : 'y' + i}]`);
+      vin = `[x${i}]`; ain = `[y${i}]`;
+      cum = cum + clips[i].eff - td;
+    }
+  }
+  if (format === 'gif') {
+    parts.push('[v]fps=12,scale=480:-2:flags=lanczos,split[g1][g2]');
+    parts.push('[g1]palettegen=stats_mode=diff[pal]');
+    parts.push('[g2][pal]paletteuse=dither=bayer:bayer_scale=4[out]');
+  }
+  return parts.join(';');
+}
+
+function create(ctx) {
+  const cfg = Object.assign({}, EDIT_DEFAULTS, ctx.cfg || {});
+  const { db, run, now, J, err, serveFile, readJson, readToFile, push } = ctx;
+  const dirs = { up: path.join(ctx.dataDir, 'edit-uploads'), out: path.join(ctx.dataDir, 'edit-outputs'), tmp: path.join(ctx.dataDir, 'edit-tmp') };
+  for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+  const q = (sql) => db.prepare(sql);
+  const rm = (f) => { try { fs.unlinkSync(f); } catch (_) { /* already gone */ } };
+  db.exec(`CREATE TABLE IF NOT EXISTS edit_uploads (id TEXT PRIMARY KEY, owner TEXT NOT NULL, ext TEXT NOT NULL, bytes INTEGER NOT NULL, name TEXT NOT NULL,
+      duration REAL NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, has_audio INTEGER NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS edit_jobs (id TEXT PRIMARY KEY, owner TEXT NOT NULL, idem_key TEXT NOT NULL, req_hash TEXT NOT NULL, status TEXT NOT NULL,
+      spec TEXT NOT NULL, format TEXT NOT NULL, out_seconds REAL NOT NULL, out_bytes INTEGER, error TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+      UNIQUE(owner, idem_key));
+    CREATE INDEX IF NOT EXISTS edit_jobs_owner ON edit_jobs(owner, created_at);`);
+  const upFile = (u) => path.join(dirs.up, u.id + '.' + u.ext);
+  const outFile = (id, fmt) => path.join(dirs.out, id + '.' + fmt);
+  const getJob = (id) => q('SELECT * FROM edit_jobs WHERE id=?').get(id);
+  const setJob = (id, o) => {
+    const k = Object.keys(o);
+    q('UPDATE edit_jobs SET ' + k.map((x) => x + '=?').join(',') + ',updated_at=? WHERE id=?').run(...k.map((x) => o[x]), now(), id);
+  };
+
+  async function probe(file) {
+    let o;
+    try { o = JSON.parse(await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file], 30000)); } catch (_) { return null; }
+    const v = (o.streams || []).find((s) => s.codec_type === 'video' && Number(s.width) > 0 && Number(s.height) > 0);
+    const dur = parseFloat((o.format && o.format.duration) || (v && v.duration));
+    if (!v || !Number.isFinite(dur) || dur <= 0) return null;
+    return { duration: dur, width: Number(v.width), height: Number(v.height), has_audio: (o.streams || []).some((s) => s.codec_type === 'audio') };
+  }
+
+  // ---------- views ----------
+  const jobView = (j) => {
+    const done = j.status === 'completed';
+    const spec = JSON.parse(j.spec);
+    return {
+      id: j.id, status: j.status, format: j.format, clips: spec.clips.length, transition: spec.transition,
+      output_seconds: j.out_seconds, error: j.error || null,
+      created_at: new Date(j.created_at).toISOString(), updated_at: new Date(j.updated_at).toISOString(),
+      file_url: done ? '/api/videos/edit/' + j.id + '/file' : null, file_bytes: done ? j.out_bytes : null,
+    };
+  };
+  const upView = (u) => ({ upload_id: u.id, name: u.name, bytes: u.bytes, duration_seconds: r3(u.duration), width: u.width, height: u.height, has_audio: !!u.has_audio, expires_at: new Date(u.expires_at).toISOString() });
+  const limits = () => ({
+    max_upload_bytes: cfg.edit_max_upload_bytes, max_clips: cfg.edit_max_clips, max_total_seconds: cfg.edit_max_total_seconds, max_gif_seconds: cfg.edit_max_gif_seconds,
+    speeds: SPEEDS, transitions: TRANSITIONS, formats: FORMATS, transition_seconds: { min: 0.5, max: 2 }, upload_types: Object.keys(MIME),
+  });
+
+  // ---------- upload ----------
+  async function upload(req, res, send, owner, url) {
+    const ct = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    const ext = MIME[ct];
+    if (!ext) return err(send, res, 415, 'unsupported_type', { allowed: Object.keys(MIME) });
+    const max = cfg.edit_max_upload_bytes;
+    if (Number(req.headers['content-length'] || 0) > max) return err(send, res, 413, 'file_too_large', { max_bytes: max });
+    const id = rid('vu_');
+    const u = { id, ext };
+    let got;
+    try { got = await readToFile(req, upFile(u), max); } catch (e) {
+      return err(send, res, e.message === 'body_too_large' ? 413 : 400, e.message === 'body_too_large' ? 'file_too_large' : 'upload_failed', { max_bytes: max });
+    }
+    const real = sniffVideo(got.head);
+    // mp4 and mov share a container family: accept either label for either, but never a different family
+    const okType = real && ((real === 'webm') === (ext === 'webm'));
+    if (!got.bytes || !okType) { rm(upFile(u)); return err(send, res, 415, 'content_does_not_match_type'); }
+    const info = await probe(upFile(u));
+    if (!info) { rm(upFile(u)); return err(send, res, 422, 'video_not_readable'); }
+    if (info.duration > cfg.edit_max_source_seconds) { rm(upFile(u)); return err(send, res, 422, 'video_too_long', { max_seconds: cfg.edit_max_source_seconds }); }
+    const name = String(url.searchParams.get('name') || 'video').replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 80) || 'video';
+    const t = now();
+    q('INSERT INTO edit_uploads (id,owner,ext,bytes,name,duration,width,height,has_audio,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+      .run(id, owner, ext, got.bytes, name, info.duration, info.width, info.height, info.has_audio ? 1 : 0, t, t + cfg.edit_upload_ttl_min * 60000);
+    return J(send, res, 201, upView(q('SELECT * FROM edit_uploads WHERE id=?').get(id)));
+  }
+
+  // ---------- sources ----------
+  // A source is { upload_id } (an edit upload of this owner) or { job_id } (a finished studio clip of this owner).
+  async function resolveSource(src, owner) {
+    if (!src || typeof src !== 'object') return null;
+    if (typeof src.upload_id === 'string' && /^vu_[a-f0-9]{24}$/.test(src.upload_id)) {
+      const u = q('SELECT * FROM edit_uploads WHERE id=? AND owner=?').get(src.upload_id, owner);
+      if (!u || u.expires_at < now() || !fs.existsSync(upFile(u))) return null;
+      return { key: u.id, file: upFile(u), duration: u.duration, width: u.width, height: u.height, has_audio: !!u.has_audio };
+    }
+    if (typeof src.job_id === 'string' && /^vs_[a-f0-9]{24}$/.test(src.job_id)) {
+      const f = ctx.studioOutput(src.job_id, owner);
+      if (!f) return null;
+      const info = await probe(f);
+      return info ? Object.assign({ key: src.job_id, file: f }, info) : null;
+    }
+    return null;
+  }
+
+  // ---------- create ----------
+  async function createJob(d, res, send, owner) {
+    const key = String(d.idempotency_key || '');
+    if (!/^[A-Za-z0-9._:-]{8,100}$/.test(key)) return err(send, res, 400, 'idempotency_key_required');
+    const reqHash = crypto.createHash('sha256').update(JSON.stringify([d.clips, d.transition, d.output])).digest('hex');
+    const prev = q('SELECT * FROM edit_jobs WHERE owner=? AND idem_key=?').get(owner, key);
+    if (prev) {
+      if (prev.req_hash !== reqHash) return err(send, res, 409, 'idempotency_key_reused_with_different_request', { id: prev.id });
+      return J(send, res, 200, Object.assign(jobView(prev), { idempotent_replay: true }));
+    }
+    const out = d.output && typeof d.output === 'object' ? d.output : {};
+    const format = String(out.format || 'mp4');
+    if (!FORMATS.includes(format)) return err(send, res, 400, 'bad_format', { allowed: FORMATS });
+    const tr = d.transition && typeof d.transition === 'object' ? d.transition : { type: 'none' };
+    const trType = String(tr.type || 'none');
+    if (!TRANSITIONS.includes(trType)) return err(send, res, 400, 'bad_transition', { allowed: TRANSITIONS });
+    const td = trType === 'none' ? 0 : (num(tr.duration) == null ? 1 : tr.duration);
+    if (trType !== 'none' && (td < 0.5 || td > 2)) return err(send, res, 422, 'bad_transition_duration', { min: 0.5, max: 2 });
+    if (!Array.isArray(d.clips) || !d.clips.length) return err(send, res, 400, 'clips_required');
+    if (d.clips.length > cfg.edit_max_clips) return err(send, res, 422, 'too_many_clips', { max: cfg.edit_max_clips });
+    if (q(`SELECT COUNT(*) AS n FROM edit_jobs WHERE owner=? AND status IN ('queued','processing')`).get(owner).n >= cfg.edit_max_queued) return err(send, res, 429, 'too_many_active_jobs', { max: cfg.edit_max_queued });
+
+    const clips = [];
+    for (let i = 0; i < d.clips.length; i++) {
+      const c = d.clips[i] && typeof d.clips[i] === 'object' ? d.clips[i] : {};
+      const src = await resolveSource(c.source, owner);
+      if (!src) return err(send, res, 404, 'source_not_found', { clip: i });
+      const speed = c.speed == null ? 1 : c.speed;
+      if (!SPEEDS.includes(speed)) return err(send, res, 422, 'bad_speed', { clip: i, allowed: SPEEDS });
+      const start = num(c.start) == null ? 0 : c.start;
+      const end = num(c.end) == null ? src.duration : Math.min(c.end, src.duration);
+      if (start < 0 || !(end - start >= 0.2) || start >= src.duration) return err(send, res, 422, 'bad_range', { clip: i, source_seconds: r3(src.duration) });
+      clips.push({ source: c.source, file: src.file, start: r3(start), end: r3(end), speed, has_audio: src.has_audio, eff: r3((end - start) / speed), w: src.width, h: src.height });
+    }
+    if (trType !== 'none' && clips.length > 1 && clips.some((c) => c.eff < td * 2)) return err(send, res, 422, 'clip_too_short_for_transition', { transition_seconds: td });
+    const total = r3(clips.reduce((s, c) => s + c.eff, 0) - (trType === 'none' ? 0 : td * (clips.length - 1)));
+    if (total > cfg.edit_max_total_seconds) return err(send, res, 422, 'output_too_long', { max_seconds: cfg.edit_max_total_seconds, output_seconds: total });
+    if (format === 'gif' && total > cfg.edit_max_gif_seconds) return err(send, res, 422, 'gif_too_long', { max_seconds: cfg.edit_max_gif_seconds, output_seconds: total });
+
+    // output size follows the first clip (even numbers, at most 1280 wide, at most 720 high)
+    let w = clips[0].w, h = clips[0].h;
+    const k = Math.min(1, 1280 / w, 720 / h);
+    w = Math.max(2, Math.floor((w * k) / 2) * 2); h = Math.max(2, Math.floor((h * k) / 2) * 2);
+    const spec = { clips: clips.map((c) => ({ file: c.file, start: c.start, end: c.end, speed: c.speed, has_audio: c.has_audio, eff: c.eff, source: c.source })), transition: { type: trType, duration: td }, format, target: { w, h } };
+    const id = rid('ve_'), t = now();
+    q('INSERT INTO edit_jobs (id,owner,idem_key,req_hash,status,spec,format,out_seconds,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+      .run(id, owner, key, reqHash, 'queued', JSON.stringify(spec), format, total, t, t);
+    void tick();
+    return J(send, res, 201, jobView(getJob(id)));
+  }
+
+  // ---------- worker ----------
+  let working = false;
+  async function work(j) {
+    const spec = JSON.parse(j.spec);
+    const g = buildGraph(spec, spec.target);
+    const tmp = path.join(dirs.tmp, j.id + '.' + j.format);
+    const final = outFile(j.id, j.format);
+    const args = ['-nostdin', '-y', '-v', 'error'];
+    for (const c of spec.clips) args.push('-i', c.file);
+    args.push('-filter_complex', g);
+    if (j.format === 'mp4') args.push('-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', '-f', 'mp4');
+    else args.push('-map', '[out]', '-loop', '0', '-f', 'gif');
+    args.push('-fs', String(cfg.edit_max_out_bytes), tmp);
+    try {
+      await run('ffmpeg', args, cfg.edit_job_timeout_ms);
+      const st = fs.statSync(tmp);
+      if (st.size < 500) throw new Error('empty output');
+      const info = await probe(tmp);
+      if (!info) throw new Error('output not readable');
+      fs.renameSync(tmp, final); // a half-written file never becomes the served file
+      setJob(j.id, { status: 'completed', out_bytes: st.size, error: null });
+      await push({ source: 'video', title: '✂️ העריכה מוכנה', body: j.format.toUpperCase() + ' · ' + j.out_seconds + ' שנ׳', url: '/video', tag: j.id });
+    } catch (e) {
+      rm(tmp);
+      setJob(j.id, { status: 'failed', error: ('ffmpeg_failed: ' + String(e && e.message)).slice(0, 300) });
+    }
+  }
+  async function tick() {
+    if (working) return; working = true;
+    try {
+      for (;;) {
+        const j = q(`SELECT * FROM edit_jobs WHERE status='queued' ORDER BY created_at LIMIT 1`).get();
+        if (!j) break;
+        const g = q(`UPDATE edit_jobs SET status='processing', updated_at=? WHERE id=? AND status='queued'`).run(now(), j.id);
+        if (g.changes !== 1) continue;
+        await work(getJob(j.id));
+      }
+    } catch (e) { console.error('video edit worker:', e && e.message); } finally { working = false; }
+  }
+  function recover() { // free to repeat: unfinished work goes back to the queue
+    const n = q(`UPDATE edit_jobs SET status='queued', updated_at=? WHERE status='processing'`).run(now()).changes;
+    for (const f of fs.readdirSync(dirs.tmp)) rm(path.join(dirs.tmp, f));
+    if (n) void tick();
+    return { requeued: n };
+  }
+  function cleanup() {
+    const t = now();
+    for (const u of q('SELECT * FROM edit_uploads WHERE expires_at < ?').all(t)) {
+      const busy = q(`SELECT COUNT(*) AS n FROM edit_jobs WHERE status IN ('queued','processing') AND spec LIKE ?`).get('%' + u.id + '%').n;
+      if (busy) continue;
+      rm(upFile(u)); q('DELETE FROM edit_uploads WHERE id=?').run(u.id);
+    }
+    for (const j of q(`SELECT * FROM edit_jobs WHERE status IN ('completed','failed','cancelled') AND updated_at < ?`).all(t - cfg.edit_out_ttl_days * 86400000)) {
+      rm(outFile(j.id, j.format)); q('DELETE FROM edit_jobs WHERE id=?').run(j.id);
+    }
+  }
+
+  // ---------- router ----------
+  // parts = ["api","videos","edit", ...]. The caller has already proven identity (owner).
+  async function handle(req, res, send, url, parts, owner) {
+    if (!cfg.edit_enabled) return err(send, res, 404, 'not_found');
+    const m = req.method;
+    if (parts.length === 3 && m === 'GET') return J(send, res, 200, { limits: limits(), jobs: q('SELECT * FROM edit_jobs WHERE owner=? ORDER BY created_at DESC LIMIT 30').all(owner).map(jobView) });
+    if (parts.length === 3 && m === 'POST') {
+      let d; try { d = await readJson(req, 64 * 1024); } catch (e) { return err(send, res, e.message === 'body_too_large' ? 413 : 400, e.message); }
+      return await createJob(d, res, send, owner);
+    }
+    if (parts[3] === 'uploads' && parts.length === 4 && m === 'POST') return await upload(req, res, send, owner, url);
+    if (parts[3] === 'sources' && parts.length === 4 && m === 'GET') {
+      const t = now();
+      return J(send, res, 200, {
+        uploads: q('SELECT * FROM edit_uploads WHERE owner=? AND expires_at>? ORDER BY created_at DESC LIMIT 50').all(owner, t).map(upView),
+        studio_clips: ctx.studioClips(owner),
+      });
+    }
+    if (/^ve_[a-f0-9]{24}$/.test(parts[3] || '')) {
+      const j = getJob(parts[3]);
+      if (!j || j.owner !== owner) return err(send, res, 404, 'not_found');
+      if (parts.length === 4 && m === 'GET') return J(send, res, 200, jobView(j));
+      if (parts.length === 5 && parts[4] === 'cancel' && m === 'POST') {
+        const g = q(`UPDATE edit_jobs SET status='cancelled', updated_at=? WHERE id=? AND status='queued'`).run(now(), j.id);
+        return g.changes === 1 ? J(send, res, 200, jobView(getJob(j.id))) : err(send, res, 409, 'cannot_cancel', { status: j.status });
+      }
+      if (parts.length === 5 && parts[4] === 'file' && (m === 'GET' || m === 'HEAD')) {
+        if (j.status !== 'completed') return err(send, res, 409, 'not_ready', { status: j.status });
+        const type = j.format === 'gif' ? 'image/gif' : 'video/mp4';
+        return serveFile(req, res, outFile(j.id, j.format), type, 'edit-' + j.id.slice(3, 11) + '.' + j.format, url.searchParams.get('download') === '1') || err(send, res, 404, 'file_missing');
+      }
+    }
+    return err(send, res, 404, 'not_found');
+  }
+
+  return { handle, tick, recover, cleanup, cfg };
+}
+
+module.exports = { create, buildGraph, sniffVideo, EDIT_DEFAULTS, SPEEDS };
