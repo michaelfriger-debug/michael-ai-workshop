@@ -4,12 +4,12 @@ import { ArrowLeft, ArrowRight, Loader2, Pause, Play, Plus, Scissors, Trash2, Up
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
-  cancelEditJob, createEditJob, EDIT_FINAL, EDIT_SPEEDS, EDIT_STATUS_LABEL, EDIT_UPLOAD_TYPES, editContentType, editFileUrl,
-  getEditInfo, getEditJob, getEditSources, getTranscript, startTranscribe, uploadEditVideo,
-  type CaptionStyle, type EditFormat, type EditJob, type EditLimits, type EditSources, type EditSource, type EditTransitionType, type TranscribeLang,
+  cancelEditJob, createEditJob, EDIT_FINAL, EDIT_SPEEDS, EDIT_STATUS_LABEL, EDIT_TRANSITION_LABEL, EDIT_UPLOAD_TYPES, editContentType, editFileUrl,
+  getEditInfo, getEditJob, getEditSources, getTranscript, PIP_POSITION_LABEL, startTranscribe, uploadEditVideo,
+  type CaptionStyle, type EditFormat, type EditJob, type EditLimits, type EditSources, type EditSource, type EditTransitionType, type PipPosition, type TranscribeLang,
 } from "@/lib/videoEdit";
 import { captionsFromSegments, clampEnd, clampStart, effLen, locate, offsets, r1, sourceKey, splitAt, timelineLength, toOutputCaptions, type TCaption, type TClip } from "@/lib/timeline";
-import { clearDraft, loadDraft, saveDraft } from "@/lib/projectDraft";
+import { clearDraft, loadDraft, saveDraft, type DraftPip } from "@/lib/projectDraft";
 import { isMockMode } from "@/lib/api";
 
 const sec = (x: number) => `${r1(x)} שנ׳`;
@@ -31,7 +31,7 @@ function JobCard({ job, onCancel, busy }: { job: EditJob; onCancel: () => void; 
       <span className="font-medium">{EDIT_STATUS_LABEL[job.status]}</span>
       <span className="text-xs text-muted-foreground">{fmtTime(job.created_at)}</span>
     </div>
-    <p className="text-sm">{job.clips} קטעים · {sec(job.output_seconds)} · {job.format.toUpperCase()}{job.transition.type === "fade" ? ` · מעבר ${job.transition.duration} שנ׳` : ""}</p>
+    <p className="text-sm">{job.clips} קטעים · {sec(job.output_seconds)} · {job.format.toUpperCase()}{job.transition.type !== "none" ? ` · מעבר ${EDIT_TRANSITION_LABEL[job.transition.type] ?? job.transition.type} ${job.transition.duration} שנ׳` : ""}{job.pip ? " · PiP" : ""}</p>
     {job.status === "failed" && job.error && <p role="alert" className="text-sm text-destructive">העריכה נכשלה. אפשר לנסות שוב. ({job.error})</p>}
     {job.status === "completed" && <div className="space-y-2">
       {job.format === "mp4" && play && <video controls playsInline preload="metadata" src={play} className="w-full rounded-md bg-black" aria-label="הסרטון הערוך" />}
@@ -62,6 +62,8 @@ export function VideoEditor() {
   const [capStyle, setCapStyle] = useState<CaptionStyle>({ size: "medium", position: "bottom", bg: "box" });
   const [lang, setLang] = useState<TranscribeLang>("he");
   const [recognizing, setRecognizing] = useState(false);
+  const [pipOn, setPipOn] = useState(false);
+  const [pip, setPip] = useState<DraftPip | null>(null);
   const alive = useRef(true);
   const restoredRef = useRef(false);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -86,6 +88,8 @@ export function VideoEditor() {
           else {
             setClips(kept); setCapStyle(draft.capStyle); setLang(draft.lang); setTransition(draft.transition); setTSeconds(draft.tSeconds); setFormat(draft.format);
             setCaptions(kept.length === draft.clips.length ? draft.captions : []);
+            const pipKept = draft.pip && validKeys.has(sourceKey(draft.pip.source)) ? draft.pip : null;
+            setPip(pipKept); setPipOn(!!pipKept);
             toast(kept.length === draft.clips.length ? "שוחזרה טיוטת העריכה הקודמת." : "שוחזרה טיוטה, אבל חלק מהקטעים בה פגו.");
           }
         }
@@ -97,11 +101,11 @@ export function VideoEditor() {
   useEffect(() => {
     if (!restoredRef.current) return;
     const t = setTimeout(() => {
-      if (clips.length) saveDraft({ clips, captions, capStyle, lang, transition, tSeconds, format });
+      if (clips.length) saveDraft({ clips, captions, capStyle, lang, transition, tSeconds, format, pip: pipOn ? pip : null });
       else clearDraft();
     }, 400);
     return () => clearTimeout(t);
-  }, [clips, captions, capStyle, lang, transition, tSeconds, format]);
+  }, [clips, captions, capStyle, lang, transition, tSeconds, format, pipOn, pip]);
   useEffect(() => { void reload(); }, [reload]);
   useEffect(() => { const m = urls.current; return () => { m.forEach((u) => URL.revokeObjectURL(u)); m.clear(); }; }, []);
 
@@ -119,7 +123,7 @@ export function VideoEditor() {
   const maxClips = limits?.max_clips ?? 12;
   const offs = useMemo(() => offsets(clips), [clips]);
   const length = timelineLength(clips);
-  const total = Math.max(0, length - (transition === "fade" ? tSeconds * Math.max(0, clips.length - 1) : 0));
+  const total = Math.max(0, length - (transition !== "none" ? tSeconds * Math.max(0, clips.length - 1) : 0));
   const sel = clips.find((c) => c.uid === selUid) ?? null;
   const selIndex = sel ? clips.indexOf(sel) : -1;
   const loc = useMemo(() => locate(clips, t), [clips, t]);
@@ -132,8 +136,11 @@ export function VideoEditor() {
   if (captions.some((c) => !c.text.trim() || c.end - c.start < 0.2)) problems.push("יש כתובית בלי טקסט או קצרה מ-0.2 שניות.");
   if (limits && total > limits.max_total_seconds) problems.push(`התוצאה ארוכה מדי (מקסימום ${limits.max_total_seconds} שניות).`);
   if (limits && format === "gif" && total > limits.max_gif_seconds) problems.push(`GIF יכול להיות עד ${limits.max_gif_seconds} שניות.`);
-  if (transition === "fade" && clips.length > 1 && clips.some((c) => effLen(c) < tSeconds * 2)) problems.push("יש קטע קצר מדי למעבר שבחרת.");
+  if (transition !== "none" && clips.length > 1 && clips.some((c) => effLen(c) < tSeconds * 2)) problems.push("יש קטע קצר מדי למעבר שבחרת.");
   if (clips.some((c) => c.end - c.start < 0.2)) problems.push("כל קטע חייב להיות באורך 0.2 שניות לפחות.");
+  if (pipOn && !pip?.source) problems.push("בחר מקור לתמונה-בתוך-תמונה, או כבה אותה.");
+  if (pipOn && pip && pip.end - pip.start < 0.5) problems.push("טווח הזמן של תמונה-בתוך-תמונה קצר מדי (חצי שנייה לפחות).");
+  if (pipOn && pip && pip.end > total + 0.05) problems.push("תמונה-בתוך-תמונה חורגת מאורך התוצאה.");
 
   // ---- preview player (plays the local file; the final render happens on the server)
   const showAt = useCallback((time: number, autoplay: boolean) => {
@@ -268,9 +275,10 @@ export function VideoEditor() {
 
   const request = () => ({
     clips: clips.map((c) => ({ source: c.source, start: c.start, end: c.end, speed: c.speed })),
-    transition: transition === "none" ? { type: "none" as const } : { type: "fade" as const, duration: tSeconds },
+    transition: transition === "none" ? { type: "none" as const } : { type: transition, duration: tSeconds },
     output: { format },
-    ...(capsOn && captions.length ? { captions: toOutputCaptions(captions, clips, transition === "fade" ? tSeconds : 0), caption_style: capStyle } : {}),
+    ...(capsOn && captions.length ? { captions: toOutputCaptions(captions, clips, transition !== "none" ? tSeconds : 0), caption_style: capStyle } : {}),
+    ...(pipOn && pip?.source ? { pip: { source: pip.source, position: pip.position, size: pip.size, start: r1(Math.max(0, pip.start)), end: r1(Math.min(pip.end, total)) } } : {}),
   });
   const exportIt = async () => {
     if (busy || !clips.length || problems.length) return;
@@ -425,14 +433,54 @@ export function VideoEditor() {
         <fieldset className="mt-3">
           <legend className="mb-2 text-sm font-medium">מעבר בין קטעים</legend>
           <div className="flex flex-wrap gap-2" role="group" aria-label="סוג מעבר">
-            {([["none", "ללא"], ["fade", "Crossfade"]] as const).map(([id, label]) => <Button key={id} variant="outline" aria-pressed={transition === id} className={cn("min-h-11", transition === id && "border-primary bg-accent")} onClick={() => setTransition(id)}>{label}</Button>)}
+            {(limits?.transitions ?? ["none", "fade"]).map((id) => <Button key={id} variant="outline" aria-pressed={transition === id} className={cn("min-h-11", transition === id && "border-primary bg-accent")} onClick={() => setTransition(id as EditTransitionType)}>{EDIT_TRANSITION_LABEL[id as EditTransitionType] ?? id}</Button>)}
           </div>
-          {transition === "fade" && <label className="mt-3 flex flex-wrap items-center gap-3 text-sm">משך המעבר
+          {transition !== "none" && <label className="mt-3 flex flex-wrap items-center gap-3 text-sm">משך המעבר
             <select value={tSeconds} onChange={(e) => setTSeconds(Number(e.target.value))} className="min-h-11 rounded-md border border-input bg-background px-3 text-base">
               {[0.5, 1, 1.5, 2].map((s) => <option key={s} value={s}>{s} שנ׳</option>)}
             </select>
           </label>}
-          {transition === "fade" && <p className="mt-1 text-xs text-muted-foreground">המעבר נראה בקובץ המיוצא, לא בתצוגה המקדימה.</p>}
+          {transition !== "none" && <p className="mt-1 text-xs text-muted-foreground">המעבר נראה בקובץ המיוצא, לא בתצוגה המקדימה.</p>}
+        </fieldset>
+        <fieldset className="mt-4">
+          <legend className="mb-2 text-sm font-medium">תמונה-בתוך-תמונה (PiP)</legend>
+          {!limits?.pip_positions && <p className="text-sm text-muted-foreground">PiP יהיה זמין אחרי עדכון השרת.</p>}
+          {limits?.pip_positions && <>
+            <Button variant="outline" className={cn("min-h-11", pipOn && "border-primary bg-accent")} onClick={() => {
+              if (pipOn) { setPipOn(false); return; }
+              setPipOn(true);
+              if (!pip) {
+                const first = sources.uploads[0] ? { upload_id: sources.uploads[0].upload_id } : sources.studio_clips[0] ? { job_id: sources.studio_clips[0].job_id } : null;
+                const label = sources.uploads[0]?.name ?? sources.studio_clips[0]?.prompt ?? "";
+                if (first) setPip({ source: first, label, position: "br", size: 0.3, start: 0, end: Math.min(2, total) });
+              }
+            }}><Plus />{pipOn ? "הסר שכבת PiP" : "הוסף שכבת PiP"}</Button>
+            {pipOn && pip && <div className="mt-3 space-y-3">
+              <label className="flex flex-wrap items-center gap-2 text-sm">מקור
+                <select value={sourceKey(pip.source)} onChange={(e) => {
+                  const u = sources.uploads.find((x) => x.upload_id === e.target.value);
+                  const s = sources.studio_clips.find((x) => x.job_id === e.target.value);
+                  if (u) setPip({ ...pip, source: { upload_id: u.upload_id }, label: u.name });
+                  else if (s) setPip({ ...pip, source: { job_id: s.job_id }, label: s.prompt || "קליפ מהסטודיו" });
+                }} className="min-h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base">
+                  {sources.uploads.map((u) => <option key={u.upload_id} value={u.upload_id}>{u.name}</option>)}
+                  {sources.studio_clips.map((s) => <option key={s.job_id} value={s.job_id}>{s.prompt || "קליפ מהסטודיו"}</option>)}
+                </select>
+              </label>
+              <div role="group" aria-label="מיקום PiP" className="flex flex-wrap gap-2">
+                {(limits.pip_positions as PipPosition[]).map((id) => <Button key={id} size="sm" variant="outline" aria-pressed={pip.position === id} className={cn("min-h-11", pip.position === id && "border-primary bg-accent")} onClick={() => setPip({ ...pip, position: id })}>{PIP_POSITION_LABEL[id]}</Button>)}
+              </div>
+              <label className="flex flex-wrap items-center gap-3 text-sm">גודל {Math.round(pip.size * 100)}%
+                <input type="range" min={limits.pip_size?.min ?? 0.15} max={limits.pip_size?.max ?? 0.6} step={0.01} value={pip.size} onChange={(e) => setPip({ ...pip, size: Number(e.target.value) })} className="min-h-11 flex-1 accent-primary" />
+              </label>
+              <div className="flex flex-wrap items-center gap-3 text-sm">
+                <label className="flex items-center gap-2">מ-שנייה
+                  <input type="number" inputMode="decimal" min={0} step={0.1} value={pip.start} className="min-h-11 w-20 rounded-md border border-input bg-background px-2 text-base" onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) setPip({ ...pip!, start: Math.max(0, Math.min(v, pip!.end - 0.5)) }); }} /></label>
+                <label className="flex items-center gap-2">עד-שנייה
+                  <input type="number" inputMode="decimal" min={0} step={0.1} value={pip.end} className="min-h-11 w-20 rounded-md border border-input bg-background px-2 text-base" onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) setPip({ ...pip!, end: Math.max(v, pip!.start + 0.5) }); }} /></label>
+              </div>
+            </div>}
+          </>}
         </fieldset>
         <fieldset className="mt-4">
           <legend className="mb-2 text-sm font-medium">פורמט</legend>

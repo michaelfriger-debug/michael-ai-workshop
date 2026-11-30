@@ -9,7 +9,13 @@ export const EDIT_STATUS_LABEL: Record<EditStatus, string> = {
   queued: "בתור", processing: "בעיבוד", completed: "הושלם", failed: "נכשל", cancelled: "בוטל",
 };
 export type EditFormat = "mp4" | "gif";
-export type EditTransitionType = "none" | "fade";
+export type EditTransitionType = "none" | "fade" | "fadeblack" | "wipeleft" | "circleopen" | "pixelize";
+export const EDIT_TRANSITION_LABEL: Record<EditTransitionType, string> = {
+  none: "ללא (חיתוך)", fade: "קרוססייד", fadeblack: "דהייה לשחור", wipeleft: "גלישה שמאלה", circleopen: "זום (עיגול)", pixelize: "דיסולב (פיקסלים)",
+};
+export type PipPosition = "tl" | "tr" | "bl" | "br";
+export const PIP_POSITION_LABEL: Record<PipPosition, string> = { tl: "שמאל-עליון", tr: "ימין-עליון", bl: "שמאל-תחתון", br: "ימין-תחתון" };
+export interface PipSpec { source: EditSource; position: PipPosition; size: number; start: number; end: number }
 export const EDIT_SPEEDS = [0.25, 0.5, 1, 1.5, 2] as const;
 
 export interface EditLimits {
@@ -18,6 +24,8 @@ export interface EditLimits {
   /** Absent on a server that has not been updated with captions yet. */
   captions?: { max: number; max_text: number; sizes: string[]; positions: string[]; backgrounds: string[] };
   transcribe?: { available: boolean; languages: string[]; max_source_seconds: number };
+  /** Absent on a server that has not been updated with picture-in-picture yet. */
+  pip_positions?: string[]; pip_size?: { min: number; max: number };
 }
 export type CaptionSize = "small" | "medium" | "large";
 export type CaptionPosition = "bottom" | "top";
@@ -37,12 +45,12 @@ export interface EditClipSpec { source: EditSource; start: number; end: number; 
 export interface EditRequest {
   idempotency_key: string; clips: EditClipSpec[];
   transition: { type: EditTransitionType; duration?: number }; output: { format: EditFormat };
-  captions?: EditCaption[]; caption_style?: CaptionStyle;
+  captions?: EditCaption[]; caption_style?: CaptionStyle; pip?: PipSpec;
 }
 export interface EditJob {
   id: string; status: EditStatus; format: EditFormat; clips: number; transition: { type: EditTransitionType; duration: number };
   output_seconds: number; error: string | null; created_at: string; updated_at: string; file_url: string | null; file_bytes: number | null;
-  idempotent_replay?: boolean; captions?: number;
+  idempotent_replay?: boolean; captions?: number; pip?: boolean;
 }
 
 export class EditError extends ApiError {
@@ -84,6 +92,11 @@ const MESSAGES: Record<string, string> = {
   bad_language: "השפה לא נתמכת.",
   source_too_long_for_transcribe: "הסרטון ארוך מדי לזיהוי דיבור אוטומטי.",
   source_has_no_audio: "בסרטון הזה אין קול.",
+  bad_pip_position: "מיקום תמונה-בתוך-תמונה לא נתמך.",
+  bad_pip_size: "גודל תמונה-בתוך-תמונה לא נתמך.",
+  bad_pip_range: "טווח הזמן של תמונה-בתוך-תמונה לא תקין.",
+  pip_source_not_found: "מקור תמונה-בתוך-תמונה פג או לא נמצא. העלה אותו מחדש.",
+  pip_source_too_short: "הסרטון שנבחר לתמונה-בתוך-תמונה קצר מדי לטווח הזמן שנבחר.",
 };
 export function editMessage(code: string, status?: number): string {
   return MESSAGES[code] ?? (status !== undefined && status >= 500 ? "שגיאת שרת. נסה שוב בעוד רגע." : `הבקשה נכשלה (${code})`);
@@ -182,9 +195,10 @@ export async function cancelEditJob(id: string): Promise<EditJob> {
 const mock = (() => {
   const LIMITS: EditLimits = {
     max_upload_bytes: 300 * 1024 * 1024, max_clips: 12, max_total_seconds: 180, max_gif_seconds: 15,
-    speeds: [...EDIT_SPEEDS], transitions: ["none", "fade"], formats: ["mp4", "gif"], transition_seconds: { min: 0.5, max: 2 }, upload_types: EDIT_UPLOAD_TYPES,
+    speeds: [...EDIT_SPEEDS], transitions: ["none", "fade", "fadeblack", "wipeleft", "circleopen", "pixelize"], formats: ["mp4", "gif"], transition_seconds: { min: 0.5, max: 2 }, upload_types: EDIT_UPLOAD_TYPES,
     captions: { max: 200, max_text: 120, sizes: ["small", "medium", "large"], positions: ["bottom", "top"], backgrounds: ["box", "outline"] },
     transcribe: { available: true, languages: ["he", "en"], max_source_seconds: 600 },
+    pip_positions: ["tl", "tr", "bl", "br"], pip_size: { min: 0.15, max: 0.6 },
   };
   const transcripts = new Map<string, EditTranscript & { startedAt: number }>();
   const uploads: EditUpload[] = [];
@@ -220,7 +234,7 @@ const mock = (() => {
       const j = {
         id, status: "queued" as EditStatus, format: body.output.format, clips: body.clips.length,
         transition: { type: body.transition.type, duration: td }, output_seconds: Math.round((eff - td * (body.clips.length - 1)) * 1000) / 1000,
-        error: null, created_at: now, updated_at: now, file_url: null, file_bytes: null, startedAt: Date.now(),
+        error: null, created_at: now, updated_at: now, file_url: null, file_bytes: null, startedAt: Date.now(), pip: !!body.pip,
       };
       jobs.set(id, j); keys.set(body.idempotency_key, id);
       return wait(view(j));
