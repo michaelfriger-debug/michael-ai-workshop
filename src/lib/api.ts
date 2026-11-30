@@ -584,11 +584,12 @@ export async function getVideo(id: string): Promise<VideoJob> {
   return videoJson<VideoJob>(`/api/videos/${enc(id)}`, { cache: "no-store" });
 }
 
-/** USD per second for a model at a resolution (pricing_skus are in cents). null when unknown. */
+/** USD per second for a model at a resolution ("cents_*" skus are cents, "duration_seconds*" skus are USD). null when unknown (e.g. per-token models). */
 export function videoPricePerSecond(m: VideoModel, resolution?: string, audio?: boolean): number | null {
   const entries = Object.entries(m.pricing_skus ?? {})
     .filter(([k]) => k.includes("second"))
-    .map(([k, v]) => [k.toLowerCase(), Number(v)] as const)
+    // keys starting with "cents" are in cents; the other per-second keys are already USD
+    .map(([k, v]) => [k.toLowerCase(), k.toLowerCase().startsWith("cents") ? Number(v) / 100 : Number(v)] as const)
     .filter(([, v]) => Number.isFinite(v));
   if (!entries.length) return null;
   const res = resolution?.toLowerCase();
@@ -598,7 +599,7 @@ export function videoPricePerSecond(m: VideoModel, resolution?: string, audio?: 
   const noAudio = pool.filter(([k]) => !k.includes("audio"));
   if (audio && withAudio.length) pool = withAudio;
   else if (!audio && noAudio.length) pool = noAudio;
-  return Math.min(...pool.map(([, v]) => v)) / 100;
+  return Math.min(...pool.map(([, v]) => v));
 }
 
 // ---------- Image generation: POST /api/images (server calls OpenRouter with modalities image+text) ----------
