@@ -80,8 +80,8 @@ export function VideoAudioStudio() {
   const needsAudio = tool === "lip" || tool === "clone" || tool === "beat" || tool === "denoise";
   return <section className="mx-auto max-w-6xl px-4 pt-4 md:px-6" dir="rtl" aria-label="כלי קול וסאונד">
     <details open className="border-y border-border py-3">
-      <summary className="min-h-11 cursor-pointer text-base font-semibold"><AudioLines className="me-2 inline size-5" />קול, שפתיים וסאונד <span className="text-xs font-normal text-muted-foreground">· ממתין לחיבור VPS</span></summary>
-      <p role="status" className="mb-4 text-sm text-muted-foreground">עיבוד אמיתי טרם חובר. הקבצים נשארים זמנית בדפדפן; לא יישלחו ולא יעובדו.</p>
+      <summary className="min-h-11 cursor-pointer text-base font-semibold"><AudioLines className="me-2 inline size-5" />קול, שפתיים וסאונד</summary>
+      {tool !== "lip" && <p role="status" className="mb-4 text-sm text-muted-foreground">עיבוד אמיתי של הכלי הזה טרם חובר. הקבצים נשארים זמנית בדפדפן; לא יישלחו ולא יעובדו.</p>}
       <div className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-6" role="tablist" aria-label="כלי סאונד">
         {audioTools.map((option, index) => <Button key={option.id} id={`audio-tab-${option.id}`} role="tab" aria-selected={tool === option.id} aria-controls="audio-tool-panel" tabIndex={tool === option.id ? 0 : -1} variant="outline" className={cn("min-h-11 whitespace-normal px-2", tool === option.id && "border-primary bg-accent")} onClick={() => changeTool(option.id)} onKeyDown={(event) => {
           if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
