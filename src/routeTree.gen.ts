@@ -22,6 +22,7 @@ import { Route as StoryRouteImport } from './routes/story'
 import { Route as VideoRouteImport } from './routes/video'
 import { Route as AgentAgentIdRouteImport } from './routes/agent.$agentId'
 import { Route as ChatChatIdRouteImport } from './routes/chat.$chatId'
+import { Route as TasksSnoozeRouteImport } from './routes/tasks.snooze'
 import { Route as WWorkspaceIdRouteImport } from './routes/w.$workspaceId'
 import { Route as WNewRouteImport } from './routes/w.new'
 import { Route as WWorkspaceIdSectionRouteImport } from './routes/w.$workspaceId_.$section'
@@ -92,6 +93,11 @@ const ChatChatIdRoute = ChatChatIdRouteImport.update({
   path: '/chat/$chatId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TasksSnoozeRoute = TasksSnoozeRouteImport.update({
+  id: '/tasks/snooze',
+  path: '/tasks/snooze',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WWorkspaceIdRoute = WWorkspaceIdRouteImport.update({
   id: '/w/$workspaceId',
   path: '/w/$workspaceId',
@@ -128,6 +134,7 @@ export interface FileRoutesByFullPath {
   '/video': typeof VideoRoute
   '/agent/$agentId': typeof AgentAgentIdRoute
   '/chat/$chatId': typeof ChatChatIdRoute
+  '/tasks/snooze': typeof TasksSnoozeRoute
   '/w/$workspaceId': typeof WWorkspaceIdRoute
   '/w/new': typeof WNewRoute
   '/w/$workspaceId/$section': typeof WWorkspaceIdSectionRoute
@@ -147,6 +154,7 @@ export interface FileRoutesByTo {
   '/video': typeof VideoRoute
   '/agent/$agentId': typeof AgentAgentIdRoute
   '/chat/$chatId': typeof ChatChatIdRoute
+  '/tasks/snooze': typeof TasksSnoozeRoute
   '/w/$workspaceId': typeof WWorkspaceIdRoute
   '/w/new': typeof WNewRoute
   '/w/$workspaceId/$section': typeof WWorkspaceIdSectionRoute
@@ -167,6 +175,7 @@ export interface FileRoutesById {
   '/video': typeof VideoRoute
   '/agent/$agentId': typeof AgentAgentIdRoute
   '/chat/$chatId': typeof ChatChatIdRoute
+  '/tasks/snooze': typeof TasksSnoozeRoute
   '/w/$workspaceId': typeof WWorkspaceIdRoute
   '/w/new': typeof WNewRoute
   '/w/$workspaceId_/$section': typeof WWorkspaceIdSectionRoute
@@ -188,6 +197,7 @@ export interface FileRouteTypes {
     | '/video'
     | '/agent/$agentId'
     | '/chat/$chatId'
+    | '/tasks/snooze'
     | '/w/$workspaceId'
     | '/w/new'
     | '/w/$workspaceId/$section'
@@ -207,6 +217,7 @@ export interface FileRouteTypes {
     | '/video'
     | '/agent/$agentId'
     | '/chat/$chatId'
+    | '/tasks/snooze'
     | '/w/$workspaceId'
     | '/w/new'
     | '/w/$workspaceId/$section'
@@ -226,6 +237,7 @@ export interface FileRouteTypes {
     | '/video'
     | '/agent/$agentId'
     | '/chat/$chatId'
+    | '/tasks/snooze'
     | '/w/$workspaceId'
     | '/w/new'
     | '/w/$workspaceId_/$section'
@@ -246,6 +258,7 @@ export interface RootRouteChildren {
   VideoRoute: typeof VideoRoute
   AgentAgentIdRoute: typeof AgentAgentIdRoute
   ChatChatIdRoute: typeof ChatChatIdRoute
+  TasksSnoozeRoute: typeof TasksSnoozeRoute
   WWorkspaceIdRoute: typeof WWorkspaceIdRoute
   WNewRoute: typeof WNewRoute
   WWorkspaceIdSectionRoute: typeof WWorkspaceIdSectionRoute
@@ -345,6 +358,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatChatIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/tasks/snooze': {
+      id: '/tasks/snooze'
+      path: '/tasks/snooze'
+      fullPath: '/tasks/snooze'
+      preLoaderRoute: typeof TasksSnoozeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/w/$workspaceId': {
       id: '/w/$workspaceId'
       path: '/w/$workspaceId'
@@ -390,6 +410,7 @@ const rootRouteChildren: RootRouteChildren = {
   VideoRoute: VideoRoute,
   AgentAgentIdRoute: AgentAgentIdRoute,
   ChatChatIdRoute: ChatChatIdRoute,
+  TasksSnoozeRoute: TasksSnoozeRoute,
   WWorkspaceIdRoute: WWorkspaceIdRoute,
   WNewRoute: WNewRoute,
   WWorkspaceIdSectionRoute: WWorkspaceIdSectionRoute,
