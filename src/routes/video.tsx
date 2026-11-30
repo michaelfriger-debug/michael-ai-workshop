@@ -216,7 +216,10 @@ function Chips<T extends string | number>({
   );
 }
 
+type VideoSubTab = "generate" | "studio";
+
 function VideoPage() {
+  const [activeSubTab, setActiveSubTab] = useState<VideoSubTab>("generate");
   const [models, setModels] = useState<VideoModel[]>([]);
   const [loadingModels, setLoadingModels] = useState(true);
   const [modelId, setModelId] = useState("");
@@ -766,7 +769,63 @@ function VideoPage() {
       <CreateTabs />
 
       <div className="flex-1 overflow-y-auto">
-        <VideoAudioStudio />
+        <div
+          className="mx-auto flex max-w-6xl gap-2 overflow-x-auto border-b border-border px-4 pt-3 md:px-6"
+          role="tablist"
+          aria-label="סוג יצירה"
+        >
+          <button
+            type="button"
+            role="tab"
+            id="video-subtab-generate"
+            aria-selected={activeSubTab === "generate"}
+            aria-controls="video-subpanel-generate"
+            tabIndex={activeSubTab === "generate" ? 0 : -1}
+            onClick={() => setActiveSubTab("generate")}
+            className={cn(
+              "min-h-11 shrink-0 whitespace-nowrap rounded-t-lg border-b-2 px-4 text-sm font-medium",
+              activeSubTab === "generate"
+                ? "border-primary text-foreground"
+                : "border-transparent text-muted-foreground hover:text-foreground",
+            )}
+          >
+            יצירת וידאו מטקסט
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            id="video-subtab-studio"
+            aria-selected={activeSubTab === "studio"}
+            aria-controls="video-subpanel-studio"
+            tabIndex={activeSubTab === "studio" ? 0 : -1}
+            onClick={() => setActiveSubTab("studio")}
+            className={cn(
+              "min-h-11 shrink-0 whitespace-nowrap rounded-t-lg border-b-2 px-4 text-sm font-medium",
+              activeSubTab === "studio"
+                ? "border-primary text-foreground"
+                : "border-transparent text-muted-foreground hover:text-foreground",
+            )}
+          >
+            קול, שפתיים וסאונד
+          </button>
+        </div>
+
+        <div
+          id="video-subpanel-studio"
+          role="tabpanel"
+          aria-labelledby="video-subtab-studio"
+          hidden={activeSubTab !== "studio"}
+        >
+          <VideoAudioStudio />
+        </div>
+
+        <div
+          id="video-subpanel-generate"
+          role="tabpanel"
+          aria-labelledby="video-subtab-generate"
+          hidden={activeSubTab !== "generate"}
+        >
         <div className="mx-auto grid max-w-6xl gap-4 p-4 md:p-6 lg:grid-cols-2">
           <section className="min-w-0 h-fit rounded-xl border border-border bg-card p-4">
             <h2 className="flex items-center gap-2 text-lg font-semibold">
@@ -1358,6 +1417,7 @@ function VideoPage() {
               </p>
             )}
           </section>
+        </div>
         </div>
       </div>
     </>
