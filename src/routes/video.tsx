@@ -1042,9 +1042,13 @@ function VideoPage() {
                       <span className="text-sm font-medium">
                         {candidate.name}
                       </span>
-                      {price != null && (
+                      {price != null ? (
                         <span className="text-xs text-muted-foreground">
                           <bdi dir="ltr">{`מ־$${price.toFixed(3)}/שנ׳`}</bdi>
+                        </span>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">
+                          מחיר לפי טוקנים
                         </span>
                       )}
                     </button>
