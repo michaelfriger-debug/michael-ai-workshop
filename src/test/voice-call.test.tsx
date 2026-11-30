@@ -53,6 +53,16 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe("inline continuous voice", () => {
+  it("prefills a task notification draft without sending or starting voice playback", async () => {
+    const draft = "לגבי המשימה: לטעון מברשת — ";
+    render(<ChatView title="Hermes" initialModel="hermes-agent" initialMessages={emptyMessages} notificationDraft={draft} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(screen.getByRole("textbox", { name: "הודעה" })).toHaveValue(draft);
+    expect(streamChat).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(Recognition.starts).toBe(0);
+    expect(utterance).toBeUndefined();
+  });
   it("sends speech, reads the answer and listens for the next turn without another click", async () => {
     start();
     fireEvent.click(screen.getByRole("button", { name: "שיחה קולית" }));

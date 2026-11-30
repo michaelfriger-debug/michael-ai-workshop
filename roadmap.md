@@ -1,3 +1,8 @@
+# Task push actions
+- [x] Add independent single-task completion, snooze navigation and body-tap Hermes drafts; preserve non-task notifications and the snooze screen.
+- [x] Verify worker actions and draft prefilling: 25 focused tests passed; browser worker-body-click opened Hermes with the exact unsent draft and no chat/task-action/TTS requests. Native OS notification rendering and actual VPS completion remain unverified.
+- [ ] Resolve pre-existing TS4111 errors in tasks.snooze.tsx — blocked by the explicit instruction not to change that file; notification changes introduce no remaining reported type errors.
+
 # Video audio tools
 - [ ] Connect OpenRouter audio-driven jobs, durable VPS history and duplicate-charge protection — blocked on current /api/videos server implementation; do not submit paid requests or invent endpoints.
 - [x] Add lip-sync image/MP3 preparation, confirmed audio-model selection, resolution, adjustable trial range and cost estimates; 91 tests passed, desktop/mobile uploads and estimates verified against intercepted catalog responses, zero generation POSTs and no runtime errors or overflow. Real generation, durable history, polling recovery and MP4 output remain blocked on the current VPS implementation.

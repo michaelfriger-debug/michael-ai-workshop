@@ -547,7 +547,7 @@ function Bubble({ m, onRetry, onEdit, openClaw = false }: { m: CostedMessage; on
   );
 }
 
-export function ChatView({ title, initialMessages = [], initialModel, useStoredModel, placeholder = "כתוב הודעה...", empty, workspaceId, chatId, localChatId, onLocalChatCreated, headerActions }: {
+export function ChatView({ title, initialMessages = [], initialModel, useStoredModel, placeholder = "כתוב הודעה...", empty, workspaceId, chatId, localChatId, onLocalChatCreated, headerActions, notificationDraft }: {
   title: ReactNode; initialMessages?: Message[]; initialModel: string; useStoredModel?: boolean; placeholder?: string; empty?: ReactNode;
   workspaceId?: string | undefined; chatId?: string | undefined;
   /** Regular chat id in localStorage "michael-ai-chats-v2". Omit to create a new chat on first send. */
@@ -556,6 +556,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   onLocalChatCreated?: ((id: string) => void) | undefined;
   /** Extra header actions (e.g. "new chat" on agent pages). */
   headerActions?: ReactNode;
+  notificationDraft?: string | undefined;
 }) {
   const takeover = useBrowserTakeover();
   const [messages, setMessages] = useState<CostedMessage[]>(initialMessages);
@@ -567,6 +568,11 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   // "/" prompt templates: typing "/" (alone, or "/word") opens the list
   const prompts = usePrompts();
   const taRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!notificationDraft) return;
+    setText(notificationDraft);
+    taRef.current?.focus();
+  }, [notificationDraft]);
   const [slashIdx, setSlashIdx] = useState(0);
   const dragDepth = useRef(0);
   const [thinking, setThinking] = useState(false);

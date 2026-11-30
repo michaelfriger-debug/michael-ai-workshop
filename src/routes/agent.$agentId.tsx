@@ -11,6 +11,8 @@ import type { Message } from "@/mocks/data";
 
 export const Route = createFileRoute("/agent/$agentId")({
   ssr: false,
+  validateSearch: (search: Record<string, unknown>): { taskDraft?: string } =>
+    typeof search["taskDraft"] === "string" ? { taskDraft: search["taskDraft"] } : {},
   loader: async ({ params }) => {
     const agent = (await getAgents()).find((a) => a.id === params.agentId);
     if (!agent) throw notFound();
@@ -33,6 +35,7 @@ const noMessages: never[] = [];
 
 function AgentChat() {
   const { agent } = Route.useLoaderData();
+  const { taskDraft } = Route.useSearch();
   const Icon = agent.id === "hermes" ? Feather : Bot;
   const available = agent.status !== "offline";
   useEffect(() => { if (available) setStoredModel(agent.defaultModel); }, [agent.defaultModel, available]);
@@ -55,6 +58,7 @@ function AgentChat() {
       key={`${agent.id}:${session.n}`}
       initialMessages={messages}
       initialModel={agent.defaultModel}
+      notificationDraft={agent.id === "hermes" ? taskDraft : undefined}
       localChatId={session.chatId}
       onLocalChatCreated={(id) => setAgentLastChat(agent.id, id)}
       headerActions={available ? (
