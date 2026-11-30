@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, Loader2, Plus, Trash2, Upload } from "lucide-react";
+import { ArrowLeft, ArrowRight, Loader2, Pause, Play, Plus, Scissors, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
@@ -8,12 +8,11 @@ import {
   getEditInfo, getEditJob, getEditSources, uploadEditVideo,
   type EditFormat, type EditJob, type EditLimits, type EditSources, type EditSource, type EditTransitionType,
 } from "@/lib/videoEdit";
+import { clampEnd, clampStart, effLen, locate, offsets, r1, sourceKey, splitAt, timelineLength, type TClip } from "@/lib/timeline";
 import { isMockMode } from "@/lib/api";
 
-interface ClipItem { uid: string; source: EditSource; label: string; duration: number; start: number; end: number; speed: number }
-
-const r1 = (x: number) => Math.round(x * 10) / 10;
 const sec = (x: number) => `${r1(x)} שנ׳`;
+const clock = (x: number) => { const t = Math.max(0, x); return `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}.${Math.floor((t * 10) % 10)}`; };
 const errorText = (e: unknown) => (e instanceof Error ? e.message : "הבקשה נכשלה");
 const newKey = () => `edit-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const fmtTime = (iso: string) => {
@@ -21,6 +20,7 @@ const fmtTime = (iso: string) => {
   return isNaN(d.getTime()) ? iso : d.toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" });
 };
 const pollMs = () => (isMockMode() ? 1_000 : 3_000);
+const HUES = [215, 265, 330, 175, 30, 120];
 
 function JobCard({ job, onCancel, busy }: { job: EditJob; onCancel: () => void; busy: boolean }) {
   const play = editFileUrl(job);
@@ -44,7 +44,11 @@ function JobCard({ job, onCancel, busy }: { job: EditJob; onCancel: () => void; 
 export function VideoEditor() {
   const [limits, setLimits] = useState<EditLimits | null>(null);
   const [sources, setSources] = useState<EditSources>({ uploads: [], studio_clips: [] });
-  const [clips, setClips] = useState<ClipItem[]>([]);
+  const [clips, setClips] = useState<TClip[]>([]);
+  const [selUid, setSelUid] = useState<string | null>(null);
+  const [t, setT] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [pps, setPps] = useState(40);
   const [transition, setTransition] = useState<EditTransitionType>("none");
   const [tSeconds, setTSeconds] = useState(1);
   const [format, setFormat] = useState<EditFormat>("mp4");
@@ -55,6 +59,10 @@ export function VideoEditor() {
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const keyRef = useRef<{ sig: string; key: string } | null>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const urls = useRef(new Map<string, string>());      // local object URLs of files uploaded in this visit
+  const pending = useRef<number | null>(null);          // seek to apply when the next source finishes loading
+  const clipsRef = useRef<TClip[]>([]); clipsRef.current = clips;
 
   const reload = useCallback(async () => {
     try {
@@ -63,38 +71,121 @@ export function VideoEditor() {
     } catch (e) { setLoadError(errorText(e)); } finally { setLoading(false); }
   }, []);
   useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => { const m = urls.current; return () => { m.forEach((u) => URL.revokeObjectURL(u)); m.clear(); }; }, []);
 
-  // poll unfinished jobs; the server keeps working even when this page is closed
   const running = useMemo(() => jobs.filter((j) => !EDIT_FINAL.has(j.status)).map((j) => j.id), [jobs]);
   useEffect(() => {
     if (!running.length) return;
-    const t = setInterval(() => {
+    const timer = setInterval(() => {
       void Promise.all(running.map((id) => getEditJob(id).catch(() => null))).then((fresh) => {
         setJobs((cur) => cur.map((j) => fresh.find((f) => f?.id === j.id) ?? j));
       });
     }, pollMs());
-    return () => clearInterval(t);
+    return () => clearInterval(timer);
   }, [running]);
 
   const maxClips = limits?.max_clips ?? 12;
-  const eff = (c: ClipItem) => (c.end - c.start) / c.speed;
-  const total = Math.max(0, clips.reduce((s, c) => s + eff(c), 0) - (transition === "fade" ? tSeconds * Math.max(0, clips.length - 1) : 0));
+  const offs = useMemo(() => offsets(clips), [clips]);
+  const length = timelineLength(clips);
+  const total = Math.max(0, length - (transition === "fade" ? tSeconds * Math.max(0, clips.length - 1) : 0));
+  const sel = clips.find((c) => c.uid === selUid) ?? null;
+  const selIndex = sel ? clips.indexOf(sel) : -1;
+  const loc = useMemo(() => locate(clips, t), [clips, t]);
+  const curClip = loc ? clips[loc.index]! : null;
+  const curUrl = curClip ? urls.current.get(sourceKey(curClip.source)) ?? null : null;
+
   const problems: string[] = [];
   if (limits && total > limits.max_total_seconds) problems.push(`התוצאה ארוכה מדי (מקסימום ${limits.max_total_seconds} שניות).`);
   if (limits && format === "gif" && total > limits.max_gif_seconds) problems.push(`GIF יכול להיות עד ${limits.max_gif_seconds} שניות.`);
-  if (transition === "fade" && clips.length > 1 && clips.some((c) => eff(c) < tSeconds * 2)) problems.push("יש קטע קצר מדי למעבר שבחרת.");
+  if (transition === "fade" && clips.length > 1 && clips.some((c) => effLen(c) < tSeconds * 2)) problems.push("יש קטע קצר מדי למעבר שבחרת.");
   if (clips.some((c) => c.end - c.start < 0.2)) problems.push("כל קטע חייב להיות באורך 0.2 שניות לפחות.");
 
+  // ---- preview player (plays the local file; the final render happens on the server)
+  const showAt = useCallback((time: number, autoplay: boolean) => {
+    const list = clipsRef.current; const v = videoRef.current; const l = locate(list, time);
+    if (!v || !l) return;
+    const c = list[l.index]!; const url = urls.current.get(sourceKey(c.source));
+    if (!url) { v.removeAttribute("src"); v.load(); return; }
+    v.playbackRate = c.speed;
+    if (v.getAttribute("data-url") !== url) {
+      pending.current = l.sourceTime; v.setAttribute("data-url", url); v.src = url;
+      if (autoplay) void v.play().catch(() => undefined);
+    } else { v.currentTime = l.sourceTime; if (autoplay) void v.play().catch(() => undefined); }
+  }, []);
+  useEffect(() => { if (!playing) showAt(t, false); }, [t, clips, playing, showAt]);
+
+  useEffect(() => {
+    if (!playing) return;
+    let raf = 0;
+    const tick = () => {
+      const v = videoRef.current; const list = clipsRef.current; if (!v) return;
+      const cur = locate(list, tRef.current); if (!cur) { setPlaying(false); return; }
+      const c = list[cur.index]!; const o = offsets(list)[cur.index]!;
+      if (v.currentTime >= c.end - 0.03 || v.ended) {
+        const next = list[cur.index + 1];
+        if (!next) { v.pause(); setPlaying(false); setT(0); return; }
+        if (!urls.current.get(sourceKey(next.source))) { v.pause(); setPlaying(false); toast("לקטע הבא אין תצוגה מקדימה בדפדפן. הוא ייערך בשרת בייצוא."); return; }
+        const nt = offsets(list)[cur.index + 1]!; tRef.current = nt; setT(nt); showAt(nt, true);
+      } else if (!v.paused) { const nt = o + (v.currentTime - c.start) / c.speed; tRef.current = nt; setT(nt); }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, showAt]);
+  const tRef = useRef(0); tRef.current = playing ? tRef.current : t;
+
+  const togglePlay = () => {
+    const v = videoRef.current; if (!v || !clips.length) return;
+    if (playing) { v.pause(); setPlaying(false); return; }
+    if (!curUrl) { toast("לקטע הזה אין תצוגה מקדימה בדפדפן. הוא ייערך בשרת בייצוא."); return; }
+    const start = t >= length - 0.05 ? 0 : t; tRef.current = start; setT(start); showAt(start, true); setPlaying(true);
+  };
+  const seek = (time: number) => { const v = videoRef.current; v?.pause(); setPlaying(false); if (!Number.isFinite(time)) return;
+    const nt = Math.min(Math.max(0, time), length); tRef.current = nt; setT(nt); };
+
+  // ---- editing
   const addClip = (source: EditSource, label: string, duration: number) => {
     if (clips.length >= maxClips) { toast.error(`אפשר עד ${maxClips} קטעים.`); return; }
-    setClips((cur) => [...cur, { uid: newKey(), source, label, duration, start: 0, end: r1(duration), speed: 1 }]);
+    const c: TClip = { uid: newKey(), source, label, duration, start: 0, end: r1(duration), speed: 1 };
+    setClips((cur) => [...cur, c]); setSelUid(c.uid);
   };
-  const patch = (uid: string, p: Partial<ClipItem>) => setClips((cur) => cur.map((c) => (c.uid === uid ? { ...c, ...p } : c)));
+  const patch = (uid: string, p: Partial<TClip>) => setClips((cur) => cur.map((c) => (c.uid === uid ? { ...c, ...p } : c)));
+  const remove = (uid: string) => { setClips((cur) => cur.filter((c) => c.uid !== uid)); setSelUid(null); seek(0); };
   const move = (i: number, d: -1 | 1) => setClips((cur) => {
     const j = i + d; if (j < 0 || j >= cur.length) return cur;
     const next = [...cur]; [next[i], next[j]] = [next[j]!, next[i]!]; return next;
   });
-  const remove = (uid: string) => setClips((cur) => cur.filter((c) => c.uid !== uid));
+  const split = () => {
+    if (clips.length >= maxClips) { toast.error(`אפשר עד ${maxClips} קטעים.`); return; }
+    const next = splitAt(clips, t, newKey());
+    if (!next) { toast("אי אפשר לפצל כאן. כל חלק חייב להיות לפחות 0.2 שניות."); return; }
+    setClips(next);
+  };
+
+  // drag a clip edge to trim; dx is converted to source seconds using the clip speed
+  const startTrim = (c: TClip, edge: "start" | "end") => (e: React.PointerEvent<HTMLElement>) => {
+    e.preventDefault(); e.stopPropagation();
+    const el = e.currentTarget; el.setPointerCapture(e.pointerId);
+    const x0 = e.clientX; const base = edge === "start" ? c.start : c.end; setSelUid(c.uid);
+    const move = (ev: PointerEvent) => {
+      const dSrc = ((ev.clientX - x0) / pps) * c.speed;
+      patch(c.uid, edge === "start" ? { start: clampStart(c, base + dSrc) } : { end: clampEnd(c, base + dSrc) });
+    };
+    const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up); };
+    el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+  };
+  const trimKey = (c: TClip, edge: "start" | "end") => (e: React.KeyboardEvent) => {
+    const d = e.key === "ArrowRight" ? 0.1 : e.key === "ArrowLeft" ? -0.1 : 0; if (!d) return; e.preventDefault();
+    patch(c.uid, edge === "start" ? { start: clampStart(c, c.start + d) } : { end: clampEnd(c, c.end + d) });
+  };
+  const scrub = (e: React.PointerEvent<HTMLDivElement>) => {
+    const box = e.currentTarget; const rect = box.getBoundingClientRect();
+    const at = (x: number) => seek((x - rect.left + box.scrollLeft) / pps);
+    box.setPointerCapture(e.pointerId); at(e.clientX);
+    const mv = (ev: PointerEvent) => at(ev.clientX);
+    const up = () => { box.removeEventListener("pointermove", mv); box.removeEventListener("pointerup", up); box.removeEventListener("pointercancel", up); };
+    box.addEventListener("pointermove", mv); box.addEventListener("pointerup", up); box.addEventListener("pointercancel", up);
+  };
 
   const onFile = async (file: File | undefined) => {
     if (!file) return;
@@ -103,6 +194,7 @@ export function VideoEditor() {
     setProgress(0);
     try {
       const u = await uploadEditVideo(file, setProgress);
+      urls.current.set(u.upload_id, URL.createObjectURL(file));
       setSources((s) => ({ ...s, uploads: [u, ...s.uploads] }));
       addClip({ upload_id: u.upload_id }, u.name, u.duration_seconds);
       toast.success("הסרטון הועלה והתווסף לציר.");
@@ -120,7 +212,6 @@ export function VideoEditor() {
     try {
       const body = request();
       const sig = JSON.stringify(body);
-      // the same unchanged request keeps its key, so a double tap can never create a second job
       if (!keyRef.current || keyRef.current.sig !== sig) keyRef.current = { sig, key: newKey() };
       const job = await createEditJob({ ...body, idempotency_key: keyRef.current.key });
       setJobs((cur) => [job, ...cur.filter((j) => j.id !== job.id)]);
@@ -132,20 +223,24 @@ export function VideoEditor() {
     try { const j = await cancelEditJob(id); setJobs((cur) => cur.map((x) => (x.id === id ? j : x))); } catch (e) { toast.error(errorText(e)); } finally { setBusy(false); }
   };
 
+  const trackW = Math.max(length * pps + 80, 320);
+  const step = pps >= 60 ? 1 : pps >= 30 ? 2 : 5;
+  const marks = Array.from({ length: Math.floor(trackW / pps / step) + 1 }, (_, i) => i * step);
   const numInput = "min-h-11 w-24 rounded-md border border-input bg-background px-3 text-base";
-  return <section className="mx-auto grid max-w-6xl gap-4 p-4 md:p-6 lg:grid-cols-2" dir="rtl" aria-label="עריכת וידאו">
-    <div className="min-w-0 space-y-4">
-      <div className="rounded-xl border border-border bg-card p-4">
-        <h2 className="text-lg font-semibold">מקורות</h2>
-        <p className="mt-1 text-sm text-muted-foreground">העריכה מתבצעת בשרת ואינה כרוכה בעלות.</p>
+
+  return <section className="mx-auto max-w-6xl space-y-4 p-4 md:p-6" dir="rtl" aria-label="עריכת וידאו">
+    <div className="grid gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
+      <div className="space-y-3 rounded-xl border border-border bg-card p-4">
+        <h2 className="text-lg font-semibold">מדיה</h2>
         <input ref={fileRef} type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" className="sr-only" id="edit-file" aria-label="העלאת סרטון" onChange={(e) => void onFile(e.target.files?.[0])} />
-        <Button className="mt-3 min-h-11" variant="outline" disabled={progress !== null} onClick={() => fileRef.current?.click()}>
+        <Button className="min-h-11 w-full" variant="outline" disabled={progress !== null} onClick={() => fileRef.current?.click()}>
           {progress !== null ? <Loader2 className="animate-spin" /> : <Upload />}
           {progress !== null ? `מעלה… ${Math.round(progress * 100)}%` : "העלה סרטון"}
         </Button>
-        {loading && <p role="status" className="mt-3 text-sm text-muted-foreground">טוען…</p>}
-        {loadError && <p role="alert" className="mt-3 text-sm text-destructive">{loadError}</p>}
-        {(sources.uploads.length > 0 || sources.studio_clips.length > 0) && <ul className="mt-3 space-y-2">
+        <p className="text-xs text-muted-foreground">העריכה בשרת ואינה כרוכה בעלות.</p>
+        {loading && <p role="status" className="text-sm text-muted-foreground">טוען…</p>}
+        {loadError && <p role="alert" className="text-sm text-destructive">{loadError}</p>}
+        {(sources.uploads.length > 0 || sources.studio_clips.length > 0) && <ul className="space-y-2">
           {sources.uploads.map((u) => <li key={u.upload_id} className="flex items-center justify-between gap-2 rounded-md border border-border p-2">
             <span className="min-w-0 text-sm"><span className="block truncate font-medium">{u.name}</span><span className="text-xs text-muted-foreground">{sec(u.duration_seconds)} · {u.width}×{u.height}</span></span>
             <Button size="sm" variant="outline" className="min-h-11 shrink-0" onClick={() => addClip({ upload_id: u.upload_id }, u.name, u.duration_seconds)}><Plus />לציר</Button>
@@ -157,43 +252,72 @@ export function VideoEditor() {
         </ul>}
       </div>
 
-      <div className="rounded-xl border border-border bg-card p-4">
-        <h2 className="text-lg font-semibold">ציר הקטעים</h2>
-        {!clips.length && <p className="mt-2 text-sm text-muted-foreground">העלה סרטון או הוסף קטע מהרשימה כדי להתחיל.</p>}
-        <ol className="mt-3 space-y-3">
-          {clips.map((c, i) => <li key={c.uid} className="space-y-3 rounded-md border border-border p-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate text-sm font-medium">{i + 1}. {c.label}</span>
-              <span className="flex shrink-0 gap-1">
-                <Button size="icon" variant="ghost" className="min-h-11 min-w-11" aria-label="הזז למעלה" disabled={i === 0} onClick={() => move(i, -1)}><ArrowUp /></Button>
-                <Button size="icon" variant="ghost" className="min-h-11 min-w-11" aria-label="הזז למטה" disabled={i === clips.length - 1} onClick={() => move(i, 1)}><ArrowDown /></Button>
-                <Button size="icon" variant="ghost" className="min-h-11 min-w-11" aria-label="הסר קטע" onClick={() => remove(c.uid)}><Trash2 /></Button>
-              </span>
+      <div className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4">
+        <div className="flex aspect-video max-h-[22rem] w-full items-center justify-center overflow-hidden rounded-lg bg-black">
+          <video ref={videoRef} playsInline className={cn("h-full w-full", !curUrl && "hidden")} aria-label="תצוגה מקדימה"
+            onLoadedMetadata={(e) => { if (pending.current !== null) { e.currentTarget.currentTime = pending.current; pending.current = null; } }} />
+          {!curUrl && <p className="px-4 text-center text-sm text-white/70">{clips.length ? "אין תצוגה מקדימה בדפדפן לקטע הזה. הוא ייערך בשרת בייצוא." : "העלה סרטון כדי להתחיל."}</p>}
+        </div>
+        <div className="flex items-center justify-between gap-2" dir="ltr">
+          <span className="w-28 text-sm tabular-nums text-muted-foreground">{clock(t)} / {clock(length)}</span>
+          <Button size="icon" className="min-h-11 min-w-11 rounded-full" aria-label={playing ? "השהה" : "נגן"} disabled={!clips.length} onClick={togglePlay}>{playing ? <Pause /> : <Play />}</Button>
+          <label className="flex w-28 items-center justify-end gap-2 text-xs text-muted-foreground">זום
+            <input type="range" min={15} max={120} value={pps} onChange={(e) => setPps(Number(e.target.value))} className="w-16 accent-primary" aria-label="זום ציר הזמן" />
+          </label>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" className="min-h-11" disabled={!clips.length} onClick={split}><Scissors />פצל בסמן</Button>
+          <Button variant="outline" className="min-h-11" disabled={!sel} onClick={() => sel && remove(sel.uid)}><Trash2 />מחק קטע</Button>
+          <Button variant="ghost" size="icon" className="min-h-11 min-w-11" aria-label="הזז קטע אחורה בציר" disabled={!sel || selIndex <= 0} onClick={() => move(selIndex, -1)}><ArrowRight /></Button>
+          <Button variant="ghost" size="icon" className="min-h-11 min-w-11" aria-label="הזז קטע קדימה בציר" disabled={!sel || selIndex >= clips.length - 1} onClick={() => move(selIndex, 1)}><ArrowLeft /></Button>
+        </div>
+
+        <div dir="ltr" className="relative overflow-x-auto rounded-lg border border-border bg-muted/30 touch-pan-x" role="group" aria-label="ציר זמן"
+          onPointerDown={(e) => { if (e.target === e.currentTarget || (e.target as HTMLElement).dataset["ruler"]) scrub(e); }}>
+          <div data-ruler="1" className="relative" style={{ width: trackW, height: 112 }}>
+            <div data-ruler="1" className="relative h-7 cursor-col-resize border-b border-border">
+              {marks.map((m) => <span key={m} data-ruler="1" className="absolute top-1 h-5 border-l border-border pl-1 text-[11px] text-muted-foreground" style={{ left: m * pps }}>{Math.floor(m / 60)}:{String(m % 60).padStart(2, "0")}</span>)}
             </div>
-            <div className="flex flex-wrap items-center gap-3 text-sm">
-              <label className="flex items-center gap-2">התחלה
-                <input type="number" inputMode="decimal" min={0} max={r1(c.duration)} step={0.1} value={c.start} className={numInput} aria-label={`התחלה של קטע ${i + 1} בשניות`}
-                  onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) patch(c.uid, { start: Math.min(Math.max(0, v), c.duration) }); }} />
-              </label>
-              <label className="flex items-center gap-2">סוף
-                <input type="number" inputMode="decimal" min={0} max={r1(c.duration)} step={0.1} value={c.end} className={numInput} aria-label={`סוף של קטע ${i + 1} בשניות`}
-                  onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) patch(c.uid, { end: Math.min(Math.max(0, v), c.duration) }); }} />
-              </label>
-              <label className="flex items-center gap-2">מהירות
-                <select value={c.speed} onChange={(e) => patch(c.uid, { speed: Number(e.target.value) })} className="min-h-11 rounded-md border border-input bg-background px-3 text-base" aria-label={`מהירות קטע ${i + 1}`}>
-                  {EDIT_SPEEDS.map((s) => <option key={s} value={s}>{s}x</option>)}
-                </select>
-              </label>
-            </div>
-            <input type="range" min={0} max={c.duration} step={0.1} value={c.start} className="w-full accent-primary" aria-label={`סרגל התחלה של קטע ${i + 1}`}
-              onChange={(e) => patch(c.uid, { start: Math.min(Number(e.target.value), Math.max(0, c.end - 0.2)) })} />
-            <p className="text-xs text-muted-foreground">אורך המקור {sec(c.duration)} · בתוצאה {sec(Math.max(0, eff(c)))}</p>
-          </li>)}
-        </ol>
+            {clips.map((c, i) => {
+              const on = c.uid === selUid; const w = Math.max(effLen(c) * pps, 14);
+              return <div key={c.uid} className={cn("absolute top-9 h-14 overflow-hidden rounded-md border-2", on ? "border-primary" : "border-transparent")}
+                style={{ left: offs[i]! * pps, width: w, background: `linear-gradient(135deg, hsl(${HUES[i % HUES.length]} 45% 32%), hsl(${(HUES[i % HUES.length]! + 40) % 360} 45% 42%))` }}>
+                <button type="button" aria-pressed={on} aria-label={`קטע ${i + 1}: ${c.label}`} onClick={() => setSelUid(c.uid)}
+                  className="absolute inset-0 truncate px-4 text-start text-xs text-white">{c.label}{c.speed !== 1 ? ` · ${c.speed}x` : ""}</button>
+                <span role="slider" tabIndex={0} aria-label={`חיתוך תחילת קטע ${i + 1}`} aria-valuemin={0} aria-valuemax={c.duration} aria-valuenow={c.start}
+                  className="absolute inset-y-0 left-0 z-10 w-3 cursor-ew-resize bg-white/70 touch-none" onPointerDown={startTrim(c, "start")} onKeyDown={trimKey(c, "start")} />
+                <span role="slider" tabIndex={0} aria-label={`חיתוך סוף קטע ${i + 1}`} aria-valuemin={0} aria-valuemax={c.duration} aria-valuenow={c.end}
+                  className="absolute inset-y-0 right-0 z-10 w-3 cursor-ew-resize bg-white/70 touch-none" onPointerDown={startTrim(c, "end")} onKeyDown={trimKey(c, "end")} />
+              </div>;
+            })}
+            <div className="pointer-events-none absolute inset-y-0 z-20 w-0.5 bg-foreground" style={{ left: t * pps }}><span className="-ml-[5px] block h-3 w-3 rounded-b-full bg-foreground" /></div>
+            <p className="absolute bottom-1 left-2 text-[11px] text-muted-foreground" dir="rtl">טקסט, שכבות ומוזיקה יתווספו בשלב הבא.</p>
+          </div>
+        </div>
       </div>
     </div>
 
-    <div className="min-w-0 space-y-4">
+    <div className="grid gap-4 lg:grid-cols-2">
+      <div className="space-y-3 rounded-xl border border-border bg-card p-4">
+        <h2 className="text-lg font-semibold">{sel ? `קטע ${selIndex + 1}: ${sel.label}` : "מאפייני קטע"}</h2>
+        {!sel && <p className="text-sm text-muted-foreground">בחר קטע בציר כדי לשנות חיתוך ומהירות.</p>}
+        {sel && <>
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <label className="flex items-center gap-2">התחלה
+              <input type="number" inputMode="decimal" min={0} max={r1(sel.duration)} step={0.1} value={sel.start} className={numInput} aria-label="התחלה בשניות"
+                onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) patch(sel.uid, { start: clampStart(sel, v) }); }} /></label>
+            <label className="flex items-center gap-2">סוף
+              <input type="number" inputMode="decimal" min={0} max={r1(sel.duration)} step={0.1} value={sel.end} className={numInput} aria-label="סוף בשניות"
+                onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) patch(sel.uid, { end: clampEnd(sel, v) }); }} /></label>
+          </div>
+          <div role="group" aria-label="מהירות" className="flex flex-wrap gap-2">
+            {EDIT_SPEEDS.map((s) => <Button key={s} variant="outline" aria-pressed={sel.speed === s} className={cn("min-h-11 min-w-14", sel.speed === s && "border-primary bg-accent")} onClick={() => patch(sel.uid, { speed: s })}>{s}x</Button>)}
+          </div>
+          <p className="text-xs text-muted-foreground">אורך המקור {sec(sel.duration)} · בתוצאה {sec(effLen(sel))}</p>
+        </>}
+      </div>
+
       <div className="h-fit rounded-xl border border-border bg-card p-4">
         <h2 className="text-lg font-semibold">הגדרות ייצוא</h2>
         <fieldset className="mt-3">
@@ -206,6 +330,7 @@ export function VideoEditor() {
               {[0.5, 1, 1.5, 2].map((s) => <option key={s} value={s}>{s} שנ׳</option>)}
             </select>
           </label>}
+          {transition === "fade" && <p className="mt-1 text-xs text-muted-foreground">המעבר נראה בקובץ המיוצא, לא בתצוגה המקדימה.</p>}
         </fieldset>
         <fieldset className="mt-4">
           <legend className="mb-2 text-sm font-medium">פורמט</legend>
@@ -220,12 +345,12 @@ export function VideoEditor() {
           {busy && <Loader2 className="animate-spin" />}ייצא
         </Button>
       </div>
+    </div>
 
-      <div className="rounded-xl border border-border bg-card p-4">
-        <h2 className="text-lg font-semibold">העריכות שלי</h2>
-        {!jobs.length && <p className="mt-2 text-sm text-muted-foreground">עוד אין עריכות.</p>}
-        <ul className="mt-3 space-y-3">{jobs.map((j) => <JobCard key={j.id} job={j} busy={busy} onCancel={() => void cancel(j.id)} />)}</ul>
-      </div>
+    <div className="rounded-xl border border-border bg-card p-4">
+      <h2 className="text-lg font-semibold">העריכות שלי</h2>
+      {!jobs.length && <p className="mt-2 text-sm text-muted-foreground">עוד אין עריכות.</p>}
+      <ul className="mt-3 space-y-3">{jobs.map((j) => <JobCard key={j.id} job={j} busy={busy} onCancel={() => void cancel(j.id)} />)}</ul>
     </div>
   </section>;
 }
