@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# UPDATE of the installed video editing module: more crossfade-style transitions (fadeblack, wipeleft, circleopen, pixelize,
+# alongside the existing none/fade) and a picture-in-picture overlay (a second source placed in a corner for a time range).
+#   replaces : $APP/videoEdit.js   (new version; the current one is backed up first)
+# What it does NOT do: no videoStudio.js change, no server.js change, no Caddy change, no paid call, no download, no pip
+#   install, no config change, no change to other routes, teams or services, no change to captions or automatic captions
+#   (both keep working exactly as before).
+# Order: read-only checks -> test the new file on this server (real ffmpeg: renders an actual wipeleft transition and an
+#        actual picture-in-picture overlay) -> verified backup -> typed confirmation -> install -> restart -> health +
+#        free API checks -> automatic rollback on any failure.
+# Usage: bash install_video_pip.txt            (full update, asks to type INSTALL before changing anything)
+#        bash install_video_pip.txt --check    (read-only checks and tests only; changes nothing, no restart)
+set -euo pipefail
+
+MODE="${1:-install}"
+SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+APP="${MAI_APP:-/opt/michael-ai}"
+DATA="${MAI_VIDEO_STUDIO_DIR:-$APP/video-studio}"
+DB="${MAI_DB:-$APP/team-runs.db}"
+URL="${MAI_URL:-http://172.17.0.1:3001}"
+SVC="${MAI_SVC:-michael-ai}"
+SYSTEMCTL="${SYSTEMCTL:-systemctl}"
+JOURNALCTL="${JOURNALCTL:-journalctl}"
+NODE="${NODE:-node}"
+BK_ROOT="${MAI_BACKUP_ROOT:-/root/agentcore-backups}"
+TTY="${MAI_TTY:-/dev/tty}"
+SETTLE="${MAI_SETTLE:-15}"
+TOKF="${MAI_API_WRITE_TOKEN_FILE:-$APP/api-write.token}"
+MARK='const videoStudio = () => require("./videoStudio").forServer('
+
+# staged files (sha256)
+VS_EXPECT=deaf18511b85b2536eacefedefed34961b2eebef8af96d7619d2d39867b4af02   # the videoStudio.js that must already be installed (this update does not change it)
+declare -A WANT=(
+  [videoEdit.js]=f0f92281b0443d0f597e518f89425e3f08712e36cd8ffda008482d54c45fc765
+  [videoStudio.test.js]=8fa6c31a2b470ee530cc9f5f4977da9afe6a7252b7c166bfbebf04f780aa7a66
+  [videoEdit.test.js]=74606f888283ec6fa2bbe00cf8a51ae9af0ca9ad16877efa3cbe36075543626b
+)
+
+LOGF=""
+say() { printf '%s\n' "$*" 2>/dev/null || true; if [ -n "$LOGF" ]; then printf '%s\n' "$*" >> "$LOGF" 2>/dev/null || true; fi; }
+ok() { say "OK      $*"; }
+die() { say "STOP    $*"; say "RESULT: STOPPED. Nothing was changed and $SVC was not restarted."; exit 1; }
+sha() { sha256sum "$1" | cut -d' ' -f1; }
+code() { curl --noproxy '*' -s -m 10 -o "${2:-/dev/null}" -w '%{http_code}' "${@:3}" "$URL$1" || true; }
+hc() { code /api/team; }
+pid() { "$SYSTEMCTL" show "$SVC" -p MainPID --value 2>/dev/null || true; }
+nrs() { "$SYSTEMCTL" show "$SVC" -p NRestarts --value 2>/dev/null || true; }
+up() { [ "$("$SYSTEMCTL" is-active "$SVC" 2>/dev/null || true)" = active ] && [ "$(hc)" = 200 ]; }
+wait_up() { local i; for i in $(seq 1 45); do up && return 0; sleep 2; done; return 1; }
+find_staged() { local f="$1" p; for p in "$SRC/$f" "$(dirname "$SRC")/$f" "$(dirname "$SRC")/test/$f"; do [ -f "$p" ] && { printf '%s' "$p"; return 0; }; done; return 1; }
+
+[ "$MODE" = install ] || [ "$MODE" = --check ] || die "unknown option $MODE (use --check or nothing)"
+[ "$(id -u)" = "0" ] || die "run as root"
+exec 9>"${MAI_LOCK:-/run/lock/mai-install-video-pip.lock}"
+flock -n 9 || die "another run of this installer is in progress"
+
+say "== 1. staged files"
+declare -A AT
+for f in "${!WANT[@]}"; do
+  AT[$f]="$(find_staged "$f")" || die "staged $f not found next to this script"
+  [ ! -L "${AT[$f]}" ] && [ "$(sha "${AT[$f]}")" = "${WANT[$f]}" ] || die "staged $f sha256 mismatch"
+done
+ok "${#WANT[@]} staged files match the expected sha256"
+for c in curl flock sha256sum ffmpeg ffprobe python3 "$NODE" "$SYSTEMCTL"; do command -v "$c" >/dev/null || die "$c not found"; done
+FLT="$(ffmpeg -hide_banner -filters 2>/dev/null || true)"
+for e in xfade acrossfade palettegen paletteuse concat atempo anullsrc ass overlay; do grep -qE " $e " <<< "$FLT" || die "ffmpeg has no $e filter"; done
+ok "ffmpeg (xfade, acrossfade, overlay and the rest), ffprobe, python3 and node are available"
+
+say "== 2. current state (read-only)"
+[ -f "$APP/server.js" ] && [ ! -L "$APP/server.js" ] || die "$APP/server.js not found or is a symlink"
+grep -qF "$MARK" "$APP/server.js" || die "the video studio hook is not in $APP/server.js: install the video studio first"
+[ -f "$APP/videoStudio.js" ] && [ ! -L "$APP/videoStudio.js" ] || die "$APP/videoStudio.js not found: install the video studio first"
+[ "$(sha "$APP/videoStudio.js")" = "$VS_EXPECT" ] || die "the installed videoStudio.js is not the expected version"
+[ -f "$APP/videoEdit.js" ] && [ ! -L "$APP/videoEdit.js" ] || die "$APP/videoEdit.js not found: install video editing first"
+[ ! -e "$APP/videoEdit.js.vp-new" ] || die "leftover file $APP/videoEdit.js.vp-new from an earlier attempt; remove it or run the rollback of that attempt"
+if [ "$(sha "$APP/videoEdit.js")" = "${WANT[videoEdit.js]}" ]; then
+  C="$(code /api/videos/edit)"
+  if [ "$C" != 401 ] && [ "$C" != 200 ]; then
+    say "STOP    the new file is installed but $SVC does not serve the edit route (HTTP $C): an earlier run was interrupted before the restart."
+    say "        Roll back with: bash $(ls -d "$BK_ROOT"/video-pip-install-* 2>/dev/null | tail -n 1 || true)/rollback.sh   then run this installer again."
+    exit 1
+  fi
+  say "ALREADY INSTALLED: the new videoEdit.js is in place and the edit route answers (HTTP $C). Nothing was changed, no restart."
+  exit 0
+fi
+ok "video editing (with captions) is installed; more transitions and picture-in-picture are not yet"
+"$NODE" --check "$APP/server.js" || die "live server.js does not pass node --check"
+up || die "$SVC is not healthy now (needs active + 200 at $URL/api/team); not touching a sick service"
+if [ -f "$DB" ]; then
+  ACT="$("$NODE" -e 'const {DatabaseSync}=require("node:sqlite");const d=new DatabaseSync(process.argv[1],{readOnly:true});console.log(JSON.stringify(d.prepare("SELECT id,gid,status FROM runs WHERE ended_at IS NULL AND status IN (\x27running\x27,\x27waiting_approval\x27,\x27queued\x27)").all()))' "$DB" 2>/dev/null)" || die "cannot read $DB"
+  [ "$ACT" = "[]" ] || die "team runs are active, a restart would interrupt them: $ACT"
+fi
+if [ -f "$DATA/video-jobs.db" ]; then
+  BUSY="$("$NODE" -e 'const {DatabaseSync}=require("node:sqlite");const d=new DatabaseSync(process.argv[1],{readOnly:true});console.log(d.prepare("SELECT COUNT(*) n FROM jobs WHERE status IN (\x27submitting\x27,\x27processing\x27,\x27saving\x27)").get().n)' "$DATA/video-jobs.db" 2>/dev/null)" || die "cannot read $DATA/video-jobs.db"
+  [ "$BUSY" = 0 ] || die "$BUSY studio job(s) are running at the provider; a restart now is avoidable, wait until they finish"
+fi
+LEG_MODELS="$(code /api/videos/models)"; LEG_MERGE="$(code /api/video-merge/0000000000000000)"; LEG_LIST="$(code /api/videos)"
+ok "$SVC active and healthy, no active team runs, no running studio jobs (routes now: models=$LEG_MODELS merge=$LEG_MERGE list=$LEG_LIST)"
+[ -f "$TOKF" ] && [ "$(tr -d '[:space:]' < "$TOKF" | wc -c)" -ge 32 ] || die "gateway secret file $TOKF is missing or too short: the studio would refuse every request"
+FREE_MB="$(df -Pm "$APP" | awk 'NR==2{print $4}')"; [ "${FREE_MB:-0}" -ge 3072 ] || die "less than 3 GB free on the disk of $APP ($FREE_MB MB)"
+ok "gateway secret file present; disk: $FREE_MB MB free"
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+say "== 3. test the new file on this server (real ffmpeg: an actual wipeleft transition and an actual picture-in-picture overlay, pixel-checked)"
+mkdir "$TMP/test"
+cp "$APP/server.js" "$TMP/server.js" # read-only copy: the wiring test checks the live hook
+cp "$APP/videoStudio.js" "$TMP/videoStudio.js"; cp "${AT[videoEdit.js]}" "$TMP/videoEdit.js"
+[ -f "$APP/video_transcribe.py" ] && cp "$APP/video_transcribe.py" "$TMP/video_transcribe.py" # unchanged by this update; the test suite's transcribe-script tests need it on disk
+cp "${AT[videoStudio.test.js]}" "$TMP/test/videoStudio.test.js"; cp "${AT[videoEdit.test.js]}" "$TMP/test/videoEdit.test.js"
+"$NODE" --check "$TMP/videoStudio.js" && "$NODE" --check "$TMP/videoEdit.js" || die "new file fails node --check"
+if ! (cd "$TMP" && TMPDIR="$TMP" "$NODE" --test --test-timeout=120000 test/videoStudio.test.js test/videoEdit.test.js > "$TMP/unit.log" 2>&1); then { grep -E '^(not ok|✖)|error:|expected|actual' "$TMP/unit.log" | head -30; } || true; die "module tests failed on this server (this is where an ffmpeg build too old for a new xfade transition name, or without the overlay filter, would show up)"; fi
+PASS="$(sed -nE 's/^(# |ℹ )pass ([0-9]+).*/\2/p' "$TMP/unit.log" | tail -n 1)"; SKIP="$(sed -nE 's/^(# |ℹ )skipped ([0-9]+).*/\2/p' "$TMP/unit.log" | tail -n 1)"
+[ "${SKIP:-1}" = 0 ] || die "some tests were skipped ($SKIP): the real ffmpeg tests must run here"
+ok "$PASS tests passed here, 0 skipped (existing editing and captions still pass; the new transition names and the picture-in-picture overlay really render on this server's ffmpeg)"
+
+if [ "$MODE" = --check ]; then
+  say "RESULT: CHECK PASSED. All checks and tests passed. Nothing was changed and $SVC was not restarted."
+  exit 0
+fi
+
+say "== 4. backup"
+BK="$BK_ROOT/video-pip-install-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$BK_ROOT"; chmod 700 "$BK_ROOT"; mkdir "$BK"
+cp -p "$APP/videoEdit.js" "$BK/videoEdit.js"
+VE_OLD="$(sha "$APP/videoEdit.js")"
+[ "$(sha "$BK/videoEdit.js")" = "$VE_OLD" ] || die "backup verification failed"
+(cd "$BK" && sha256sum videoEdit.js > SHA256SUMS)
+cat > "$BK/rollback.sh" <<RB
+#!/usr/bin/env bash
+# Rolls back the transitions+PiP update: restores the previous videoEdit.js from this folder, restarts $SVC once and checks health.
+# Nothing in the data folder $DATA is deleted (uploads, edited files and caption jobs stay; they are harmless either way).
+set -euo pipefail
+cd "\$(dirname "\${BASH_SOURCE[0]}")"
+sha256sum -c --quiet SHA256SUMS || { echo "STOP backup files changed"; exit 1; }
+if [ "\${1:-}" != --yes ]; then read -r -p 'Type ROLLBACK to restore and restart $SVC: ' A < $TTY; [ "\$A" = ROLLBACK ] || { echo "STOP not confirmed, nothing changed"; exit 1; }; fi
+cp -p videoEdit.js "$APP/videoEdit.js.rb" && mv -f "$APP/videoEdit.js.rb" "$APP/videoEdit.js"
+rm -f "$APP/videoEdit.js.vp-new"
+[ "\$(sha256sum "$APP/videoEdit.js" | cut -d' ' -f1)" = "$VE_OLD" ] || { echo "STOP restored videoEdit.js does not match"; exit 1; }
+"$SYSTEMCTL" restart "$SVC"
+for i in \$(seq 1 45); do [ "\$(curl --noproxy '*' -s -m 5 -o /dev/null -w '%{http_code}' "$URL/api/team" || true)" = 200 ] && { echo "ROLLED BACK: previous videoEdit.js restored, $SVC healthy."; exit 0; }; sleep 2; done
+echo "ROLLED BACK FILES, BUT $SVC IS NOT HEALTHY: journalctl -u $SVC -n 50"; exit 1
+RB
+chmod 700 "$BK/rollback.sh"
+ok "backup verified in $BK (rollback script: $BK/rollback.sh)"
+
+say "== 5. confirmation"
+say "   Installing restarts $SVC once (about 10-20 s). No team run and no studio job is active now. Nothing has been changed yet."
+read -r -p "Type INSTALL to update and restart $SVC now: " ANS < "$TTY" || ANS=""
+[ "$ANS" = INSTALL ] || { rm -rf "$BK"; die "not confirmed"; }
+
+LOGF="$BK/install.log"; : > "$LOGF"
+FAILWHY=""
+rollback() {
+  trap - ERR INT TERM; set +e
+  say "!! $FAILWHY: rolling back automatically"
+  if bash "$BK/rollback.sh" --yes >> "$LOGF" 2>&1 9>&-; then say "RESULT: ROLLED BACK ($FAILWHY). The previous version is running and healthy."
+  else say "RESULT: ROLLBACK DID NOT FINISH. Run: bash $BK/rollback.sh"; fi
+  exit 1
+}
+trap 'FAILWHY="install step failed (line $LINENO)"; rollback' ERR
+trap 'FAILWHY="interrupted by a signal"; rollback' INT TERM
+trap '' HUP PIPE
+say "   (progress is also written to $LOGF)"
+
+say "== 6. install"
+OWNER="$(stat -c %u "$APP/videoEdit.js")"; GROUP="$(stat -c %g "$APP/videoEdit.js")"; MODE_BITS="$(stat -c %a "$APP/videoEdit.js")"
+install -o "$OWNER" -g "$GROUP" -m "$MODE_BITS" "${AT[videoEdit.js]}" "$APP/videoEdit.js.vp-new"
+mv -f "$APP/videoEdit.js.vp-new" "$APP/videoEdit.js"
+[ "$(sha "$APP/videoEdit.js")" = "${WANT[videoEdit.js]}" ] || { FAILWHY="installed file does not match"; rollback; }
+ok "file installed and verified"
+
+say "== 7. restart and health"
+P0="$(pid)"; T0="$(date '+%Y-%m-%d %H:%M:%S')"
+"$SYSTEMCTL" restart "$SVC" 9>&-
+wait_up || { FAILWHY="did not become healthy within 90 s"; rollback; }
+P1="$(pid)"; N1="$(nrs)"; sleep "$SETTLE"
+up && [ "$(pid)" = "$P1" ] && [ "$(nrs)" = "$N1" ] || { FAILWHY="did not stay up (crash loop or health lost)"; rollback; }
+[ "$P1" != "$P0" ] || { FAILWHY="PID did not change: the service was not restarted"; rollback; }
+LOG="$("$JOURNALCTL" -u "$SVC" --since "$T0" --no-pager -q 2>/dev/null || true)"
+SE="$(grep -Eic 'SyntaxError|EADDRINUSE|Cannot find module|ReferenceError|Video studio disabled|Video edit disabled|video edit disabled' <<< "$LOG" || true)"
+[ "$SE" = 0 ] || { FAILWHY="startup errors in the log ($SE)"; rollback; }
+grep -q 'Video studio ready' <<< "$LOG" || { FAILWHY="the studio did not report ready in the log"; rollback; }
+grep -q 'Video edit ready' <<< "$LOG" || { FAILWHY="the editing module did not report ready in the log"; rollback; }
+ok "$SVC restarted (PID $P0 -> $P1), healthy, stable for ${SETTLE}s, studio and editing ready, no startup errors"
+
+say "== 8. free checks through the API (no paid call is possible)"
+C1="$(code /api/videos/edit)"
+[ "$C1" = 401 ] || { FAILWHY="edit list without identity returned HTTP $C1 (expected 401)"; rollback; }
+TOK="$(tr -d '[:space:]' < "$TOKF")"
+C2="$(code /api/videos/edit "$TMP/edit.json" -H "X-MCP-Token: $TOK")"
+[ "$C2" = 200 ] && grep -q 'wipeleft' "$TMP/edit.json" && grep -q 'circleopen' "$TMP/edit.json" && grep -q '"pip_positions":\[' "$TMP/edit.json" && grep -q '"captions":{' "$TMP/edit.json" || { unset TOK; FAILWHY="edit list with the gateway secret returned HTTP $C2 or is missing the new fields"; rollback; }
+C4="$(code /api/videos/edit "$TMP/bad.json" -X POST -H "X-MCP-Token: $TOK" -H 'Content-Type: application/json' --data '{"idempotency_key":"install-check-pip-1","clips":[{"source":{"upload_id":"vu_000000000000000000000000"}}],"pip":{"source":{"upload_id":"vu_000000000000000000000000"},"position":"br","size":0.3,"start":0,"end":1}}')"
+unset TOK
+[ "$C4" = 404 ] && grep -q source_not_found "$TMP/bad.json" || { FAILWHY="edit with an unknown source returned HTTP $C4 (expected 404 source_not_found)"; rollback; }
+N_MODELS="$(code /api/videos/models)"; N_MERGE="$(code /api/video-merge/0000000000000000)"; N_LIST="$(code /api/videos)"
+[ "$N_MODELS" = "$LEG_MODELS" ] && [ "$N_MERGE" = "$LEG_MERGE" ] && [ "$N_LIST" = "$LEG_LIST" ] || { FAILWHY="existing routes answer differently (models $LEG_MODELS->$N_MODELS, merge $LEG_MERGE->$N_MERGE, list $LEG_LIST->$N_LIST)"; rollback; }
+ok "no secret 401, with the secret 200 (new transitions and pip_positions present, captions unaffected), an unknown pip source still 404 source_not_found, existing routes unchanged (models=$N_MODELS merge=$N_MERGE list=$N_LIST)"
+trap - ERR INT TERM
+
+say "RESULT: INSTALLED. More transition styles and picture-in-picture are live. Nothing here costs money; paid generation is unchanged and still OFF."
+say "        Rollback if ever needed: bash $BK/rollback.sh"
