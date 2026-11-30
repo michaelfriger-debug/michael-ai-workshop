@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 /* ---------- Route ---------- */
 export const Route = createFileRoute("/tasks/snooze")({
   validateSearch: (s: Record<string, unknown>) => ({
-    ids: typeof s.ids === "string" ? s.ids : "",
+    ids: typeof s["ids"] === "string" ? s["ids"] : "",
   }),
   component: TasksSnoozePage,
 });
