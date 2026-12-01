@@ -1,0 +1,204 @@
+#!/usr/bin/env bash
+# UPGRADES the Hermes voice SERVER part from v1 to v2 (long calls up to 30/60 min, minute budgets, usage metering). The feature stays OFF.
+#   replace : /opt/michael-ai/voice-session.js (v1 -> v2)
+#   edit    : server.js - the two voice blocks written by the v1 installer are replaced by their v2 versions (only those lines;
+#             nothing else in server.js changes). New route: POST /api/voice/extend.
+#   needs   : v1 installed (this refuses otherwise). Backup of BOTH files, rollback.sh restores v1 exactly.
+#   then : one restart of michael-ai, free checks through the API, automatic rollback on any failure.
+# What it does NOT do: it does NOT create data/voice-on (every /api/voice/session answers "disabled") and does NOT create data/voice-limits.json
+#   (without it every call is capped at the 3-minute trial and extension is off);
+#   no ElevenLabs call, no paid call, no Caddy change, no change to Hermes, tasks, push or any other route/service.
+# Order: read-only checks -> patch and test on temporary copies -> verified backup -> typed confirmation -> install
+#        -> restart -> health + free API checks -> automatic rollback on any failure.
+# Usage: bash install_voice.txt            (full install, asks to type INSTALL before changing anything)
+#        bash install_voice.txt --check    (read-only checks and tests only; changes nothing, no restart)
+set -euo pipefail
+
+MODE="${1:-install}"
+SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+APP="${MAI_APP:-/opt/michael-ai}"
+DATA="${MAI_DATA_DIR:-$APP/data}"
+DB="${MAI_DB:-$APP/team-runs.db}"
+URL="${MAI_URL:-http://172.17.0.1:3001}"
+SVC="${MAI_SVC:-michael-ai}"
+SYSTEMCTL="${SYSTEMCTL:-systemctl}"
+JOURNALCTL="${JOURNALCTL:-journalctl}"
+NODE="${NODE:-node}"
+BK_ROOT="${MAI_BACKUP_ROOT:-/root/agentcore-backups}"
+TTY="${MAI_TTY:-/dev/tty}"
+SETTLE="${MAI_SETTLE:-15}"
+TOKF="${MAI_API_WRITE_TOKEN_FILE:-$APP/api-write.token}"
+MARK1='// voice v1 route'; MARK2='// voice v2 route'; V1SHA=f72d0cfb7a302a3a0513770906cba532c75bf35c8f542d1d5dbf1532ade243ee
+
+# staged files (sha256)
+declare -A WANT=(
+  [voice-session.js]=91df4f56f43b7341e53f17d677b981c35a50a666ae2c336dbc17f5363764f45f
+  [voiceSession.test.js]=755e6ae16b9f904b511be1bc60a3682c5bbe9abfec138927b0c29bcb3558922d
+  [patch_server_v2.js]=f55d286a171db48251f252472f0f08b1f95f34e776dcee5f4c8df86ed6c4b221
+)
+
+LOGF=""
+say() { printf '%s\n' "$*" 2>/dev/null || true; if [ -n "$LOGF" ]; then printf '%s\n' "$*" >> "$LOGF" 2>/dev/null || true; fi; }
+ok() { say "OK      $*"; }
+die() { say "STOP    $*"; say "RESULT: STOPPED. Nothing was changed and $SVC was not restarted."; exit 1; }
+sha() { sha256sum "$1" | cut -d' ' -f1; }
+code() { curl --noproxy '*' -s -m 10 -o "${2:-/dev/null}" -w '%{http_code}' "${@:3}" "$URL$1" || true; }
+hc() { code /api/team; }
+pid() { "$SYSTEMCTL" show "$SVC" -p MainPID --value 2>/dev/null || true; }
+nrs() { "$SYSTEMCTL" show "$SVC" -p NRestarts --value 2>/dev/null || true; }
+up() { [ "$("$SYSTEMCTL" is-active "$SVC" 2>/dev/null || true)" = active ] && [ "$(hc)" = 200 ]; }
+wait_up() { local i; for i in $(seq 1 45); do up && return 0; sleep 2; done; return 1; }
+find_staged() { local f="$1" p; for p in "$SRC/$f" "$(dirname "$SRC")/$f" "$(dirname "$SRC")/test/$f"; do [ -f "$p" ] && { printf '%s' "$p"; return 0; }; done; return 1; }
+
+[ "$MODE" = install ] || [ "$MODE" = --check ] || die "unknown option $MODE (use --check or nothing)"
+[ "$(id -u)" = "0" ] || die "run as root"
+exec 9>"${MAI_LOCK:-/run/lock/mai-install-voice.lock}"
+flock -n 9 || die "another run of this installer is in progress"
+
+say "== 1. staged files"
+declare -A AT
+for f in "${!WANT[@]}"; do
+  AT[$f]="$(find_staged "$f")" || die "staged $f not found next to this script"
+  [ ! -L "${AT[$f]}" ] && [ "$(sha "${AT[$f]}")" = "${WANT[$f]}" ] || die "staged $f sha256 mismatch"
+done
+ok "${#WANT[@]} staged files match the expected sha256"
+for c in curl flock sha256sum "$NODE" "$SYSTEMCTL"; do command -v "$c" >/dev/null || die "$c not found"; done
+
+say "== 2. current state (read-only)"
+[ -f "$APP/server.js" ] && [ ! -L "$APP/server.js" ] || die "$APP/server.js not found or is a symlink"
+for f in "$APP/server.js.vc-new" "$APP/voice-session.js.vc-new"; do [ ! -e "$f" ] || die "leftover file $f from an earlier attempt; remove it or run the rollback of that attempt"; done
+H2=0; grep -qF "$MARK2" "$APP/server.js" && H2=1
+H1=0; grep -qF "$MARK1" "$APP/server.js" && H1=1
+[ -f "$APP/voice-session.js" ] && [ ! -L "$APP/voice-session.js" ] || die "$APP/voice-session.js not found: voice v1 is not installed (run the v1 installer first)"
+CUR="$(sha "$APP/voice-session.js")"
+if [ "$H2$H1" = 10 ] && [ "$CUR" = "${WANT[voice-session.js]}" ]; then
+  say "ALREADY INSTALLED: voice v2 is in place. Nothing was changed, no restart."
+  exit 0
+fi
+[ "$H2$H1" = 01 ] && [ "$CUR" = "$V1SHA" ] || die "unexpected state (v2 hook=$H2 v1 hook=$H1, voice-session.js sha ${CUR:0:12}); only a clean v1 install can be upgraded"
+ok "clean voice v1 found: it will be upgraded to v2"
+[ ! -e "$DATA/voice-on" ] || die "$DATA/voice-on already exists: the feature would be ON right after the restart. Remove it first (this installer keeps voice OFF)"
+ok "switch file data/voice-on is absent: voice will be OFF after the install"
+"$NODE" --check "$APP/server.js" || die "live server.js does not pass node --check"
+[ -d "$DATA" ] && [ ! -L "$DATA" ] || die "data folder $DATA not found"
+[ -f "$TOKF" ] && [ "$(tr -d '[:space:]' < "$TOKF" | wc -c)" -ge 32 ] || die "gateway secret file $TOKF is missing or too short: the voice routes would refuse every request"
+ok "gateway secret file is present (the voice routes accept only requests that carry it)"
+up || die "$SVC is not healthy now (needs active + 200 at $URL/api/team); not touching a sick service"
+if [ -f "$DB" ]; then
+  ACT="$("$NODE" -e 'const {DatabaseSync}=require("node:sqlite");const d=new DatabaseSync(process.argv[1],{readOnly:true});console.log(JSON.stringify(d.prepare("SELECT id,gid,status FROM runs WHERE ended_at IS NULL AND status IN (\x27running\x27,\x27waiting_approval\x27,\x27queued\x27)").all()))' "$DB" 2>/dev/null)" || die "cannot read $DB"
+  [ "$ACT" = "[]" ] || die "team runs are active, a restart would interrupt them: $ACT"
+fi
+OLD_TEAM="$(code /api/team)"; OLD_PUSH="$(code /api/push/key)"
+ok "$SVC active and healthy, no active team runs (before: /api/team=$OLD_TEAM /api/push/key=$OLD_PUSH)"
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+say "== 3. patch a copy of server.js and test on this server (fake dependencies, no network, no ElevenLabs call)"
+mkdir "$TMP/test"
+cp "${AT[patch_server_v2.js]}" "$TMP/patch_server_v2.js"   # run from the temp folder: a package.json with "type":"module" next to the staged files must not matter
+"$NODE" "$TMP/patch_server_v2.js" "$APP/server.js" "$TMP/server.js" || die "server.js could not be patched safely"
+"$NODE" --check "$TMP/server.js" || die "patched copy fails node --check"
+cp "${AT[voice-session.js]}" "$TMP/voice-session.js"; cp "${AT[voiceSession.test.js]}" "$TMP/test/voiceSession.test.js"
+"$NODE" --check "$TMP/voice-session.js" || die "voice-session.js fails node --check"
+[ "$(diff "$APP/server.js" "$TMP/server.js" | grep '^<' | grep -vc 'voice v1' || true)" = 0 ] || die "the patch changed or removed a line that is not one of the two v1 voice markers"
+if ! (cd "$TMP" && TMPDIR="$TMP" "$NODE" --test --test-timeout=60000 test/voiceSession.test.js > "$TMP/unit.log" 2>&1); then { grep -E '^(not ok|✖)|error:|expected|actual' "$TMP/unit.log" | head -30; } || true; die "module tests failed on this server"; fi
+PASS="$(sed -nE 's/^(# |ℹ )pass ([0-9]+).*/\2/p' "$TMP/unit.log" | tail -n 1)"; SKIP="$(sed -nE 's/^(# |ℹ )skipped ([0-9]+).*/\2/p' "$TMP/unit.log" | tail -n 1)"
+[ "${SKIP:-1}" = 0 ] || die "some tests were skipped ($SKIP): the wiring test on the patched server.js must run here"
+ok "patched copy passes node --check, only the two voice blocks differ; $PASS tests passed here, 0 skipped (wiring test ran on the real patched server.js)"
+
+if [ "$MODE" = --check ]; then
+  say "RESULT: CHECK PASSED. All checks and tests passed. Nothing was changed and $SVC was not restarted."
+  exit 0
+fi
+
+say "== 4. backup"
+BK="$BK_ROOT/voice-upgrade-v2-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$BK_ROOT"; chmod 700 "$BK_ROOT"; mkdir "$BK"
+cp -p "$APP/server.js" "$BK/server.js"; cp -p "$APP/voice-session.js" "$BK/voice-session.js"
+SV_OLD="$(sha "$APP/server.js")"
+[ "$(sha "$BK/server.js")" = "$SV_OLD" ] && [ "$(sha "$BK/voice-session.js")" = "$V1SHA" ] || die "backup verification failed"
+(cd "$BK" && sha256sum server.js voice-session.js > SHA256SUMS)
+cat > "$BK/rollback.sh" <<RB
+#!/usr/bin/env bash
+# Rolls back the v2 upgrade: restores the v1 server.js and the v1 voice-session.js from this folder, restarts $SVC once and checks health.
+# Files in $DATA (voice-usage.json, voice-on, voice-limits.json) are not touched.
+set -euo pipefail
+cd "\$(dirname "\${BASH_SOURCE[0]}")"
+sha256sum -c --quiet SHA256SUMS || { echo "STOP backup files changed"; exit 1; }
+if [ "\${1:-}" != --yes ]; then read -r -p 'Type ROLLBACK to restore and restart $SVC: ' A < $TTY; [ "\$A" = ROLLBACK ] || { echo "STOP not confirmed, nothing changed"; exit 1; }; fi
+cp -p voice-session.js "$APP/voice-session.js.rb" && mv -f "$APP/voice-session.js.rb" "$APP/voice-session.js"
+cp -p server.js "$APP/server.js.rb" && mv -f "$APP/server.js.rb" "$APP/server.js"
+rm -f "$APP/server.js.vc-new" "$APP/voice-session.js.vc-new"
+[ "\$(sha256sum "$APP/server.js" | cut -d' ' -f1)" = "$SV_OLD" ] || { echo "STOP restored server.js does not match"; exit 1; }
+"$SYSTEMCTL" restart "$SVC"
+for i in \$(seq 1 45); do [ "\$(curl --noproxy '*' -s -m 5 -o /dev/null -w '%{http_code}' "$URL/api/team" || true)" = 200 ] && { echo "ROLLED BACK: v1 server.js and v1 voice-session.js restored, $SVC healthy."; exit 0; }; sleep 2; done
+echo "ROLLED BACK FILES, BUT $SVC IS NOT HEALTHY: journalctl -u $SVC -n 50"; exit 1
+RB
+chmod 700 "$BK/rollback.sh"
+ok "backup verified in $BK (rollback script: $BK/rollback.sh)"
+
+say "== 5. confirmation"
+say "   The upgrade restarts $SVC once (about 10-20 s). No team run is active now. Voice stays OFF. Nothing has been changed yet."
+read -r -p "Type INSTALL to upgrade and restart $SVC now: " ANS < "$TTY" || ANS=""
+[ "$ANS" = INSTALL ] || { rm -rf "$BK"; die "not confirmed"; }
+
+LOGF="$BK/install.log"; : > "$LOGF"
+FAILWHY=""
+rollback() {
+  trap - ERR INT TERM; set +e
+  say "!! $FAILWHY: rolling back automatically"
+  if bash "$BK/rollback.sh" --yes >> "$LOGF" 2>&1 9>&-; then say "RESULT: ROLLED BACK ($FAILWHY). The previous version is running and healthy."
+  else say "RESULT: ROLLBACK DID NOT FINISH. Run: bash $BK/rollback.sh"; fi
+  exit 1
+}
+trap 'FAILWHY="install step failed (line $LINENO)"; rollback' ERR
+trap 'FAILWHY="interrupted by a signal"; rollback' INT TERM
+# From here a closed terminal must not leave a half install: hang-up and broken-pipe are ignored (also by the child
+# commands), the run continues to INSTALLED or to an automatic rollback, and every line is also written to the log file.
+trap '' HUP PIPE
+say "   (progress is also written to $LOGF)"
+
+say "== 6. install"
+OWNER="$(stat -c %u "$APP/server.js")"; GROUP="$(stat -c %g "$APP/server.js")"
+cp -p "$APP/server.js" "$APP/server.js.vc-new"; cat "$TMP/server.js" > "$APP/server.js.vc-new"
+install -o "$OWNER" -g "$GROUP" -m "$(stat -c %a "$APP/server.js")" "${AT[voice-session.js]}" "$APP/voice-session.js.vc-new"
+mv -f "$APP/voice-session.js.vc-new" "$APP/voice-session.js"; mv -f "$APP/server.js.vc-new" "$APP/server.js"
+[ "$(sha "$APP/voice-session.js")" = "${WANT[voice-session.js]}" ] && cmp -s "$APP/server.js" "$TMP/server.js" || { FAILWHY="installed files do not match"; rollback; }
+ok "files installed and verified"
+
+say "== 7. restart and health"
+P0="$(pid)"; T0="$(date '+%Y-%m-%d %H:%M:%S')"
+"$SYSTEMCTL" restart "$SVC" 9>&-
+wait_up || { FAILWHY="did not become healthy within 90 s"; rollback; }
+P1="$(pid)"; N1="$(nrs)"; sleep "$SETTLE"
+up && [ "$(pid)" = "$P1" ] && [ "$(nrs)" = "$N1" ] || { FAILWHY="did not stay up (crash loop or health lost)"; rollback; }
+[ "$P1" != "$P0" ] || { FAILWHY="PID did not change: the service was not restarted"; rollback; }
+LOG="$("$JOURNALCTL" -u "$SVC" --since "$T0" --no-pager -q 2>/dev/null || true)"
+SE="$(grep -Eic 'SyntaxError|EADDRINUSE|Cannot find module|ReferenceError' <<< "$LOG" || true)"
+[ "$SE" = 0 ] || { FAILWHY="startup errors in the log ($SE)"; rollback; }
+ok "$SVC restarted (PID $P0 -> $P1), healthy, stable for ${SETTLE}s, no startup errors"
+
+say "== 8. free checks through the API (no ElevenLabs call is possible: voice is OFF)"
+TOK="$(tr -d '[:space:]' < "$TOKF")"
+S1="$(code /api/voice/status)"
+[ "$S1" = 401 ] || { unset TOK; FAILWHY="status without the gateway secret returned HTTP $S1 (expected 401)"; rollback; }
+S2="$(code /api/voice/status /dev/null -H 'X-Forwarded-Email: install-check@example.com')"
+[ "$S2" = 401 ] || { unset TOK; FAILWHY="a typed identity header was accepted without the gateway secret (HTTP $S2)"; rollback; }
+S3="$(code /api/voice/status "$TMP/status.json" -H "X-MCP-Token: $TOK")"
+[ "$S3" = 200 ] && grep -q '"enabled":false' "$TMP/status.json" || { unset TOK; FAILWHY="status with the gateway secret returned HTTP $S3 or the switch is not OFF"; rollback; }
+S4="$(code /api/voice/session /dev/null -X POST -H "X-MCP-Token: $TOK")"
+[ "$S4" = 403 ] || { unset TOK; FAILWHY="session without Origin returned HTTP $S4 (expected 403)"; rollback; }
+S5="$(code /api/voice/session "$TMP/session.json" -X POST -H "X-MCP-Token: $TOK" -H "Origin: $URL")"
+unset TOK
+[ "$S5" = 503 ] && grep -q '"error":"disabled"' "$TMP/session.json" || { FAILWHY="session with the switch OFF returned HTTP $S5 (expected 503 disabled)"; rollback; }
+S6="$(code /api/voice/extend /dev/null -X POST -H 'Content-Type: application/json' --data '{"confirm":true}')"
+[ "$S6" = 401 ] || { unset TOK; FAILWHY="extend without the gateway secret returned HTTP $S6 (expected 401)"; rollback; }
+[ ! -e "$DATA/voice-on" ] || { FAILWHY="the switch file appeared during the install"; rollback; }
+N_TEAM="$(code /api/team)"; N_PUSH="$(code /api/push/key)"
+[ "$N_TEAM" = "$OLD_TEAM" ] && [ "$N_PUSH" = "$OLD_PUSH" ] || { FAILWHY="old routes answer differently (team $OLD_TEAM->$N_TEAM, push $OLD_PUSH->$N_PUSH)"; rollback; }
+ok "no secret 401, typed identity header alone 401, with the secret: status 200 and enabled=false, session without Origin 403, session with voice OFF 503 disabled, old routes unchanged (team=$N_TEAM push=$N_PUSH)"
+trap - ERR INT TERM
+
+say "RESULT: INSTALLED. The voice routes are live but voice is OFF (no data/voice-on). Nothing was turned on and no call was made."
+say "        Turning it on later is a separate approval: create $DATA/voice-on. Stopping instantly: delete it."
+say "        Rollback if ever needed: bash $BK/rollback.sh"

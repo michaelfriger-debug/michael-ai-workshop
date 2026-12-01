@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ startVoiceSession: vi.fn(), endVoiceSession: vi.fn(async () => {}), pingVoiceSession: vi.fn(async () => true as boolean | null) }));
+const api = vi.hoisted(() => ({ startVoiceSession: vi.fn(), endVoiceSession: vi.fn(async () => {}), pingVoiceSession: vi.fn(async () => true as boolean | null), extendVoiceSession: vi.fn(async () => 3600) }));
 vi.mock("@/lib/api", async (orig) => ({ ...(await orig<typeof import("@/lib/api")>()), ...api }));
 const sdk = vi.hoisted(() => ({ cbs: {} as Record<string, (...a: never[]) => void>, endSession: vi.fn(async () => {}), setMicMuted: vi.fn(), startSession: vi.fn() }));
 vi.mock("@elevenlabs/client", () => ({ Conversation: { startSession: sdk.startSession } }));
@@ -100,5 +100,38 @@ describe("useHermesVoice", () => {
     expect(result.current.status).toBe("connected");
     await act(async () => { vi.advanceTimersByTime(15_000); }); await flush();
     expect(result.current.status).toBe("error"); expect(result.current.error).toContain("אינטרנט"); expect(sdk.endSession).toHaveBeenCalled();
+  });
+  const LONG = { signedUrl: "wss://x/y", maxSeconds: 1800, remainingToday: 4, warnAfterSeconds: 1500, canExtend: true };
+  it("long call: no warning before 25 min, a warning after 25 min; the call is NOT extended by itself", async () => {
+    vi.useFakeTimers(); api.startVoiceSession.mockResolvedValue(LONG);
+    const { result } = renderHook(() => useHermesVoice());
+    await act(async () => { void result.current.start(); }); await flush();
+    await act(async () => { vi.advanceTimersByTime(1499_000); }); expect(result.current.warn).toBe(false);
+    await act(async () => { vi.advanceTimersByTime(2_000); }); expect(result.current.warn).toBe(true);
+    expect(result.current.maxSeconds).toBe(1800); expect(api.extendVoiceSession).not.toHaveBeenCalled();
+  });
+  it("explicit extend moves the deadline to 60 min; the call does not end at 30 min; extend only once", async () => {
+    vi.useFakeTimers(); api.startVoiceSession.mockResolvedValue(LONG);
+    const { result } = renderHook(() => useHermesVoice());
+    await act(async () => { void result.current.start(); }); await flush();
+    await act(async () => { vi.advanceTimersByTime(1600_000); });
+    await act(async () => { await result.current.extend(); });
+    expect(api.extendVoiceSession).toHaveBeenCalledTimes(1); expect(result.current.maxSeconds).toBe(3600); expect(result.current.canExtend).toBe(false);
+    await act(async () => { await result.current.extend(); }); expect(api.extendVoiceSession).toHaveBeenCalledTimes(1);
+    await act(async () => { vi.advanceTimersByTime(300_000); }); expect(result.current.status).toBe("connected");
+  });
+  it("a refused extension shows the server's Hebrew reason and the call continues to its original end", async () => {
+    vi.useFakeTimers(); api.startVoiceSession.mockResolvedValue(LONG); api.extendVoiceSession.mockRejectedValueOnce(new ApiError("אין מספיק דקות במכסה להארכה.", 409));
+    const { result } = renderHook(() => useHermesVoice());
+    await act(async () => { void result.current.start(); }); await flush();
+    await act(async () => { await result.current.extend(); });
+    expect(result.current.error).toContain("אין מספיק"); expect(result.current.maxSeconds).toBe(1800); expect(result.current.status).toBe("connected");
+    await act(async () => { vi.advanceTimersByTime(1801_000); }); await flush(); expect(result.current.status).toBe("idle");
+  });
+  it("no extend when the server did not offer it (trial call)", async () => {
+    api.startVoiceSession.mockResolvedValue({ ...LONG, maxSeconds: 180, canExtend: false });
+    const { result } = renderHook(() => useHermesVoice());
+    await act(async () => { void result.current.start(); }); await flush();
+    await act(async () => { await result.current.extend(); }); expect(api.extendVoiceSession).not.toHaveBeenCalled();
   });
 });

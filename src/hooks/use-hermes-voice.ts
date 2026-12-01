@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, endVoiceSession, pingVoiceSession, startVoiceSession } from "@/lib/api";
+import { ApiError, endVoiceSession, extendVoiceSession, pingVoiceSession, startVoiceSession } from "@/lib/api";
 
 const PING_EVERY_MS = 15_000;
 const PING_LOST_MS = 45_000; // same grace as the server: no answer this long = the server has already freed the session
@@ -17,7 +17,11 @@ export function useHermesVoice() {
   const [status, setStatus] = useState<VoiceStatus>("idle");
   const [mode, setMode] = useState<VoiceMode>("listening");
   const [seconds, setSeconds] = useState(0);
-  const [maxSeconds, setMaxSeconds] = useState(600);
+  const [maxSeconds, setMaxSeconds] = useState(180);
+  const [warnAfter, setWarnAfter] = useState(1500);
+  const [canExtend, setCanExtend] = useState(false);
+  const [extending, setExtending] = useState(false);
+  const maxRef = useRef(180);
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const live = useRef<Live | null>(null);
@@ -37,7 +41,7 @@ export function useHermesVoice() {
     clearTimer();
     const c = live.current; live.current = null;
     const wasReserved = reserved.current; reserved.current = false; active.current = false;
-    setStatus(next); setError(message); setMuted(false); setMode("listening");
+    setStatus(next); setError(message); setMuted(false); setMode("listening"); setCanExtend(false); setExtending(false);
     if (c) { try { await c.endSession(); } catch { /* already closed */ } }
     if (wasReserved) await endVoiceSession();
   }, []);
@@ -54,7 +58,7 @@ export function useHermesVoice() {
       const s = await startVoiceSession();
       if (run.current !== my) { await endVoiceSession(); return; }
       reserved.current = true;
-      setMaxSeconds(s.maxSeconds);
+      setMaxSeconds(s.maxSeconds); maxRef.current = s.maxSeconds; setWarnAfter(s.warnAfterSeconds ?? 1500); setCanExtend(s.canExtend === true);
       const { Conversation } = await import("@elevenlabs/client");
       const conv = await Conversation.startSession({
         signedUrl: s.signedUrl,
@@ -70,7 +74,7 @@ export function useHermesVoice() {
       timer.current = window.setInterval(() => {
         const sec = Math.floor((Date.now() - t0) / 1000);
         setSeconds(sec);
-        if (sec >= s.maxSeconds) void end("idle");
+        if (sec >= maxRef.current) void end("idle");
       }, 1000);
       // Heartbeat: keeps the server slot alive. If the server says the session is over, or nothing got through for 45 s
       // (internet lost), hang up here too, so we never keep talking on a session the server already released.
@@ -88,6 +92,15 @@ export function useHermesVoice() {
     }
   }, [end]);
 
+  /** Explicit user action only (a button press). The server enforces the rules; on success the local deadline moves too. */
+  const extend = useCallback(async () => {
+    if (!active.current || !canExtend || extending) return;
+    setExtending(true);
+    try { const total = await extendVoiceSession(); maxRef.current = total; setMaxSeconds(total); setCanExtend(false); setError(null); }
+    catch (e) { setError(e instanceof ApiError ? e.message : "לא ניתן להאריך את השיחה."); setCanExtend(false); }
+    finally { setExtending(false); }
+  }, [canExtend, extending]);
+
   const toggleMute = useCallback(() => {
     const c = live.current; if (!c) return;
     setMuted((m) => { c.setMicMuted(!m); return !m; });
@@ -99,5 +112,6 @@ export function useHermesVoice() {
     return () => { window.removeEventListener("pagehide", leave); leave(); };
   }, [end]);
 
-  return { status, mode, seconds, maxSeconds, muted, error, start, end: () => end("idle"), toggleMute };
+  const warn = status === "connected" && maxSeconds > warnAfter && seconds >= warnAfter;
+  return { status, mode, seconds, maxSeconds, muted, error, start, end: () => end("idle"), toggleMute, warn, canExtend, extending, extend };
 }

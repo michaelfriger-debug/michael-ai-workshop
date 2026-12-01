@@ -1006,7 +1006,7 @@ export async function generatePodcastScript(prompt: string, model: string, topic
 
 // ---------- Hermes voice talk (ElevenLabs agent) ----------
 // The server holds the API key and issues a short-lived signed URL; the browser never sees a key or an agent id.
-export interface VoiceSession { signedUrl: string; maxSeconds: number; remainingToday: number }
+export interface VoiceSession { signedUrl: string; maxSeconds: number; remainingToday: number; warnAfterSeconds: number; canExtend: boolean }
 const VOICE_ERRORS: Record<string, string> = {
   busy: "שיחה כבר פעילה. סיים אותה ונסה שוב.",
   cooldown: "המתן כמה שניות ונסה שוב.",
@@ -1017,6 +1017,14 @@ const VOICE_ERRORS: Record<string, string> = {
   origin: "הבקשה נדחתה. פתח את האתר מהכתובת הרגילה.",
   upstream: "אין חיבור לשירות הקול. נסה שוב בעוד רגע.",
   state: "שגיאת שרת. נסה שוב בעוד רגע.",
+  daily_minutes: "נגמרה מכסת הדקות להיום.",
+  monthly_minutes: "נגמרה מכסת הדקות לחודש.",
+  extend_disabled: "הארכת שיחה אינה מופעלת.",
+  already_extended: "השיחה כבר הוארכה פעם אחת.",
+  no_budget: "אין מספיק דקות במכסה להארכה.",
+  agent_limit: "זו כבר המשך המקסימלי של השיחה.",
+  no_session: "אין שיחה פעילה להארכה.",
+  confirm: "נדרש אישור מפורש להארכה.",
 };
 export async function startVoiceSession(): Promise<VoiceSession> {
   if (isMockMode()) throw new ApiError("השיחה הקולית זמינה רק באתר האמיתי.", 0);
@@ -1025,7 +1033,7 @@ export async function startVoiceSession(): Promise<VoiceSession> {
   let body: { error?: string } & Partial<VoiceSession> = {};
   try { body = await res.json(); } catch { /* keep empty */ }
   if (!res.ok || typeof body.signedUrl !== "string" || !body.signedUrl) throw new ApiError(VOICE_ERRORS[body.error ?? ""] ?? hebrewError(res.status), res.status);
-  return { signedUrl: body.signedUrl, maxSeconds: body.maxSeconds ?? 600, remainingToday: body.remainingToday ?? 0 };
+  return { signedUrl: body.signedUrl, maxSeconds: body.maxSeconds ?? 180, remainingToday: body.remainingToday ?? 0, warnAfterSeconds: body.warnAfterSeconds ?? 1500, canExtend: body.canExtend === true };
 }
 /** Releases the server-side slot. Never throws; safe to call more than once. */
 export async function endVoiceSession(): Promise<void> {
@@ -1043,4 +1051,14 @@ export async function pingVoiceSession(): Promise<boolean | null> {
   } catch {
     return null;
   }
+}
+/** One explicit extension (the user pressed the button). The server decides if it is allowed; returns the new total length in seconds. */
+export async function extendVoiceSession(): Promise<number> {
+  if (isMockMode()) throw new ApiError("השיחה הקולית זמינה רק באתר האמיתי.", 0);
+  let res: Response;
+  try { res = await fetch("/api/voice/extend", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: true }), signal: AbortSignal.timeout(10_000) }); } catch { throw new ApiError(hebrewError(undefined)); }
+  let body: { error?: string; maxSeconds?: number } = {};
+  try { body = await res.json(); } catch { /* keep empty */ }
+  if (!res.ok || typeof body.maxSeconds !== "number") throw new ApiError(VOICE_ERRORS[body.error ?? ""] ?? hebrewError(res.status), res.status);
+  return body.maxSeconds;
 }

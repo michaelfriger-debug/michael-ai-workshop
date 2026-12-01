@@ -32,6 +32,12 @@ export function HermesVoiceTalk() {
             <div className="text-3xl tabular-nums" dir="ltr">{mmss(v.seconds)}</div>
             <div className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden><div className="h-full bg-primary transition-all" style={{ width: `${Math.min(100, (v.seconds / v.maxSeconds) * 100)}%` }} /></div>
             <div className="text-sm text-muted-foreground">{v.status === "connected" ? (v.muted ? "המיקרופון מושתק" : "המיקרופון פעיל") : v.status === "connecting" ? "מבקש גישה למיקרופון…" : ""}</div>
+            {v.warn && (
+              <div role="alert" className="rounded-lg border border-border bg-muted p-3 text-sm">
+                נותרו {Math.max(0, Math.ceil((v.maxSeconds - v.seconds) / 60))} דקות לשיחה.
+                {v.canExtend && <button type="button" disabled={v.extending} onClick={() => void v.extend()} className="mt-2 block min-h-11 w-full rounded-md border border-border font-medium hover:bg-accent disabled:opacity-60">{v.extending ? "מאריך…" : "הארך עד 60 דקות (אישור ידני)"}</button>}
+              </div>
+            )}
             {v.error && <p role="alert" className="text-sm text-destructive">{v.error}</p>}
           </div>
           <div className="mt-5 flex gap-3">
