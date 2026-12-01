@@ -3,7 +3,7 @@ import { Menu } from "lucide-react";
 import { useDrawer } from "./AppShell";
 import { ThemeToggle } from "./ThemeToggle";
 
-export function PageHeader({ title, children, actions }: { title: ReactNode; children?: ReactNode; actions?: ReactNode }) {
+export function PageHeader({ title, children, actions, themeOnMobile = true }: { title: ReactNode; children?: ReactNode; actions?: ReactNode; themeOnMobile?: boolean }) {
   const { open } = useDrawer();
   return (
     <header className="flex min-h-16 shrink-0 items-center gap-2 border-b border-border px-2 md:px-5">
@@ -13,7 +13,7 @@ export function PageHeader({ title, children, actions }: { title: ReactNode; chi
       <div className="flex min-w-0 flex-1 items-center gap-2 font-bold md:text-lg">{title}</div>
       {children}
       {actions}
-      <ThemeToggle />
+      <div className={themeOnMobile ? "contents" : "max-md:hidden"}><ThemeToggle /></div>
     </header>
   );
 }

@@ -1,6 +1,5 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
-import { Bot, Feather, Plus } from "lucide-react";
-import { HermesLists } from "@/components/app/HermesLists";
+import { Bot, Feather, SquarePen } from "lucide-react";
 import { HermesDailyLife } from "@/components/app/HermesDailyLife";
 import { ChatView } from "@/components/app/ChatView";
 import { StatusDot, statusLabel } from "@/components/app/StatusDot";
@@ -32,6 +31,11 @@ export const Route = createFileRoute("/agent/$agentId")({
 });
 
 const noMessages: never[] = [];
+const hermesSuggestions = ["מה נשאר לי פתוח להיום?", "תזכיר לי מחר ב-9 ל…", "סכם לי את היום"];
+function greetingNow(): string {
+  const h = new Date().getHours();
+  return h >= 5 && h < 12 ? "בוקר טוב, מיכאל" : h >= 12 && h < 17 ? "צהריים טובים, מיכאל" : h >= 17 && h < 22 ? "ערב טוב, מיכאל" : "לילה טוב, מיכאל";
+}
 
 function AgentChat() {
   const { agent } = Route.useLoaderData();
@@ -51,9 +55,8 @@ function AgentChat() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-    {agent.id === "hermes" && available && <HermesDailyLife />}
-    {agent.id === "hermes" && available && <HermesLists />}
-    <div className="min-h-0 flex-1">
+    {/* flex column: the messages fill the screen and the text box stays at the bottom */}
+    <div className="flex min-h-0 flex-1 flex-col">
     <ChatView
       key={`${agent.id}:${session.n}`}
       initialMessages={messages}
@@ -62,17 +65,21 @@ function AgentChat() {
       localChatId={session.chatId}
       onLocalChatCreated={(id) => setAgentLastChat(agent.id, id)}
       headerActions={available ? (
-        <button type="button" onClick={newChat} aria-label="שיחה חדשה" title="שיחה חדשה" className="flex min-h-11 items-center gap-1 rounded-lg border border-border px-3 text-sm hover:bg-accent">
-          <Plus className="size-4" /><span className="hidden sm:inline">שיחה חדשה</span>
+        <button type="button" onClick={newChat} aria-label="שיחה חדשה" title="שיחה חדשה" className="grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent">
+          <SquarePen className="size-5" />
         </button>
       ) : null}
+      compactHeader
+      topSlot={agent.id === "hermes" && available ? <HermesDailyLife /> : undefined}
+      greeting={available && agent.id === "hermes" ? greetingNow() : undefined}
+      suggestions={available && agent.id === "hermes" ? hermesSuggestions : undefined}
       empty={available ? undefined : <p role="alert" className="py-20 text-center text-muted-foreground">{agent.name} אינו זמין כרגע</p>}
-      placeholder={`כתוב הודעה ל־${agent.short}...`}
+      placeholder={`כתוב ל־${agent.short}…`}
       title={
         <>
           <Icon className="hidden size-5 md:block" />
           <StatusDot status={agent.status} className="md:hidden" />
-          <span className="truncate">{agent.name}</span>
+          <span className="truncate max-md:sr-only">{agent.name}</span>
           <span className="hidden rounded-full bg-success/15 px-2.5 py-0.5 text-xs font-normal text-success md:inline">{statusLabel[agent.status]}</span>
         </>
       }

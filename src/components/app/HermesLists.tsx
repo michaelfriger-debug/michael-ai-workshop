@@ -12,7 +12,7 @@ export function HermesLists() {
   const left = (n: number) => (n ? ` (${n})` : "");
 
   return (
-    <section aria-label="רשימות ומשימות" className="border-b border-border bg-card/60 px-3 py-2">
+    <section aria-label="רשימות ומשימות" className="px-3 py-2">
       <div className="flex items-center gap-1 overflow-x-auto">
         {lists.map((l) => (
           <button key={l.id} type="button" onClick={() => { setActiveId(l.id); setOpen(true); }}

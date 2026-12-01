@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
-import { AlertCircle, ArrowUp, Camera, Check, ChevronDown, Copy, FileText, Globe, Image as ImageIcon, Mic, MonitorPlay, Languages, Paperclip, Pencil, RefreshCw, Square, Star, Volume2, VolumeX, X, Zap } from "lucide-react";
+import { AlertCircle, ArrowUp, Camera, Plus, Check, ChevronDown, Copy, FileText, Globe, Image as ImageIcon, Mic, MonitorPlay, Languages, Paperclip, Pencil, RefreshCw, Square, Star, Volume2, VolumeX, X, Zap } from "lucide-react";
 import { CameraSheet } from "@/components/app/CameraSheet";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { Attachment, Message } from "@/mocks/data";
 import { toast } from "sonner";
 import { useNavigate } from "@tanstack/react-router";
@@ -547,7 +548,11 @@ function Bubble({ m, onRetry, onEdit, openClaw = false }: { m: CostedMessage; on
   );
 }
 
-export function ChatView({ title, initialMessages = [], initialModel, useStoredModel, placeholder = "כתוב הודעה...", empty, workspaceId, chatId, localChatId, onLocalChatCreated, headerActions, notificationDraft }: {
+export function ChatView({ title, initialMessages = [], initialModel, useStoredModel, placeholder = "כתוב הודעה...", empty, workspaceId, chatId, localChatId, onLocalChatCreated, headerActions, notificationDraft, topSlot, greeting, suggestions, compactHeader }: {
+  topSlot?: ReactNode | undefined; // shown between the header and the messages (e.g. Hermes shortcut chips)
+  greeting?: ReactNode | undefined; // empty chat: centered greeting
+  suggestions?: string[] | undefined; // empty chat: tap fills the text box (never sends)
+  compactHeader?: boolean | undefined; // phone: hide the theme toggle in the chat header (it stays in settings)
   title: ReactNode; initialMessages?: Message[]; initialModel: string; useStoredModel?: boolean; placeholder?: string; empty?: ReactNode;
   workspaceId?: string | undefined; chatId?: string | undefined;
   /** Regular chat id in localStorage "michael-ai-chats-v2". Omit to create a new chat on first send. */
@@ -1003,7 +1008,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   return (
     <>
       {camera && <CameraSheet onClose={() => setCamera(false)} onCapture={(f, p) => { void onCapture(f, p); }} />}
-      <PageHeader title={<span className="block max-w-[38vw] truncate sm:max-w-md" title={typeof (liveTitle ?? title) === "string" ? String(liveTitle ?? title) : undefined}>{liveTitle ?? title}</span>}>
+      <PageHeader themeOnMobile={!compactHeader} title={<span className="block max-w-[38vw] truncate sm:max-w-md" title={typeof (liveTitle ?? title) === "string" ? String(liveTitle ?? title) : undefined}>{liveTitle ?? title}</span>}>
         <div className="flex items-center gap-1">
           {liveAgent && <Button variant="ghost" size="icon" className="size-11 shrink-0" aria-label="פתח חלונית השתלטות" title="השתלטות על הדפדפן" onClick={() => takeover.open(liveAgent, () => { taRef.current?.focus(); })}><MonitorPlay /></Button>}
           <ModelSelector value={model} onChange={setModel} openClawOnly={initialModel.startsWith("openclaw:")} />
@@ -1013,6 +1018,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
           )}
         </div>
       </PageHeader>
+      {topSlot}
       <div {...dropProps} className={cn("relative flex-1 overflow-y-auto overflow-x-hidden", dragging && "ring-2 ring-inset ring-primary")}>
         {dragging && (
           <div className="pointer-events-none sticky top-0 z-10 flex h-0 justify-center">
@@ -1020,7 +1026,17 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
           </div>
         )}
         <div className="mx-auto flex max-w-3xl flex-col gap-5 px-3 py-6 md:px-6">
-          {messages.length === 0 && empty}
+          {messages.length === 0 && (empty ?? ((greeting || suggestions?.length) ? (
+            <div className="flex min-h-[45dvh] flex-col items-center justify-center gap-3 px-2">
+              {greeting && <p className="text-center text-xl font-medium">{greeting}</p>}
+              {suggestions?.length ? <div className="flex w-full max-w-md flex-col gap-2">
+                {suggestions.map((sg) => (
+                  <button key={sg} type="button" onClick={() => { setText(sg); taRef.current?.focus(); }}
+                    className="min-h-11 rounded-xl border border-border px-4 py-2.5 text-start text-sm text-muted-foreground hover:bg-accent">{sg}</button>
+                ))}
+              </div> : null}
+            </div>
+          ) : null))}
           {messages.map((m, i) => editIdx === i ? (
             <InlineEdit
               key={i}
@@ -1066,7 +1082,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
               ))}
             </div>
           )}
-          <div className="relative flex flex-col rounded-2xl border border-input bg-background p-1.5">
+          <div className="relative flex flex-col rounded-[22px] border border-input bg-background p-1.5">
             {slashList.length > 0 && (
               <ul role="listbox" aria-label="תבניות פרומפט" className="absolute bottom-full right-0 z-20 mb-2 max-h-64 w-72 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
                 {slashList.map((p, i) => (
@@ -1112,61 +1128,42 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
               aria-label="הודעה"
               className="max-h-48 min-h-11 w-full resize-none bg-transparent px-3 py-2.5 text-base outline-none field-sizing-content"
             />
-            {/* Tools row under the text */}
+            {/* Tools row: one + menu for attachments and modes, then mic, voice call / send */}
             <div className="flex items-center gap-1">
-              {isLocal && (
-                <button aria-label="מצלמה" title="צלם (ושאל)" disabled={uploading || thinking} onClick={() => setCamera(true)}
-                  className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent disabled:opacity-50"><Camera className="size-5" /></button>
-              )}
-              <button aria-label="צרף קובץ" disabled={uploading || thinking} onClick={() => fileRef.current?.click()} className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent disabled:opacity-50"><Paperclip className="size-5" /></button>
-              {!text.trim() && (
-                <button aria-label="תבניות פרומפט" title="תבניות פרומפט (או הקלד / בתיבה)" onClick={() => { setText("/"); taRef.current?.focus(); }}
-                  className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent"><Zap className="size-5" /></button>
-              )}
-              {isLocal && (
-                <button
-                  onClick={toggleImageMode}
-                  aria-pressed={imageModel}
-                  aria-label={imageModel ? "חזרה לצ'אט רגיל" : "צור תמונה"}
-                  title={imageModel ? "מצב תמונה פעיל — לחץ לחזרה לצ'אט" : "צור תמונה"}
-                  className={cn(
-                    "flex h-11 shrink-0 items-center gap-1 rounded-xl px-2.5 text-sm font-medium",
-                    imageModel
-                      ? "bg-fuchsia-600 text-white hover:bg-fuchsia-700"
-                      : "bg-fuchsia-50 text-fuchsia-700 hover:bg-fuchsia-100 dark:bg-fuchsia-950 dark:text-fuchsia-300",
-                  )}
-                >
-                  <ImageIcon className="size-5" />
-                  <span className="max-sm:hidden">תמונה</span>
-                </button>
-              )}
-              {agentCapable && !imageModel && (
-                <button
-                  aria-label={agentMode ? "כבה מצב סוכן" : "הפעל מצב סוכן (דפדפן וכלים)"}
-                  title={agentMode ? "מצב סוכן פעיל — דרך OpenClaw, עם דפדפן" : "הפעל מצב סוכן: המודל יוכל לגלוש בדפדפן ולהשתמש בכלים"}
-                  aria-pressed={agentMode}
-                  onClick={toggleAgentMode}
-                  className={cn("grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent", agentMode && "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300")}
-                >
-                  <Globe className="size-5" />
-                </button>
-              )}
+              <DropdownMenu dir="rtl">
+                <DropdownMenuTrigger asChild>
+                  <button type="button" aria-label="עוד פעולות" title="צירוף, מצלמה, תמונה ופעולות"
+                    className="grid size-11 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent"><Plus className="size-5" /></button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent side="top" align="start" className="min-w-52">
+                  {isLocal && <DropdownMenuItem className="min-h-11 gap-3" disabled={uploading || thinking} onSelect={() => setCamera(true)}><Camera className="size-5" />מצלמה</DropdownMenuItem>}
+                  <DropdownMenuItem className="min-h-11 gap-3" disabled={uploading || thinking} onSelect={() => fileRef.current?.click()}><Paperclip className="size-5" />צרף קובץ או תמונה</DropdownMenuItem>
+                  <DropdownMenuItem className="min-h-11 gap-3" onSelect={() => { setText("/"); setTimeout(() => taRef.current?.focus(), 0); }}><Zap className="size-5" />תבניות פרומפט</DropdownMenuItem>
+                  {(isLocal || (agentCapable && !imageModel)) && <DropdownMenuSeparator />}
+                  {isLocal && <DropdownMenuItem className="min-h-11 gap-3" onSelect={toggleImageMode}><ImageIcon className="size-5" />{imageModel ? "חזרה לצ'אט רגיל" : "צור תמונה"}</DropdownMenuItem>}
+                  {agentCapable && !imageModel && <DropdownMenuItem className="min-h-11 gap-3" onSelect={toggleAgentMode}><Globe className="size-5" />{agentMode ? "כבה מצב סוכן" : "מצב סוכן (דפדפן וכלים)"}</DropdownMenuItem>}
+                </DropdownMenuContent>
+              </DropdownMenu>
+              {imageModel && <button type="button" onClick={toggleImageMode} aria-label="כבה מצב תמונה" className="flex h-9 shrink-0 items-center gap-1 rounded-full bg-accent px-3 text-xs font-medium"><ImageIcon className="size-4" />מצב תמונה<X className="size-3.5" /></button>}
+              {agentCapable && agentMode && !imageModel && <button type="button" onClick={toggleAgentMode} aria-label="כבה מצב סוכן" className="flex h-9 shrink-0 items-center gap-1 rounded-full bg-accent px-3 text-xs font-medium"><Globe className="size-4" />מצב סוכן<X className="size-3.5" /></button>}
+              <div className="flex-1" />
               <button
                 aria-label={listening ? "עצור הקלטה" : "הקלטה קולית"}
                 title={listening ? "מקליט… לחץ לעצירה" : "דבר בעברית — הטקסט יופיע בשדה"}
                 aria-pressed={listening}
                 onClick={toggleMic}
-                className={cn("grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-accent", listening && "animate-pulse bg-red-100 text-red-600 dark:bg-red-950 dark:text-red-400")}
+                className={cn("grid size-11 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent", listening && "animate-pulse bg-red-100 text-red-600 dark:bg-red-950 dark:text-red-400")}
               >
                 <Mic className="size-5" />
               </button>
-              <VoiceCallButton onToggle={toggleVoiceMode} phase={!voiceMode ? "off" : thinking ? "thinking" : voiceSpeaking ? "speaking" : listening ? "listening" : "ready"} />
-              <div className="flex-1" />
-              {thinking ? (
-                <button aria-label="עצור" onClick={stop} className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground"><Square className="size-4" /></button>
-              ) : (
-                <button aria-label="שלח" onClick={send} className="grid size-11 shrink-0 place-items-center rounded-xl bg-send text-send-foreground disabled:opacity-50" disabled={(!text.trim() && !pending.length) || uploading}><ArrowUp className="size-5" /></button>
+              {(voiceMode || (!thinking && !text.trim() && !pending.length)) && (
+                <VoiceCallButton onToggle={toggleVoiceMode} phase={!voiceMode ? "off" : thinking ? "thinking" : voiceSpeaking ? "speaking" : listening ? "listening" : "ready"} />
               )}
+              {thinking ? (
+                <button aria-label="עצור" onClick={stop} className="grid size-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"><Square className="size-4" /></button>
+              ) : (text.trim() || pending.length) ? (
+                <button aria-label="שלח" onClick={send} className="grid size-11 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground disabled:opacity-50" disabled={uploading}><ArrowUp className="size-5" /></button>
+              ) : null}
             </div>
           </div>
           <p className="mt-2 text-center text-xs text-muted-foreground">
