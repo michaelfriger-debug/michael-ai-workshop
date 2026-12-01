@@ -1,12 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { estimatePrice, readStudio, resolutionsFor, errorMessage } from "@/lib/animate";
-const m = { id: "a", name: "A", durations: [5, 10], resolutions: ["720p", "1080p", "4K"], aspect_ratios: ["16:9"], price_per_second_usd: { "1080p": 0.15 }, image_fee_usd: 0.1 };
+import { isAnimateMockHost } from "@/lib/animateApi";
+import { mockAnimateCatalog } from "@/mocks/animate";
+const veo = mockAnimateCatalog.studio.image_to_video.models[0]!;
 describe("animate", () => {
-  it("price = duration × per-second + image fee, 2 decimals", () => expect(estimatePrice(m, 10, "1080p")).toBe(1.6));
-  it("only 1080p/4K offered", () => expect(resolutionsFor(m)).toEqual(["1080p", "4K"]));
+  it("8s 1080p = $1.60", () => expect(estimatePrice(veo, 8, "1080p")).toBe(1.6));
+  it("8s 4K = $3.20", () => expect(estimatePrice(veo, 8, "4K")).toBe(3.2));
+  it("4s 1080p = $0.80", () => expect(estimatePrice(veo, 4, "1080p")).toBe(0.8));
+  it("durations come only from the catalog, no 10s", () => expect(veo.durations).toEqual([4, 6, 8]));
+  it("720p never offered", () => expect(resolutionsFor(veo)).toEqual(["1080p", "4K"]));
+  it("enabled:false catalog still loads with default model", () => expect(readStudio(mockAnimateCatalog)?.model.id).toBe("google/veo-3.1"));
   it("missing block or unknown default model → unavailable", () => {
     expect(readStudio({})).toBeNull();
-    expect(readStudio({ studio: { image_to_video: { enabled: true, max_image_bytes: 1, defaults: { model: "x" }, models: [m] } } })).toBeNull();
+    expect(readStudio({ studio: { image_to_video: { enabled: true, max_image_bytes: 1, defaults: { model: "x" }, models: [veo] } } })).toBeNull();
+  });
+  it("demo only on lovable.app / lovableproject.com", () => {
+    expect(isAnimateMockHost("id-preview--x.lovable.app")).toBe(true);
+    expect(isAnimateMockHost("abc.lovableproject.com")).toBe(true);
+    expect(isAnimateMockHost("michael1986.com")).toBe(false);
+    expect(isAnimateMockHost("lovable.michael1986.com")).toBe(false);
+    expect(isAnimateMockHost("localhost")).toBe(false);
   });
   it("401 → reconnect", () => expect(errorMessage(undefined, 401)).toBe("צריך להתחבר מחדש"));
 });

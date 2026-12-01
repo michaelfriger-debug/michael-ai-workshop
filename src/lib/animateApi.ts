@@ -1,6 +1,14 @@
 // Backend calls for /animate (image → video). Relative /api URLs with cookies; mock mode uses src/mocks/animate.
-import { isMockMode } from "@/lib/api";
-import { mockAnimateCatalog, MOCK_DEMO_VIDEO } from "@/mocks/animate";
+import { mockAnimateCatalog, MOCK_DEMO_VIDEO, MOCK_FULL_FLOW } from "@/mocks/animate";
+
+/** Demo data only on Lovable preview hosts; every other host (e.g. michael1986.com) always uses the real server, errors included. */
+export function isAnimateMockHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return h.endsWith("lovable.app") || h.endsWith("lovableproject.com");
+}
+export function isMockMode(): boolean {
+  return typeof window !== "undefined" && isAnimateMockHost(window.location.hostname);
+}
 
 export interface I2VJob {
   id: string; status: string; kind?: string; prompt?: string; progress?: number | null;
@@ -56,13 +64,15 @@ export async function quoteAnimate(b: QuoteBody, priceHint: number | null): Prom
     const id = "mock-" + b.idempotency_key.slice(0, 8);
     const j = mockJobs.get(id) ?? { id, status: "quoted", kind: "image_to_video", prompt: b.prompt, model: b.model, created_at: Date.now(),
       video: { duration_seconds: b.duration_seconds, resolution: b.resolution, aspect_ratio: b.aspect_ratio },
-      usage: { estimated_cost: priceHint ?? 0, cap: 5, actual_cost: null } };
+      usage: { estimated_cost: priceHint ?? 0, cap: mockAnimateCatalog.studio.image_to_video.cap_usd, actual_cost: null } };
     mockJobs.set(id, j); return { ...j };
   }
   return call("/api/videos", json(b));
 }
 export async function confirmAnimate(id: string, cost: number): Promise<I2VJob> {
-  if (isMockMode()) { const j = mockJobs.get(id)!; Object.assign(j, { status: "processing", progress: 0, t0: Date.now() }); return mockTick(j); }
+  if (isMockMode()) {
+    if (!MOCK_FULL_FLOW) throw new AnimateError("generation_disabled", 403, { error: "generation_disabled" });
+    const j = mockJobs.get(id)!; Object.assign(j, { status: "processing", progress: 0, t0: Date.now() }); return mockTick(j); }
   return call(`/api/videos/${encodeURIComponent(id)}/confirm`, json({ confirm_estimated_cost: cost }));
 }
 export async function cancelAnimate(id: string): Promise<void> {

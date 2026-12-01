@@ -13,7 +13,8 @@ export const ACCEPTED_TYPES = ["image/jpeg", "image/png"];
 
 export function readStudio(json: unknown): { studio: I2VStudio; model: I2VModel } | null {
   const s = (json as { studio?: { image_to_video?: I2VStudio } } | null)?.studio?.image_to_video;
-  if (!s || !s.enabled || !Array.isArray(s.models)) return null;
+  // enabled:false still shows the form; the server answers generation_disabled on confirm.
+  if (!s || !Array.isArray(s.models)) return null;
   const model = s.models.find((m) => m.id === s.defaults?.model);
   return model ? { studio: s, model } : null;
 }

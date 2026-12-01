@@ -7,7 +7,7 @@ import {
   isI2V, readStudio, resolutionsFor, usd, type I2VModel, type I2VStudio,
 } from "@/lib/animate";
 import {
-  AnimateError, cancelAnimate, confirmAnimate, getAnimateCatalog, getAnimateJob, listAnimateJobs, quoteAnimate,
+  AnimateError, cancelAnimate, confirmAnimate, getAnimateCatalog, getAnimateJob, isMockMode, listAnimateJobs, quoteAnimate,
   uploadAnimateImage, type I2VJob,
 } from "@/lib/animateApi";
 import { cn } from "@/lib/utils";
@@ -48,6 +48,8 @@ function AnimatePage() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const uploadRef = useRef<{ file: File; id: string } | null>(null);
   const keyRef = useRef<string>("");
+  const [demo, setDemo] = useState(false);
+  useEffect(() => { setDemo(isMockMode()); }, []);
 
   const loadCatalog = useCallback(async () => {
     try {
@@ -179,6 +181,7 @@ function AnimatePage() {
         <button aria-label="היסטוריה" onClick={() => setHistoryOpen(true)} className="grid size-11 place-items-center rounded-lg hover:bg-accent"><Clock className="size-5" /></button>
       } />
       <div className="min-h-0 flex-1 overflow-y-auto">
+        {demo && <div role="status" className="sticky top-0 z-10 bg-yellow-300 px-4 py-2 text-center text-sm font-bold text-yellow-950">מצב הדגמה – נתונים לא אמיתיים</div>}
         <div className="mx-auto w-full max-w-[480px] space-y-4 p-4">
           {screen === "create" && (catalog === undefined ? (
             <div className="grid place-items-center py-16"><Loader2 className="size-6 animate-spin" /></div>
