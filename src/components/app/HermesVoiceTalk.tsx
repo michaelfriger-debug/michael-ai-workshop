@@ -11,7 +11,7 @@ export function HermesVoiceTalk() {
   const [open, setOpen] = useState(false);
   const v = useHermesVoice();
   const busy = v.status === "connecting" || v.status === "connected";
-  const label = v.status === "connecting" ? "מתחבר…" : v.status === "connected" ? (v.mode === "speaking" ? "Hermes מדבר" : "מקשיב לך") : v.status === "error" ? "שגיאה" : "מוכן";
+  const label = v.status === "connecting" ? "מתחבר…" : v.status === "connected" ? (v.mode === "speaking" ? "Hermes מדבר" : "מקשיב לך") : v.off ? "השירות הקולי עדיין לא הופעל" : v.status === "error" ? "שגיאה" : "מוכן";
   const close = () => { void v.end(); setOpen(false); };
 
   return (
@@ -38,7 +38,7 @@ export function HermesVoiceTalk() {
                 {v.canExtend && <button type="button" disabled={v.extending} onClick={() => void v.extend()} className="mt-2 block min-h-11 w-full rounded-md border border-border font-medium hover:bg-accent disabled:opacity-60">{v.extending ? "מאריך…" : "הארך עד 60 דקות (אישור ידני)"}</button>}
               </div>
             )}
-            {v.error && <p role="alert" className="text-sm text-destructive">{v.error}</p>}
+            {v.error && !v.off && <p role="alert" className="text-sm text-destructive">{v.error}</p>}
           </div>
           <div className="mt-5 flex gap-3">
             {v.status === "connected" && (
@@ -50,7 +50,7 @@ export function HermesVoiceTalk() {
               <Btn variant="danger" onClick={close} className="flex-1"><PhoneOff className="size-5" /> סיים שיחה</Btn>
             ) : (
               <>
-                <Btn variant="primary" onClick={() => void v.start()} className="flex-1"><Mic className="size-5" /> {v.status === "error" ? "נסה שוב" : "התחל שיחה"}</Btn>
+                {!v.off && <Btn variant="primary" onClick={() => void v.start()} className="flex-1"><Mic className="size-5" /> {v.status === "error" ? "נסה שוב" : "התחל שיחה"}</Btn>}
                 <Btn onClick={close} className="flex-1">סגור</Btn>
               </>
             )}

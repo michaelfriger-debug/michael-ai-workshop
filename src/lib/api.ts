@@ -1007,11 +1007,13 @@ export async function generatePodcastScript(prompt: string, model: string, topic
 // ---------- Hermes voice talk (ElevenLabs agent) ----------
 // The server holds the API key and issues a short-lived signed URL; the browser never sees a key or an agent id.
 export interface VoiceSession { signedUrl: string; maxSeconds: number; remainingToday: number; warnAfterSeconds: number; canExtend: boolean }
+/** Shown when the server switch is off. Not an error: the UI shows it as a state and hides "try again". */
+export const VOICE_OFF_MESSAGE = "השירות הקולי עדיין לא הופעל.";
 const VOICE_ERRORS: Record<string, string> = {
   busy: "שיחה כבר פעילה. סיים אותה ונסה שוב.",
   cooldown: "המתן כמה שניות ונסה שוב.",
   daily_limit: "הגעת למגבלת השיחות להיום.",
-  disabled: "השיחה הקולית כבויה כרגע.",
+  disabled: VOICE_OFF_MESSAGE,
   no_key: "השיחה הקולית עדיין לא הוגדרה בשרת.",
   bad_key: "השיחה הקולית לא מורשית בשרת.",
   origin: "הבקשה נדחתה. פתח את האתר מהכתובת הרגילה.",

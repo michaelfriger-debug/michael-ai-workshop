@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# One-call voice trial for Hermes (3 minutes, no extension). Nothing is installed and nothing is restarted.
+#   bash trial_once.txt --check   read-only checks (key permission, limits, budget). Changes nothing. No call, no charge.
+#   bash trial_once.txt           the same checks, then asks to type START and turns voice ON for ONE call:
+#                                 a small watcher turns voice OFF the moment the first call starts (the running call continues,
+#                                 a second call is refused), or after 15 minutes if no call was started.
+#   bash trial_once.txt stop      turns voice OFF now (new calls are refused at once).
+#   bash trial_once.txt report    shows the switch, usage and the voice log lines of today.
+# The only file this script creates or deletes is data/voice-on (plus its own log data/voice-trial.log).
+set -euo pipefail
+MODE="${1:-start}"
+SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+APP="${MAI_APP:-/opt/michael-ai}"; DATA="${MAI_DATA_DIR:-$APP/data}"; URL="${MAI_URL:-http://172.17.0.1:3001}"
+KEYF="${MAI_KEY_FILE:-$APP/elevenlabs.key}"; TOKF="${MAI_API_WRITE_TOKEN_FILE:-$APP/api-write.token}"
+EL="${MAI_EL_API:-https://api.elevenlabs.io}"; AGENT=agent_2501m8shh0jeetftx3jgemhscsbw
+ON="$DATA/voice-on"; ST="$DATA/voice-usage.json"; LIM="$DATA/voice-limits.json"; LOG="$DATA/voice-trial.log"
+WINDOW="${MAI_WINDOW:-900}"; TTY="${MAI_TTY:-/dev/tty}"; SVC="${MAI_SVC:-michael-ai}"; JOURNALCTL="${JOURNALCTL:-journalctl}"
+say() { printf '%s\n' "$*"; }
+ok() { say "OK      $*"; }
+die() { say "STOP    $*"; say "RESULT: STOPPED. Nothing was changed."; exit 1; }
+# today's session count from the state file (0 when the file is missing or from another day)
+sessions() { node -e 'try{const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(s.day===process.argv[2]?(s.sessions|0):0)}catch{console.log(0)}' "$ST" "$(TZ=Asia/Jerusalem date +%F)"; }
+# GET status through the gateway check; the secret goes to curl on stdin, never on a command line
+status() { printf 'header = "X-MCP-Token: %s"\n' "$(tr -d '[:space:]' < "$TOKF")" | curl --noproxy '*' -s -m 10 -K - "$URL/api/voice/status" || true; }
+off_now() { rm -f "$ON"; }
+
+case "$MODE" in
+  stop) off_now; say "RESULT: voice is OFF (new calls are refused). A call that is already running ends by itself within 3 minutes, or press the end button."; exit 0 ;;
+  report)
+    [ -e "$ON" ] && say "switch: ON (voice-on exists)" || say "switch: OFF (no voice-on)"
+    say "status: $(status)"
+    say "state file: $(cat "$ST" 2>/dev/null || echo none)"
+    say "voice log lines of today:"; "$JOURNALCTL" -u "$SVC" --since today --no-pager -q 2>/dev/null | grep -F 'voice ' | tail -n 20 || say "(none)"
+    say "trial log:"; tail -n 10 "$LOG" 2>/dev/null || say "(none)"
+    exit 0 ;;
+  --watch)
+    BASE="${2:-0}"; trap 'off_now; echo "$(date -u +%FT%TZ) watcher stopped by a signal: voice OFF" >> "$LOG"; exit 0' TERM INT; trap '' HUP PIPE
+    END=$(( $(date +%s) + WINDOW ))
+    while [ "$(date +%s)" -lt "$END" ]; do
+      [ -e "$ON" ] || { echo "$(date -u +%FT%TZ) switch already off, watcher done" >> "$LOG"; exit 0; }
+      if [ "$(sessions)" -gt "$BASE" ]; then off_now; echo "$(date -u +%FT%TZ) first call started: voice OFF for new calls" >> "$LOG"; exit 0; fi
+      sleep 1
+    done
+    off_now; echo "$(date -u +%FT%TZ) no call within ${WINDOW}s: voice OFF" >> "$LOG"; exit 0 ;;
+  start|--check) ;;
+  *) die "unknown option $MODE (use --check, stop, report or nothing)" ;;
+esac
+
+[ "$(id -u)" = 0 ] || die "run as root"
+for c in curl node; do command -v "$c" >/dev/null || die "$c not found"; done
+say "== checks (read-only, no call, no charge)"
+grep -qF '// voice v2 route' "$APP/server.js" || die "voice v2 is not installed in $APP/server.js"
+ok "voice v2 routes are installed"
+[ ! -e "$LIM" ] || die "$LIM exists: the trial must run on the built-in 3-minute limit with no extension. Remove that file first"
+ok "no voice-limits.json: every call is capped at 180 seconds and extension is off"
+[ ! -e "$ON" ] || die "voice is already ON ($ON exists). Run: bash $SELF stop"
+ok "voice is OFF now"
+[ -s "$KEYF" ] || die "ElevenLabs key file $KEYF is missing or empty"
+KC="$(printf 'header = "xi-api-key: %s"\n' "$(tr -d '[:space:]' < "$KEYF")" | curl -s -m 15 -o /dev/null -w '%{http_code}' -K - "$EL/v1/convai/conversation/get-signed-url?agent_id=$AGENT" || true)"
+[ "$KC" = 200 ] || die "the ElevenLabs key was refused for the Hermes agent (HTTP $KC). 401/403 = the key has no Agents permission; a call would fail with 'bad_key'"
+ok "the key is accepted by ElevenLabs for the Hermes agent (a signed URL was issued and thrown away; that starts no call and costs nothing)"
+S="$(status)"
+node -e 'const s=JSON.parse(process.argv[1]);const u=s.usage;if(s.enabled!==false||s.active!==false||s.maxSeconds!==180||s.canExtend!==false||!(s.remainingToday>=1)||!(u.dayCapMin-u.todayMin>=3)||!(u.monthCapMin-u.monthMin>=3))process.exit(1)' "$S" 2>/dev/null || die "unexpected server status: $S"
+ok "server: off, no active call, 180 s per call, no extension, budget left (status: $S)"
+BASE="$(sessions)"
+if [ "$MODE" = --check ]; then say "RESULT: CHECK PASSED. Nothing was changed. Voice is OFF."; exit 0; fi
+
+say "== confirmation"
+say "   Voice will be ON for ONE call of up to 3 minutes. It turns OFF by itself when the first call starts, or after $((WINDOW / 60)) minutes."
+read -r -p "Type START to turn voice on now: " ANS < "$TTY" || ANS=""
+[ "$ANS" = START ] || die "not confirmed"
+echo "$(date -u +%FT%TZ) trial started (sessions today before: $BASE)" >> "$LOG"
+: > "$ON"
+setsid nohup bash "$SELF" --watch "$BASE" > /dev/null 2>&1 < /dev/null &
+sleep 1
+kill -0 $! 2>/dev/null || { off_now; say "STOP    the watcher did not start"; say "RESULT: STOPPED. Voice was turned OFF again."; exit 1; }
+say "RESULT: VOICE IS ON for one call. Open Hermes on the phone and press the talk button now."
+say "        Stop at any moment: bash $SELF stop"
+say "        After the call:     bash $SELF report"

@@ -134,4 +134,13 @@ describe("useHermesVoice", () => {
     await act(async () => { void result.current.start(); }); await flush();
     await act(async () => { await result.current.extend(); }); expect(api.extendVoiceSession).not.toHaveBeenCalled();
   });
+  it("service switched off (503): flagged as off, not a generic error; other failures are not flagged", async () => {
+    api.startVoiceSession.mockRejectedValueOnce(new ApiError("השירות הקולי עדיין לא הופעל.", 503));
+    const { result } = renderHook(() => useHermesVoice());
+    await act(async () => { void result.current.start(); }); await flush();
+    expect(result.current.off).toBe(true); expect(sdk.startSession).not.toHaveBeenCalled(); expect(api.endVoiceSession).not.toHaveBeenCalled();
+    api.startVoiceSession.mockRejectedValueOnce(new ApiError("השיחה הקולית לא מורשית בשרת.", 503));
+    await act(async () => { void result.current.start(); }); await flush();
+    expect(result.current.off).toBe(false); expect(result.current.status).toBe("error");
+  });
 });

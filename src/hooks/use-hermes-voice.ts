@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, endVoiceSession, extendVoiceSession, pingVoiceSession, startVoiceSession } from "@/lib/api";
+import { ApiError, VOICE_OFF_MESSAGE, endVoiceSession, extendVoiceSession, pingVoiceSession, startVoiceSession } from "@/lib/api";
 
 const PING_EVERY_MS = 15_000;
 const PING_LOST_MS = 45_000; // same grace as the server: no answer this long = the server has already freed the session
@@ -21,6 +21,7 @@ export function useHermesVoice() {
   const [warnAfter, setWarnAfter] = useState(1500);
   const [canExtend, setCanExtend] = useState(false);
   const [extending, setExtending] = useState(false);
+  const [off, setOff] = useState(false); // the server says the service is switched off: not an error, and retrying is pointless
   const maxRef = useRef(180);
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,7 +51,7 @@ export function useHermesVoice() {
     if (active.current) return;
     active.current = true;
     const my = ++run.current;
-    setStatus("connecting"); setError(null); setSeconds(0); setMuted(false); setMode("listening");
+    setStatus("connecting"); setOff(false); setError(null); setSeconds(0); setMuted(false); setMode("listening");
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new ApiError("הדפדפן לא תומך במיקרופון.");
       try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach((t) => t.stop()); }
@@ -88,7 +89,7 @@ export function useHermesVoice() {
         });
       }, PING_EVERY_MS);
     } catch (e) {
-      if (run.current === my) await end("error", e instanceof ApiError ? e.message : "לא ניתן להתחיל שיחה. נסה שוב.");
+      if (run.current === my) { setOff(e instanceof ApiError && e.message === VOICE_OFF_MESSAGE); await end("error", e instanceof ApiError ? e.message : "לא ניתן להתחיל שיחה. נסה שוב."); }
     }
   }, [end]);
 
@@ -113,5 +114,5 @@ export function useHermesVoice() {
   }, [end]);
 
   const warn = status === "connected" && maxSeconds > warnAfter && seconds >= warnAfter;
-  return { status, mode, seconds, maxSeconds, muted, error, start, end: () => end("idle"), toggleMute, warn, canExtend, extending, extend };
+  return { status, mode, seconds, maxSeconds, muted, error, start, end: () => end("idle"), toggleMute, warn, canExtend, extending, extend, off };
 }

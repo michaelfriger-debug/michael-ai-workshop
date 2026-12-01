@@ -14,7 +14,7 @@ describe("voice api", () => {
   });
   it("maps server errors to Hebrew messages", async () => {
     real();
-    for (const [st, code, txt] of [[409, "busy", "כבר פעילה"], [429, "daily_limit", "מגבלת"], [429, "cooldown", "המתן"], [503, "disabled", "כבויה"]] as const) {
+    for (const [st, code, txt] of [[409, "busy", "כבר פעילה"], [429, "daily_limit", "מגבלת"], [429, "cooldown", "המתן"], [503, "disabled", "עדיין לא הופעל"]] as const) {
       vi.stubGlobal("fetch", reply(st, { error: code }));
       const e = await startVoiceSession().catch((x) => x); expect(e).toBeInstanceOf(ApiError); expect((e as ApiError).message).toContain(txt); expect((e as ApiError).status).toBe(st);
     }
