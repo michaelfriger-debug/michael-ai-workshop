@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AnimateRouteImport } from './routes/animate'
 import { Route as BotsRouteImport } from './routes/bots'
 import { Route as ComputerRouteImport } from './routes/computer'
 import { Route as GroupsRouteImport } from './routes/groups'
@@ -31,6 +32,11 @@ import { Route as WWorkspaceIdAgentsAgentIdRouteImport } from './routes/w.$works
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AnimateRoute = AnimateRouteImport.update({
+  id: '/animate',
+  path: '/animate',
   getParentRoute: () => rootRouteImport,
 } as any)
 const BotsRoute = BotsRouteImport.update({
@@ -122,6 +128,7 @@ const WWorkspaceIdAgentsAgentIdRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/animate': typeof AnimateRoute
   '/bots': typeof BotsRoute
   '/computer': typeof ComputerRoute
   '/groups': typeof GroupsRoute
@@ -142,6 +149,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/animate': typeof AnimateRoute
   '/bots': typeof BotsRoute
   '/computer': typeof ComputerRoute
   '/groups': typeof GroupsRoute
@@ -163,6 +171,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/animate': typeof AnimateRoute
   '/bots': typeof BotsRoute
   '/computer': typeof ComputerRoute
   '/groups': typeof GroupsRoute
@@ -185,6 +194,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/animate'
     | '/bots'
     | '/computer'
     | '/groups'
@@ -205,6 +215,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/animate'
     | '/bots'
     | '/computer'
     | '/groups'
@@ -225,6 +236,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/animate'
     | '/bots'
     | '/computer'
     | '/groups'
@@ -246,6 +258,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AnimateRoute: typeof AnimateRoute
   BotsRoute: typeof BotsRoute
   ComputerRoute: typeof ComputerRoute
   GroupsRoute: typeof GroupsRoute
@@ -272,6 +285,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/animate': {
+      id: '/animate'
+      path: '/animate'
+      fullPath: '/animate'
+      preLoaderRoute: typeof AnimateRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/bots': {
@@ -398,6 +418,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AnimateRoute: AnimateRoute,
   BotsRoute: BotsRoute,
   ComputerRoute: ComputerRoute,
   GroupsRoute: GroupsRoute,
