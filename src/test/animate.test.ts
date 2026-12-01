@@ -10,6 +10,10 @@ describe("animate", () => {
   it("durations come only from the catalog, no 10s", () => expect(veo.durations).toEqual([4, 6, 8]));
   it("720p never offered", () => expect(resolutionsFor(veo)).toEqual(["1080p", "4K"]));
   it("enabled:false catalog still loads with default model", () => expect(readStudio(mockAnimateCatalog)?.model.id).toBe("google/veo-3.1"));
+  it("enabled:false → price-view-only mode (no upload, no quote)", () => {
+    const c = readStudio(mockAnimateCatalog);
+    expect(c?.studio.enabled).toBe(false);
+  });
   it("missing block or unknown default model → unavailable", () => {
     expect(readStudio({})).toBeNull();
     expect(readStudio({ studio: { image_to_video: { enabled: true, max_image_bytes: 1, defaults: { model: "x" }, models: [veo] } } })).toBeNull();

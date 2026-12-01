@@ -99,6 +99,8 @@ function AnimatePage() {
 
   const create = async () => {
     if (!catalog) return;
+    // Paid creation is off on the server: show the local estimate only, never upload or quote.
+    if (!catalog.studio.enabled) { setFormError(`מחיר משוער: ${price != null ? usd(price) : "לא ניתן לחישוב"}`); return; }
     if (!file) { setFormError("העלה תמונה קודם"); return; }
     if (!prompt.trim()) { setFormError("כתוב מה יקרה בסרטון"); return; }
     setFormError(null); setBusy(true);
@@ -188,6 +190,11 @@ function AnimatePage() {
           ) : (
             <>
               {catalog === null && <p className="rounded-lg border border-border bg-muted p-3 text-sm">השירות עדיין לא זמין</p>}
+              {catalog && !catalog.studio.enabled && (
+                <p role="status" className="rounded-lg border border-amber-400 bg-amber-100 p-3 text-sm font-medium text-amber-900 dark:border-amber-500/60 dark:bg-amber-900/40 dark:text-amber-100">
+                  יצירה בתשלום כבויה כרגע בשרת – אפשר לבחור הגדרות ולראות מחיר, אך לא ליצור
+                </p>
+              )}
               <label className="block cursor-pointer">
                 <input type="file" accept="image/jpeg,image/png" className="sr-only" aria-label="העלה תמונה" onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ""; }} />
                 {preview ? (
@@ -234,7 +241,8 @@ function AnimatePage() {
               {formError && <p role="alert" className="text-sm font-medium text-destructive">{formError}</p>}
               <button type="button" onClick={create} disabled={!catalog || busy}
                 className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-primary font-bold text-primary-foreground disabled:opacity-50">
-                {busy && <Loader2 className="size-4 animate-spin" />}צור סרטון{price != null && ` · כ-${usd(price)}`}
+                {busy && <Loader2 className="size-4 animate-spin" />}
+                {catalog && !catalog.studio.enabled ? "צפייה במחיר בלבד" : <>צור סרטון{price != null && ` · כ-${usd(price)}`}</>}
               </button>
               {catalog && <p className="text-center text-xs text-muted-foreground">{catalog.model.name} · ללא שמע · מחיר משוער, החיוב בפועל יוצג בסיום</p>}
             </>
