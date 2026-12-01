@@ -140,6 +140,12 @@ test('approved ceilings are fixed in code', () => {
   const L = V.LIMITS; assert.deepStrictEqual([L.dailySessions, L.maxBaseSessionSec, L.extendedMaxSec, L.warnAfterSec, L.dailySeconds, L.monthlySeconds, L.trialSessionSec], [5, 1800, 3600, 1500, 5400, 12000, 180]);
   assert.ok(L.monthlySeconds / 60 < L.includedMonthlyMin);
 });
+test('real timestamps (epoch ms, beyond 32 bits) survive a state round trip - the v1 Date.now() bug', async () => {
+  const { d, st } = mk(LONG); d.now = Date.now(); await V.createSession(d);
+  assert.ok(st.v.activeUntil > 2 ** 32 && st.v.startAt > 2 ** 32, 'stored as full numbers');
+  assert.strictEqual(V.status(d).body.active, true); adv(d, 15000); assert.strictEqual(V.ping(d).body.active, true);
+  assert.strictEqual((await V.createSession(d)).body.error, 'busy');
+});
 test('server.js wiring (when present): v2 blocks once, all 5 routes, limits file read, off unless switch file, no key in the route block', () => {
   const p = path.join(__dirname, '..', 'server.js'); if (!fs.existsSync(p)) return;
   const s = fs.readFileSync(p, 'utf8'), count = (x) => s.split(x).length - 1;

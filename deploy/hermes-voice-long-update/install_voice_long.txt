@@ -33,7 +33,7 @@ MARK1='// voice v1 route'; MARK2='// voice v2 route'; V1SHA=f72d0cfb7a302a3a0513
 # staged files (sha256)
 declare -A WANT=(
   [voice-session.js]=91df4f56f43b7341e53f17d677b981c35a50a666ae2c336dbc17f5363764f45f
-  [voiceSession.test.js]=755e6ae16b9f904b511be1bc60a3682c5bbe9abfec138927b0c29bcb3558922d
+  [voiceSession.test.js]=08ca3aa8396e60e7faac0a047d1f20c13588f35bc7def04cffbca4a6e83c4361
   [patch_server_v2.js]=f55d286a171db48251f252472f0f08b1f95f34e776dcee5f4c8df86ed6c4b221
 )
 
