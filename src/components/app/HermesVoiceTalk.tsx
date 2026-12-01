@@ -1,0 +1,56 @@
+import { useState } from "react";
+import { Mic, MicOff, PhoneOff } from "lucide-react";
+import { Btn } from "@/components/app/ui";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { useHermesVoice } from "@/hooks/use-hermes-voice";
+
+const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+
+/** "דבר עם Hermes": real-time voice conversation in a bottom sheet (mobile first). */
+export function HermesVoiceTalk() {
+  const [open, setOpen] = useState(false);
+  const v = useHermesVoice();
+  const busy = v.status === "connecting" || v.status === "connected";
+  const label = v.status === "connecting" ? "מתחבר…" : v.status === "connected" ? (v.mode === "speaking" ? "Hermes מדבר" : "מקשיב לך") : v.status === "error" ? "שגיאה" : "מוכן";
+  const close = () => { void v.end(); setOpen(false); };
+
+  return (
+    <>
+      <div className="px-3 pb-1 pt-2">
+        <button type="button" onClick={() => { setOpen(true); void v.start(); }} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-border px-4 text-sm font-medium hover:bg-accent">
+          <Mic className="size-4" aria-hidden /> דבר עם Hermes
+        </button>
+      </div>
+      <Sheet open={open} onOpenChange={(o) => { if (!o) close(); }}>
+        <SheetContent side="bottom" dir="rtl" className="rounded-t-2xl px-4 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+          <SheetHeader className="pr-10 text-start">
+            <SheetTitle>שיחה קולית עם Hermes</SheetTitle>
+            <SheetDescription>בינה מלאכותית. מקסימום {Math.round(v.maxSeconds / 60)} דקות בשיחה.</SheetDescription>
+          </SheetHeader>
+          <div className="mt-5 space-y-4 text-center" role="status" aria-live="polite">
+            <div className="text-lg font-semibold">{label}</div>
+            <div className="text-3xl tabular-nums" dir="ltr">{mmss(v.seconds)}</div>
+            <div className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden><div className="h-full bg-primary transition-all" style={{ width: `${Math.min(100, (v.seconds / v.maxSeconds) * 100)}%` }} /></div>
+            <div className="text-sm text-muted-foreground">{v.status === "connected" ? (v.muted ? "המיקרופון מושתק" : "המיקרופון פעיל") : v.status === "connecting" ? "מבקש גישה למיקרופון…" : ""}</div>
+            {v.error && <p role="alert" className="text-sm text-destructive">{v.error}</p>}
+          </div>
+          <div className="mt-5 flex gap-3">
+            {v.status === "connected" && (
+              <Btn onClick={v.toggleMute} aria-label={v.muted ? "בטל השתקה" : "השתק מיקרופון"} className="flex-1">
+                {v.muted ? <MicOff className="size-5" /> : <Mic className="size-5" />} {v.muted ? "בטל השתקה" : "השתק"}
+              </Btn>
+            )}
+            {busy ? (
+              <Btn variant="danger" onClick={close} className="flex-1"><PhoneOff className="size-5" /> סיים שיחה</Btn>
+            ) : (
+              <>
+                <Btn variant="primary" onClick={() => void v.start()} className="flex-1"><Mic className="size-5" /> {v.status === "error" ? "נסה שוב" : "התחל שיחה"}</Btn>
+                <Btn onClick={close} className="flex-1">סגור</Btn>
+              </>
+            )}
+          </div>
+        </SheetContent>
+      </Sheet>
+    </>
+  );
+}

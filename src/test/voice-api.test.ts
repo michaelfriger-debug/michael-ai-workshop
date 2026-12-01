@@ -1,0 +1,31 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError, endVoiceSession, startVoiceSession } from "@/lib/api";
+
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+const real = () => { vi.stubEnv("VITE_USE_MOCKS", "false"); vi.stubGlobal("location", { hostname: "michael1986.com" }); };
+const reply = (status: number, body: unknown) => vi.fn(async () => new Response(JSON.stringify(body), { status }));
+
+describe("voice api", () => {
+  it("POSTs to /api/voice/session with no body, headers or secrets", async () => {
+    real(); const f = reply(200, { signedUrl: "wss://a", maxSeconds: 600, remainingToday: 3 }); vi.stubGlobal("fetch", f);
+    expect(await startVoiceSession()).toEqual({ signedUrl: "wss://a", maxSeconds: 600, remainingToday: 3 });
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/voice/session"); expect(init.method).toBe("POST"); expect(init.body).toBeUndefined(); expect(init.headers).toBeUndefined();
+  });
+  it("maps server errors to Hebrew messages", async () => {
+    real();
+    for (const [st, code, txt] of [[409, "busy", "כבר פעילה"], [429, "daily_limit", "מגבלת"], [429, "cooldown", "המתן"], [503, "disabled", "כבויה"]] as const) {
+      vi.stubGlobal("fetch", reply(st, { error: code }));
+      const e = await startVoiceSession().catch((x) => x); expect(e).toBeInstanceOf(ApiError); expect((e as ApiError).message).toContain(txt); expect((e as ApiError).status).toBe(st);
+    }
+  });
+  it("a 200 without a signed URL is an error; network failure is a Hebrew error", async () => {
+    real(); vi.stubGlobal("fetch", reply(200, {})); await expect(startVoiceSession()).rejects.toBeInstanceOf(ApiError);
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("net"); })); await expect(startVoiceSession()).rejects.toThrow("אין חיבור");
+  });
+  it("mock/demo hosts never call the server; endVoiceSession never throws", async () => {
+    vi.stubEnv("VITE_USE_MOCKS", "true"); const f = vi.fn(); vi.stubGlobal("fetch", f);
+    await expect(startVoiceSession()).rejects.toThrow("רק באתר האמיתי"); await endVoiceSession(); expect(f).not.toHaveBeenCalled();
+    real(); vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("net"); })); await expect(endVoiceSession()).resolves.toBeUndefined();
+  });
+});

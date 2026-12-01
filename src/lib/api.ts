@@ -1003,3 +1003,32 @@ export async function generatePodcastScript(prompt: string, model: string, topic
   }
   return streamChat({ messages: [{ role: "user", content: prompt }] as ChatMessage[], model }, onDelta, signal);
 }
+
+// ---------- Hermes voice talk (ElevenLabs agent) ----------
+// The server holds the API key and issues a short-lived signed URL; the browser never sees a key or an agent id.
+export interface VoiceSession { signedUrl: string; maxSeconds: number; remainingToday: number }
+const VOICE_ERRORS: Record<string, string> = {
+  busy: "שיחה כבר פעילה. סיים אותה ונסה שוב.",
+  cooldown: "המתן כמה שניות ונסה שוב.",
+  daily_limit: "הגעת למגבלת השיחות להיום.",
+  disabled: "השיחה הקולית כבויה כרגע.",
+  no_key: "השיחה הקולית עדיין לא הוגדרה בשרת.",
+  bad_key: "השיחה הקולית לא מורשית בשרת.",
+  origin: "הבקשה נדחתה. פתח את האתר מהכתובת הרגילה.",
+  upstream: "אין חיבור לשירות הקול. נסה שוב בעוד רגע.",
+  state: "שגיאת שרת. נסה שוב בעוד רגע.",
+};
+export async function startVoiceSession(): Promise<VoiceSession> {
+  if (isMockMode()) throw new ApiError("השיחה הקולית זמינה רק באתר האמיתי.", 0);
+  let res: Response;
+  try { res = await fetch("/api/voice/session", { method: "POST", signal: AbortSignal.timeout(15_000) }); } catch { throw new ApiError(hebrewError(undefined)); }
+  let body: { error?: string } & Partial<VoiceSession> = {};
+  try { body = await res.json(); } catch { /* keep empty */ }
+  if (!res.ok || typeof body.signedUrl !== "string" || !body.signedUrl) throw new ApiError(VOICE_ERRORS[body.error ?? ""] ?? hebrewError(res.status), res.status);
+  return { signedUrl: body.signedUrl, maxSeconds: body.maxSeconds ?? 600, remainingToday: body.remainingToday ?? 0 };
+}
+/** Releases the server-side slot. Never throws; safe to call more than once. */
+export async function endVoiceSession(): Promise<void> {
+  if (isMockMode()) return;
+  try { await fetch("/api/voice/end", { method: "POST", keepalive: true }); } catch { /* the server slot also expires by itself */ }
+}
