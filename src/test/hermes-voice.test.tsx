@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ startVoiceSession: vi.fn(), endVoiceSession: vi.fn(async () => {}) }));
+const api = vi.hoisted(() => ({ startVoiceSession: vi.fn(), endVoiceSession: vi.fn(async () => {}), pingVoiceSession: vi.fn(async () => true as boolean | null) }));
 vi.mock("@/lib/api", async (orig) => ({ ...(await orig<typeof import("@/lib/api")>()), ...api }));
 const sdk = vi.hoisted(() => ({ cbs: {} as Record<string, (...a: never[]) => void>, endSession: vi.fn(async () => {}), setMicMuted: vi.fn(), startSession: vi.fn() }));
 vi.mock("@elevenlabs/client", () => ({ Conversation: { startSession: sdk.startSession } }));
@@ -12,6 +12,7 @@ const flush = () => act(async () => { for (let i = 0; i < 12; i++) await Promise
 const stopTrack = vi.fn();
 beforeEach(() => {
   vi.clearAllMocks();
+  api.pingVoiceSession.mockResolvedValue(true);
   api.startVoiceSession.mockResolvedValue({ signedUrl: "wss://x/y", maxSeconds: 5, remainingToday: 4 });
   sdk.startSession.mockImplementation(async (o: Record<string, (...a: never[]) => void>) => { sdk.cbs = o; return { endSession: sdk.endSession, setMicMuted: sdk.setMicMuted }; });
   Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: stopTrack }] })) } });
@@ -73,5 +74,31 @@ describe("useHermesVoice", () => {
     await act(async () => { void result.current.start(); }); await flush();
     unmount(); await flush();
     expect(sdk.endSession).toHaveBeenCalled(); expect(api.endVoiceSession).toHaveBeenCalledTimes(1);
+  });
+  it("heartbeat: pings every 15 s while connected; no ping after the call ends", async () => {
+    vi.useFakeTimers(); api.startVoiceSession.mockResolvedValue({ signedUrl: "wss://x/y", maxSeconds: 600, remainingToday: 4 });
+    const { result } = renderHook(() => useHermesVoice());
+    await act(async () => { void result.current.start(); }); await flush();
+    await act(async () => { vi.advanceTimersByTime(30_000); }); await flush();
+    expect(api.pingVoiceSession).toHaveBeenCalledTimes(2);
+    await act(async () => { await result.current.end(); });
+    await act(async () => { vi.advanceTimersByTime(60_000); }); await flush();
+    expect(api.pingVoiceSession).toHaveBeenCalledTimes(2);
+  });
+  it("the server says the session is over (active:false): hang up and release", async () => {
+    vi.useFakeTimers(); api.startVoiceSession.mockResolvedValue({ signedUrl: "wss://x/y", maxSeconds: 600, remainingToday: 4 }); api.pingVoiceSession.mockResolvedValue(false);
+    const { result } = renderHook(() => useHermesVoice());
+    await act(async () => { void result.current.start(); }); await flush();
+    await act(async () => { vi.advanceTimersByTime(15_000); }); await flush();
+    expect(result.current.status).toBe("idle"); expect(sdk.endSession).toHaveBeenCalled(); expect(api.endVoiceSession).toHaveBeenCalledTimes(1);
+  });
+  it("internet lost: pings fail for 45 s, then the call ends here too; a single missed ping does not end it", async () => {
+    vi.useFakeTimers(); api.startVoiceSession.mockResolvedValue({ signedUrl: "wss://x/y", maxSeconds: 600, remainingToday: 4 }); api.pingVoiceSession.mockResolvedValue(null);
+    const { result } = renderHook(() => useHermesVoice());
+    await act(async () => { void result.current.start(); }); await flush();
+    await act(async () => { vi.advanceTimersByTime(30_000); }); await flush();
+    expect(result.current.status).toBe("connected");
+    await act(async () => { vi.advanceTimersByTime(15_000); }); await flush();
+    expect(result.current.status).toBe("error"); expect(result.current.error).toContain("אינטרנט"); expect(sdk.endSession).toHaveBeenCalled();
   });
 });

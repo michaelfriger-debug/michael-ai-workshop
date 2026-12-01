@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, endVoiceSession, startVoiceSession } from "@/lib/api";
+import { ApiError, endVoiceSession, pingVoiceSession, startVoiceSession } from "@/lib/api";
+
+const PING_EVERY_MS = 15_000;
+const PING_LOST_MS = 45_000; // same grace as the server: no answer this long = the server has already freed the session
 
 export type VoiceStatus = "idle" | "connecting" | "connected" | "error";
 export type VoiceMode = "listening" | "speaking";
@@ -20,10 +23,14 @@ export function useHermesVoice() {
   const live = useRef<Live | null>(null);
   const run = useRef(0);
   const timer = useRef<number | null>(null);
+  const pinger = useRef<number | null>(null);
   const active = useRef(false);
   const reserved = useRef(false); // true only after the server granted a session, so a refusal never frees someone else's slot
 
-  const clearTimer = () => { if (timer.current !== null) { window.clearInterval(timer.current); timer.current = null; } };
+  const clearTimer = () => {
+    if (timer.current !== null) { window.clearInterval(timer.current); timer.current = null; }
+    if (pinger.current !== null) { window.clearInterval(pinger.current); pinger.current = null; }
+  };
 
   const end = useCallback(async (next: VoiceStatus = "idle", message: string | null = null) => {
     run.current++;
@@ -65,6 +72,17 @@ export function useHermesVoice() {
         setSeconds(sec);
         if (sec >= s.maxSeconds) void end("idle");
       }, 1000);
+      // Heartbeat: keeps the server slot alive. If the server says the session is over, or nothing got through for 45 s
+      // (internet lost), hang up here too, so we never keep talking on a session the server already released.
+      let lastOk = Date.now();
+      pinger.current = window.setInterval(() => {
+        void pingVoiceSession().then((alive) => {
+          if (run.current !== my) return;
+          if (alive === true) lastOk = Date.now();
+          else if (alive === false) void end("idle", "השיחה הסתיימה.");
+          else if (Date.now() - lastOk >= PING_LOST_MS) void end("error", "החיבור לאינטרנט אבד. השיחה הסתיימה.");
+        });
+      }, PING_EVERY_MS);
     } catch (e) {
       if (run.current === my) await end("error", e instanceof ApiError ? e.message : "לא ניתן להתחיל שיחה. נסה שוב.");
     }

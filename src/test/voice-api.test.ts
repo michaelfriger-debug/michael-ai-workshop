@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, endVoiceSession, startVoiceSession } from "@/lib/api";
+import { ApiError, endVoiceSession, pingVoiceSession, startVoiceSession } from "@/lib/api";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 const real = () => { vi.stubEnv("VITE_USE_MOCKS", "false"); vi.stubGlobal("location", { hostname: "michael1986.com" }); };
@@ -27,5 +27,13 @@ describe("voice api", () => {
     vi.stubEnv("VITE_USE_MOCKS", "true"); const f = vi.fn(); vi.stubGlobal("fetch", f);
     await expect(startVoiceSession()).rejects.toThrow("רק באתר האמיתי"); await endVoiceSession(); expect(f).not.toHaveBeenCalled();
     real(); vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("net"); })); await expect(endVoiceSession()).resolves.toBeUndefined();
+  });
+  it("ping: true/false from the server, null on network error or 5xx, false when the gateway refuses", async () => {
+    real();
+    vi.stubGlobal("fetch", reply(200, { active: true })); expect(await pingVoiceSession()).toBe(true);
+    vi.stubGlobal("fetch", reply(200, { active: false })); expect(await pingVoiceSession()).toBe(false);
+    vi.stubGlobal("fetch", reply(401, { error: "auth" })); expect(await pingVoiceSession()).toBe(false);
+    vi.stubGlobal("fetch", reply(500, {})); expect(await pingVoiceSession()).toBeNull();
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("net"); })); expect(await pingVoiceSession()).toBeNull();
   });
 });

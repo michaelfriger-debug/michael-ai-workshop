@@ -1032,3 +1032,15 @@ export async function endVoiceSession(): Promise<void> {
   if (isMockMode()) return;
   try { await fetch("/api/voice/end", { method: "POST", keepalive: true }); } catch { /* the server slot also expires by itself */ }
 }
+/** Heartbeat: true = keep talking, false = the server says the session is over (hang up). Network errors return null (unknown). */
+export async function pingVoiceSession(): Promise<boolean | null> {
+  if (isMockMode()) return null;
+  try {
+    const res = await fetch("/api/voice/ping", { method: "POST", signal: AbortSignal.timeout(8_000) });
+    if (!res.ok) return res.status === 401 || res.status === 403 ? false : null;
+    const j = (await res.json()) as { active?: boolean };
+    return j.active === true;
+  } catch {
+    return null;
+  }
+}
