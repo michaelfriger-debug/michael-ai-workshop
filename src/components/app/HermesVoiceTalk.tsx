@@ -6,25 +6,25 @@ import { useHermesVoice } from "@/hooks/use-hermes-voice";
 
 const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
-/** "דבר עם Hermes": real-time voice conversation in a bottom sheet (mobile first). */
+/** "דבר עם מאיה" (the Hermes voice agent, spoken name Maya): real-time voice conversation in a bottom sheet (mobile first). */
 export function HermesVoiceTalk() {
   const [open, setOpen] = useState(false);
   const v = useHermesVoice();
   const busy = v.status === "connecting" || v.status === "connected";
-  const label = v.status === "connecting" ? "מתחבר…" : v.status === "connected" ? (v.mode === "speaking" ? "Hermes מדבר" : "מקשיב לך") : v.off ? "השירות הקולי עדיין לא הופעל" : v.status === "error" ? "שגיאה" : "מוכן";
+  const label = v.status === "connecting" ? "מתחבר…" : v.status === "connected" ? (v.mode === "speaking" ? "מאיה מדברת" : "מאיה מקשיבה") : v.off ? "השירות הקולי עדיין לא הופעל" : v.status === "error" ? "שגיאה" : "מוכן";
   const close = () => { void v.end(); setOpen(false); };
 
   return (
     <>
       <div className="px-3 pb-1 pt-2">
         <button type="button" onClick={() => { setOpen(true); void v.start(); }} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-border px-4 text-sm font-medium hover:bg-accent">
-          <Mic className="size-4" aria-hidden /> דבר עם Hermes
+          <Mic className="size-4" aria-hidden /> דבר עם מאיה
         </button>
       </div>
       <Sheet open={open} onOpenChange={(o) => { if (!o) close(); }}>
         <SheetContent side="bottom" dir="rtl" className="rounded-t-2xl px-4 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
           <SheetHeader className="pr-10 text-start">
-            <SheetTitle>שיחה קולית עם Hermes</SheetTitle>
+            <SheetTitle>שיחה קולית עם מאיה</SheetTitle>
             <SheetDescription>בינה מלאכותית. מקסימום {Math.round(v.maxSeconds / 60)} דקות בשיחה.</SheetDescription>
           </SheetHeader>
           <div className="mt-5 space-y-4 text-center" role="status" aria-live="polite">
