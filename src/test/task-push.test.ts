@@ -48,7 +48,7 @@ describe("task messaging worker", () => {
   it("offers only snooze for several tasks and never completes them together", async () => {
     const w = worker();
     await w.push({ taskIds: ["t3", "t4"], tag: "tasks-group" });
-    expect(w.showNotification.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ actions: [{ action: "snooze", title: "⏰ דחה / בוצע" }] }));
+    expect(w.showNotification.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ actions: [{ action: "snooze", title: "📋 פתח את המשימות" }] }));
     await w.click({ taskIds: ["t3", "t4"] }, "done");
     expect(w.fetch).not.toHaveBeenCalled();
     expect(w.openWindow).toHaveBeenCalledWith("https://app.test/tasks/snooze?ids=t3%2Ct4");
@@ -82,6 +82,13 @@ describe("task messaging worker", () => {
     expect(w.navigate).toHaveBeenCalledWith("https://app.test/tasks/snooze?ids=t3%2Ct4");
     expect(w.focus).toHaveBeenCalledOnce();
     expect(w.openWindow).not.toHaveBeenCalled();
+    expect(w.fetch).not.toHaveBeenCalled();
+  });
+  it("tapping a group notification opens the list of exactly its tasks", async () => {
+    const w = worker();
+    await w.click({ taskIds: ["t5", "t6", "t7"], body: "⏰ a · b · c" });
+    expect(w.close).toHaveBeenCalledOnce();
+    expect(w.openWindow).toHaveBeenCalledWith("https://app.test/tasks/snooze?ids=t5%2Ct6%2Ct7");
     expect(w.fetch).not.toHaveBeenCalled();
   });
   it("opens the body as a Hermes draft without sending", async () => {

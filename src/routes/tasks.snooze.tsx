@@ -121,6 +121,25 @@ export function SnoozeChips(props: { disabled?: boolean; onPick: (due: string) =
   );
 }
 
+/* ---------- Notifications ---------- */
+/** Which open task notifications are fully handled (every task id in them is done or snoozed). */
+export function handledNotifications<T extends { data?: unknown }>(list: T[], handled: Set<string>): T[] {
+  return list.filter((n) => {
+    const ids = (n.data as { taskIds?: unknown } | undefined)?.taskIds;
+    return Array.isArray(ids) && ids.length > 0 && ids.every((id) => typeof id === "string" && handled.has(id));
+  });
+}
+
+/** Close the phone notifications whose tasks were all handled on this screen (best effort). */
+async function closeHandledNotifications(handled: Set<string>) {
+  try {
+    if (!handled.size || typeof navigator === "undefined" || !navigator.serviceWorker) return;
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) return;
+    for (const n of handledNotifications(await reg.getNotifications(), handled)) n.close();
+  } catch { /* notifications API not available: nothing to close */ }
+}
+
 /* ---------- Page ---------- */
 function TasksSnoozePage() {
   const { ids } = Route.useSearch();
@@ -130,6 +149,7 @@ function TasksSnoozePage() {
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [state, setState] = useState<Record<string, ItemState>>({});
   const [loadError, setLoadError] = useState("");
+  const [snoozing, setSnoozing] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -156,8 +176,15 @@ function TasksSnoozePage() {
   const run = async (id: string, action: "done" | "snooze", due?: string) => {
     setState((s) => ({ ...s, [id]: { status: "busy" } }));
     const r = await act(id, action, due);
-    setState((s) => ({ ...s, [id]: r.ok ? { status: action === "done" ? "done" : "snoozed", message: r.message } : { status: "open", message: r.message } }));
+    setState((s) => ({ ...s, [id]: r.ok ? { status: action === "done" ? "done" : "snoozed", message: action === "done" ? "סומן כבוצע" : `נדחה ל-${due}` } : { status: "open", message: r.message } }));
+    if (r.ok) setSnoozing(null);
   };
+
+  // A notification disappears from the phone once every task in it was handled here (done, snoozed or already gone).
+  useEffect(() => {
+    const handled = new Set(Object.entries(state).filter(([, v]) => ["done", "snoozed", "gone"].includes(v.status)).map(([k]) => k));
+    void closeHandledNotifications(handled);
+  }, [state]);
 
   // When every task on the screen is handled, close the screen after a short pause.
   useEffect(() => {
@@ -169,9 +196,9 @@ function TasksSnoozePage() {
   }, [tasks, state, finish]);
 
   return (
-    <div dir="rtl" className="mx-auto flex min-h-screen max-w-md flex-col gap-4 bg-background p-4 text-foreground">
+    <div dir="rtl" className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-background p-4 text-foreground">
       <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold">דחייה או סימון</h1>
+        <h1 className="text-lg font-semibold">המשימות מההתראה</h1>
         <button type="button" onClick={finish} className="text-sm text-muted-foreground">סגור</button>
       </div>
 
@@ -205,15 +232,26 @@ function TasksSnoozePage() {
 
             {!handled && (
               <>
-                <button
-                  type="button"
-                  disabled={st.status === "busy"}
-                  onClick={() => run(t.id, "done")}
-                  className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
-                >
-                  ✅ בוצע
-                </button>
-                <SnoozeChips disabled={st.status === "busy"} onPick={(due) => run(t.id, "snooze", due)} />
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={st.status === "busy"}
+                    onClick={() => run(t.id, "done")}
+                    className="min-h-11 flex-1 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
+                  >
+                    ✅ בוצע
+                  </button>
+                  <button
+                    type="button"
+                    disabled={st.status === "busy"}
+                    aria-expanded={snoozing === t.id}
+                    onClick={() => setSnoozing((cur) => (cur === t.id ? null : t.id))}
+                    className="min-h-11 flex-1 rounded-lg border border-border px-4 py-2 text-sm font-medium disabled:opacity-50"
+                  >
+                    ⏰ דחה
+                  </button>
+                </div>
+                {snoozing === t.id && <SnoozeChips disabled={st.status === "busy"} onPick={(due) => run(t.id, "snooze", due)} />}
               </>
             )}
 

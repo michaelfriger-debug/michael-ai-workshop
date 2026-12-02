@@ -21,7 +21,7 @@ self.addEventListener("push", (event) => {
       data: { taskIds: data.taskIds, body: data.body || "" },
       actions: data.taskIds.length === 1
         ? [{ action: "done", title: "✅ בוצע" }, { action: "snooze", title: "⏰ דחה" }]
-        : [{ action: "snooze", title: "⏰ דחה / בוצע" }],
+        : [{ action: "snooze", title: "📋 פתח את המשימות" }],
     }));
     return;
   }
@@ -97,6 +97,11 @@ async function handleTaskClick(event, taskIds) {
   }
   event.notification.close();
   if (event.action === "snooze" || event.action === "done") {
+    await openTaskWindow(snoozeUrl);
+    return;
+  }
+  // Group notification: tapping it opens the list of exactly these tasks (each with done / snooze).
+  if (taskIds.length > 1) {
     await openTaskWindow(snoozeUrl);
     return;
   }
