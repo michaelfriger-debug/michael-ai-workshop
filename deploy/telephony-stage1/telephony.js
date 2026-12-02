@@ -1,0 +1,374 @@
+'use strict';
+// Telephony control plane for Hermes / Maya (phone). Pure logic, every dependency injected: tested with no network and no secrets.
+// The phone audio never touches this server: the provider (Twilio / Israeli SIP) talks to ElevenLabs directly. This module decides,
+// authorizes, records and notifies. Rules enforced HERE, in code (never only by the model's prompt):
+//  - service OFF unless the switch file exists; owner routes need the gateway secret + same origin; agent tools need the tool token.
+//  - a call is transferred to the owner ONLY after an explicit owner decision (single use, expiring), and only by the SERVER through
+//    the provider adapter. Providers that cannot transfer server-side get no transfer at all (message only); the agent is never
+//    given a transfer tool. One transfer per call, loop guards on every transfer.
+//  - outbound dialing needs a two-step owner approval bound to the exact destination number, valid for 2 minutes, single use.
+//  - limits: concurrent calls, calls per day, call duration, monthly budget, dial attempts per day.
+//  - webhooks: ElevenLabs HMAC (timestamp + replay cache), Twilio X-Twilio-Signature (+ event dedupe).
+//  - transcripts and summaries are deleted after 30 days (and on request); no audio is stored.
+const crypto = require('crypto');
+
+const LIMITS = Object.freeze({
+  maxConcurrent: 1,
+  callsPerDay: 20,
+  maxCallSec: 600,
+  monthlyBudgetUsd: 20,
+  dialsPerDay: 5,
+  decisionTtlMs: 120000,     // an owner decision request is valid this long
+  dialApprovalTtlMs: 120000, // an outbound dial approval is valid this long
+  webhookSkewSec: 300,       // ElevenLabs signature timestamp tolerance
+  retentionDays: 30,
+  loopWindowMs: 120000,      // a forwarded call arriving this soon after a transfer to the same number is a loop
+});
+
+// ---------- helpers ----------
+const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
+function safeEq(a, b) { const A = Buffer.from(String(a || '')), B = Buffer.from(String(b || '')); return A.length > 0 && A.length === B.length && crypto.timingSafeEqual(A, B); }
+// Israeli-aware E.164 normalisation: 050-1234567 -> +972501234567, 972... -> +972..., +... kept. Anything else -> '' (rejected).
+function e164(n) {
+  let s = String(n || '').replace(/[\s\-().]/g, '');
+  if (/^00\d+$/.test(s)) s = '+' + s.slice(2);
+  else if (/^0\d{8,9}$/.test(s)) s = '+972' + s.slice(1);
+  else if (/^972\d{8,9}$/.test(s)) s = '+' + s;
+  return /^\+\d{8,15}$/.test(s) ? s : '';
+}
+const dayOf = (now) => new Date(now).toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
+const out = (status, body) => ({ status, body });
+const log = (d, ev) => { try { d.log && d.log(ev); } catch { /* never breaks a call */ } };
+const redact = (n) => (n ? String(n).slice(0, -4).replace(/\d/g, '•') + String(n).slice(-4) : '');
+
+function blank() { return { calls: {}, messages: [], contacts: [], settings: { ownerNumber: '', mayaNumber: '', forwardingNumbers: [] }, dials: {}, seen: {}, usage: { day: '', month: '', callsToday: 0, dialsToday: 0, costMonthUsd: 0 }, transfers: [] }; }
+function load(d) {
+  let s = null; try { s = d.readState(); } catch { s = null; }
+  const b = blank(); s = s && typeof s === 'object' ? { ...b, ...s, settings: { ...b.settings, ...(s.settings || {}) }, usage: { ...b.usage, ...(s.usage || {}) } } : b;
+  const day = dayOf(d.now), month = day.slice(0, 7);
+  if (s.usage.day !== day) { s.usage.day = day; s.usage.callsToday = 0; s.usage.dialsToday = 0; }
+  if (s.usage.month !== month) { s.usage.month = month; s.usage.costMonthUsd = 0; }
+  purge(s, d.now);
+  return s;
+}
+function save(d, s) { d.writeState(s); }
+function purge(s, now) {
+  const cut = now - LIMITS.retentionDays * 86400000;
+  for (const [id, c] of Object.entries(s.calls)) if ((c.startedAt || 0) < cut) delete s.calls[id];
+  s.messages = s.messages.filter((m) => (m.at || 0) >= cut);
+  for (const [k, t] of Object.entries(s.seen)) if (t < now - 3600000) delete s.seen[k];
+  for (const [k, a] of Object.entries(s.dials)) if ((a.createdAt || 0) < now - 86400000) delete s.dials[k];
+  s.transfers = s.transfers.filter((t) => t.at >= now - 86400000);
+}
+function isOff(d) { try { return !!d.killed(); } catch { return true; } }
+function contactOf(s, number) { const n = e164(number); return n ? s.contacts.find((c) => e164(c.number) === n) || null : null; }
+const active = (s) => Object.values(s.calls).filter((c) => !['ended', 'rejected'].includes(c.state));
+
+// ---------- auth ----------
+function ownerOk(d) {
+  let tok = ''; try { tok = String(d.readGatewayToken() || '').trim(); } catch { tok = ''; }
+  if (tok.length < 32 || !safeEq((d.headers || {})['x-mcp-token'], tok)) return out(401, { error: 'auth' });
+  const o = String((d.headers || {}).origin || ''), host = String((d.headers || {}).host || '');
+  try { if (!o || !host || new URL(o).host !== host) return out(403, { error: 'origin' }); } catch { return out(403, { error: 'origin' }); }
+  return null;
+}
+function toolOk(d) {
+  let tok = ''; try { tok = String(d.readToolToken() || '').trim(); } catch { tok = ''; }
+  return tok.length >= 32 && safeEq((d.headers || {})['x-tel-tool-token'], tok) ? null : out(401, { error: 'auth' });
+}
+
+// ---------- webhook signatures ----------
+// ElevenLabs: header "ElevenLabs-Signature: t=<unix>,v0=<hex hmac sha256 of `${t}.${rawBody}`>"
+function verifyElevenLabs(d, raw, header) {
+  let secret = ''; try { secret = String(d.readWebhookSecret() || '').trim(); } catch { secret = ''; }
+  if (secret.length < 16) return { ok: false, why: 'no_secret' };
+  const parts = Object.fromEntries(String(header || '').split(',').map((p) => p.trim().split('=')).filter((x) => x.length === 2));
+  const t = Number(parts.t), v0 = parts.v0;
+  if (!Number.isFinite(t) || !v0) return { ok: false, why: 'malformed' };
+  if (Math.abs(d.now / 1000 - t) > LIMITS.webhookSkewSec) return { ok: false, why: 'stale' };
+  const want = crypto.createHmac('sha256', secret).update(t + '.' + raw).digest('hex');
+  if (!safeEq(v0, want)) return { ok: false, why: 'bad_signature' };
+  return { ok: true, replayKey: 'el:' + v0 };
+}
+// Twilio: X-Twilio-Signature = base64(HMAC-SHA1(authToken, fullUrl + concat(sorted key+value)))
+function twilioSignature(authToken, url, params) {
+  const data = url + Object.keys(params || {}).sort().map((k) => k + params[k]).join('');
+  return crypto.createHmac('sha1', authToken).update(data).digest('base64');
+}
+function verifyTwilio(d, url, params, header) {
+  let tok = ''; try { tok = String(d.readTwilioAuth() || '').trim(); } catch { tok = ''; }
+  if (tok.length < 16) return { ok: false, why: 'no_secret' };
+  return safeEq(header, twilioSignature(tok, url, params)) ? { ok: true } : { ok: false, why: 'bad_signature' };
+}
+
+// ---------- inbound ----------
+// ElevenLabs conversation-initiation webhook (called once per inbound call, before the agent speaks).
+function init(d, body) {
+  const g = toolOk(d); if (g) return g;
+  const s = load(d);
+  const callId = String((body && (body.call_sid || body.conversation_id)) || '');
+  const from = e164(body && body.caller_id), to = e164(body && body.called_number);
+  const vars = (kind, extra = {}) => out(200, { type: 'conversation_initiation_client_data', dynamic_variables: { caller_kind: kind, caller_name: '', ...extra } });
+  if (isOff(d)) return vars('service_off');
+  if (!callId) return vars('service_off');
+  if (s.calls[callId]) return vars(s.calls[callId].kind, { caller_name: s.calls[callId].contactName || '' }); // duplicate webhook: same answer
+  const c = contactOf(s, from);
+  let kind = c ? c.kind : 'unknown';
+  if (kind === 'blocked') {
+    s.calls[callId] = { id: callId, from, to, kind, state: 'rejected', startedAt: d.now, endedAt: d.now, transfers: 0, reason: 'blocked' };
+    save(d, s); log(d, { ev: 'tel_blocked', from: redact(from) }); return vars('blocked');
+  }
+  if (active(s).length >= LIMITS.maxConcurrent || s.usage.callsToday >= LIMITS.callsPerDay || s.usage.costMonthUsd >= LIMITS.monthlyBudgetUsd) {
+    const why = active(s).length >= LIMITS.maxConcurrent ? 'busy' : s.usage.callsToday >= LIMITS.callsPerDay ? 'daily_limit' : 'budget';
+    log(d, { ev: 'tel_refused', why }); return vars('service_busy', { refuse_reason: why });
+  }
+  const forwardedFrom = e164(body && body.forwarded_from);
+  s.calls[callId] = { id: callId, from, to, kind, contactName: c ? c.name : '', state: 'screening', startedAt: d.now, transfers: 0, forwardedFrom };
+  s.usage.callsToday += 1;
+  save(d, s); log(d, { ev: 'tel_inbound', kind });
+  return vars(kind, { caller_name: c ? c.name : '' });
+}
+
+// Agent tool: the caller said who they are and why. Sends ONE push to the owner and opens a decision window.
+async function screen(d, body) {
+  const g = toolOk(d); if (g) return g;
+  if (isOff(d)) return out(503, { error: 'disabled' });
+  const s = load(d), c = s.calls[String(body && body.call_id || '')];
+  if (!c || c.state === 'ended' || c.state === 'rejected') return out(404, { error: 'no_call' });
+  c.callerName = String((body && body.name) || c.contactName || '').slice(0, 80);
+  c.reason = String((body && body.reason) || '').slice(0, 300);
+  c.urgency = ['low', 'normal', 'high'].includes(body && body.urgency) ? body.urgency : 'normal';
+  if (!c.decision) {
+    c.decision = { id: crypto.randomUUID(), state: 'pending', createdAt: d.now, expiresAt: d.now + LIMITS.decisionTtlMs };
+    c.state = 'awaiting_owner';
+    save(d, s);
+    try {
+      await d.push({ title: '📞 ' + (c.callerName || c.contactName || 'מתקשר') + (c.kind === 'vip' ? ' ⭐' : ''), body: (c.from || 'מספר חסוי') + ' · ' + (c.reason || 'ללא סיבה'), url: '/telephony?call=' + encodeURIComponent(c.id) + '&d=' + c.decision.id, tag: 'tel-' + c.id, source: 'telephony' });
+    } catch { log(d, { ev: 'tel_push_failed' }); }
+  } else save(d, s);
+  return out(200, { status: c.decision.state, wait_seconds: Math.max(0, Math.ceil((c.decision.expiresAt - d.now) / 1000)) });
+}
+
+// Agent tool: poll the owner's decision. On "approved" the SERVER transfers (once); the model never holds a transfer tool.
+async function checkDecision(d, body) {
+  const g = toolOk(d); if (g) return g;
+  const s = load(d), c = s.calls[String(body && body.call_id || '')];
+  if (!c || !c.decision) return out(404, { error: 'no_decision' });
+  const dec = c.decision;
+  if (dec.state === 'pending' && d.now > dec.expiresAt) { dec.state = 'timeout'; c.state = 'taking_message'; save(d, s); }
+  if (dec.state === 'approved' && c.state === 'awaiting_owner') {
+    const r = await transfer(d, s, c);
+    save(d, s);
+    return out(200, { status: r.ok ? 'transferring' : 'take_message', note: r.ok ? '' : r.why });
+  }
+  if (dec.state === 'declined' || dec.state === 'message') { c.state = 'taking_message'; save(d, s); }
+  return out(200, { status: dec.state === 'declined' ? 'take_message' : dec.state === 'message' ? 'take_message' : dec.state === 'timeout' ? 'take_message' : ['transferring', 'transferred'].includes(c.state) ? 'transferring' : c.state === 'taking_message' ? 'take_message' : 'pending' });
+}
+
+async function transfer(d, s, c) {
+  const owner = e164(s.settings.ownerNumber), maya = e164(s.settings.mayaNumber);
+  const fwd = (s.settings.forwardingNumbers || []).map(e164).filter(Boolean);
+  const fail = (why) => { c.state = 'taking_message'; c.transferBlocked = why; log(d, { ev: 'tel_transfer_blocked', why }); return { ok: false, why }; };
+  if (!owner) return fail('no_owner_number');
+  if (c.transfers >= 1) return fail('already_transferred');
+  if (owner === maya) return fail('loop_owner_is_maya');
+  if (c.from && (c.from === owner || c.from === maya)) return fail('loop_caller_is_owner_or_maya');
+  // A call forwarded from the owner's own line (e.g. Partner "no answer" forwarding) must not ring that same line again.
+  if (c.forwardedFrom && (c.forwardedFrom === owner || fwd.includes(c.forwardedFrom))) return fail('loop_forwarded_from_owner');
+  if (s.transfers.some((t) => t.to === owner && d.now - t.at < LIMITS.loopWindowMs)) return fail('loop_recent_transfer');
+  const cap = d.adapter && d.adapter.capabilities ? d.adapter.capabilities() : {};
+  if (!cap.serverTransfer) return fail('provider_cannot_transfer');
+  c.transfers += 1; c.state = 'transferring'; s.transfers.push({ to: owner, at: d.now, call: c.id });
+  save(d, s); // persist BEFORE the provider call: a parallel poll sees "transferring" and can never transfer a second time
+  let r = null; try { r = await d.adapter.transfer({ callId: c.id, providerCallId: c.id, to: owner }); } catch { r = null; }
+  if (!r || !r.ok) return fail('provider_error');
+  c.state = 'transferred'; log(d, { ev: 'tel_transferred' }); return { ok: true };
+}
+
+// Agent tool: store a message (also the path for decline / timeout / transfer failure).
+function takeMessage(d, body) {
+  const g = toolOk(d); if (g) return g;
+  const s = load(d), c = s.calls[String(body && body.call_id || '')];
+  if (!c) return out(404, { error: 'no_call' });
+  if (c.messageId) return out(200, { ok: true, duplicate: true });
+  const m = { id: crypto.randomUUID(), callId: c.id, at: d.now, from: c.from, name: String((body && body.name) || c.callerName || '').slice(0, 80), callback: e164(body && body.callback) || c.from || '', subject: String((body && body.subject) || c.reason || '').slice(0, 300), urgency: ['low', 'normal', 'high'].includes(body && body.urgency) ? body.urgency : 'normal', text: String((body && body.text) || '').slice(0, 2000), read: false };
+  s.messages.push(m); c.messageId = m.id; c.state = 'message_taken';
+  save(d, s); log(d, { ev: 'tel_message' });
+  Promise.resolve().then(() => d.push({ title: '✉️ הודעה מ' + (m.name || 'מתקשר'), body: m.subject || 'הודעה חדשה', url: '/telephony?msg=' + m.id, tag: 'telmsg-' + m.id, source: 'telephony' })).catch(() => {});
+  return out(200, { ok: true });
+}
+
+// ---------- owner ----------
+function decide(d, body) {
+  const g = ownerOk(d); if (g) return g;
+  const s = load(d), c = s.calls[String(body && body.call_id || '')];
+  if (!c || !c.decision) return out(404, { error: 'no_decision' });
+  const dec = c.decision;
+  if (String(body && body.decision_id || '') !== dec.id) return out(409, { error: 'stale_decision' });
+  if (dec.state !== 'pending') return out(409, { error: 'already_decided', state: dec.state });
+  if (d.now > dec.expiresAt) { dec.state = 'timeout'; save(d, s); return out(410, { error: 'expired' }); }
+  const action = body && body.action;
+  if (!['approve', 'decline', 'message'].includes(action)) return out(400, { error: 'action' });
+  dec.state = action === 'approve' ? 'approved' : action === 'decline' ? 'declined' : 'message';
+  dec.decidedAt = d.now;
+  save(d, s); log(d, { ev: 'tel_decision', action });
+  return out(200, { ok: true, state: dec.state });
+}
+
+function dialRequest(d, body) {
+  const g = ownerOk(d); if (g) return g;
+  if (isOff(d)) return out(503, { error: 'disabled' });
+  const s = load(d), to = e164(body && body.to);
+  if (!to) return out(400, { error: 'number' });
+  const maya = e164(s.settings.mayaNumber);
+  if (to === maya) return out(400, { error: 'loop_dial_self' });
+  const ct = contactOf(s, to); if (ct && ct.kind === 'blocked') return out(403, { error: 'blocked_number' });
+  if (s.usage.dialsToday >= LIMITS.dialsPerDay) return out(429, { error: 'dial_limit' });
+  if (s.usage.costMonthUsd >= LIMITS.monthlyBudgetUsd) return out(429, { error: 'budget' });
+  const id = crypto.randomUUID();
+  s.dials[id] = { id, toHash: sha(to), to, purpose: String((body && body.purpose) || '').slice(0, 300), createdAt: d.now, expiresAt: d.now + LIMITS.dialApprovalTtlMs, state: 'awaiting_confirm' };
+  save(d, s);
+  return out(200, { approval_id: id, to, expires_in: LIMITS.dialApprovalTtlMs / 1000 });
+}
+async function dialConfirm(d, body) {
+  const g = ownerOk(d); if (g) return g;
+  if (isOff(d)) return out(503, { error: 'disabled' });
+  const s = load(d), a = s.dials[String(body && body.approval_id || '')];
+  if (!a) return out(404, { error: 'no_approval' });
+  if (a.state !== 'awaiting_confirm') return out(409, { error: 'used' });
+  if (d.now > a.expiresAt) { a.state = 'expired'; save(d, s); return out(410, { error: 'expired' }); }
+  if (sha(e164(body && body.to)) !== a.toHash) return out(409, { error: 'number_mismatch' });
+  if (s.usage.dialsToday >= LIMITS.dialsPerDay) return out(429, { error: 'dial_limit' });
+  if (active(s).length >= LIMITS.maxConcurrent) return out(409, { error: 'busy' });
+  a.state = 'dialing'; s.usage.dialsToday += 1; save(d, s); // consume BEFORE the provider call: a double click cannot dial twice
+  let r = null; try { r = await d.adapter.dial({ to: a.to, purpose: a.purpose }); } catch { r = null; }
+  if (!r || !r.ok || !r.callId) { a.state = 'failed'; save(d, s); return out(502, { error: 'provider' }); }
+  a.state = 'placed'; a.callId = r.callId;
+  s.calls[r.callId] = { id: r.callId, to: a.to, from: e164(s.settings.mayaNumber), kind: 'outbound', state: 'outbound', startedAt: d.now, transfers: 0, reason: a.purpose };
+  save(d, s); log(d, { ev: 'tel_dial' });
+  return out(200, { ok: true, call_id: r.callId });
+}
+
+// ---------- webhooks ----------
+function postCall(d, raw, headers) {
+  const v = verifyElevenLabs(d, raw, (headers || {})['elevenlabs-signature']);
+  if (!v.ok) return out(401, { error: v.why });
+  const s = load(d);
+  if (s.seen[v.replayKey]) return out(200, { ok: true, duplicate: true });
+  s.seen[v.replayKey] = d.now;
+  let j = null; try { j = JSON.parse(raw); } catch { save(d, s); return out(400, { error: 'json' }); }
+  const data = (j && j.data) || {};
+  const meta = data.metadata || {}, phone = meta.phone_call || {};
+  const id = String(phone.call_sid || data.conversation_id || '');
+  const c = s.calls[id] || (id ? (s.calls[id] = { id, from: e164(phone.external_number), kind: 'unknown', startedAt: d.now, transfers: 0 }) : null);
+  if (!c) { save(d, s); return out(200, { ok: true, ignored: true }); }
+  c.state = 'ended'; c.endedAt = d.now;
+  c.durationSec = Number(meta.call_duration_secs) || c.durationSec || 0;
+  const cost = Number(meta.cost_fiat ?? meta.cost_usd); c.costUsd = Number.isFinite(cost) && cost >= 0 ? cost : (c.costUsd || 0);
+  s.usage.costMonthUsd += c.costUsd || 0;
+  c.summary = String((data.analysis && data.analysis.transcript_summary) || '').slice(0, 2000);
+  c.transcript = Array.isArray(data.transcript) ? data.transcript.map((t) => ({ role: t.role === 'agent' ? 'agent' : 'user', text: String(t.message || '').slice(0, 1000) })).slice(0, 200) : [];
+  c.conversationId = data.conversation_id || '';
+  save(d, s); log(d, { ev: 'tel_post_call', sec: c.durationSec });
+  return out(200, { ok: true });
+}
+function twilioStatus(d, url, params, headers) {
+  const v = verifyTwilio(d, url, params, (headers || {})['x-twilio-signature']);
+  if (!v.ok) return out(401, { error: v.why });
+  const s = load(d), key = 'tw:' + sha([params.CallSid, params.CallStatus, params.SequenceNumber || ''].join('|'));
+  if (s.seen[key]) return out(200, { ok: true, duplicate: true });
+  s.seen[key] = d.now;
+  const c = s.calls[String(params.CallSid || '')];
+  if (c && ['completed', 'busy', 'failed', 'no-answer', 'canceled'].includes(params.CallStatus)) { c.state = 'ended'; c.endedAt = c.endedAt || d.now; c.durationSec = Number(params.CallDuration) || c.durationSec || 0; }
+  save(d, s); return out(200, { ok: true });
+}
+
+// Periodic: purge, and hang up calls that run past the limit (also frees the slot if the provider never reported the end).
+async function sweep(d) {
+  const s = load(d);
+  for (const c of active(s)) {
+    if (d.now - c.startedAt > LIMITS.maxCallSec * 1000) {
+      try { if (d.adapter && d.adapter.hangup) await d.adapter.hangup({ callId: c.id }); } catch { /* still mark ended */ }
+      c.state = 'ended'; c.endedAt = d.now; c.endReason = 'max_duration'; log(d, { ev: 'tel_overrun_hangup' });
+    }
+  }
+  save(d, s); return out(200, { ok: true });
+}
+
+// ---------- admin ----------
+function overview(d) {
+  const g = ownerOk(d); if (g) return g;
+  const s = load(d); save(d, s);
+  const calls = Object.values(s.calls).sort((a, b) => b.startedAt - a.startedAt).map((c) => ({ id: c.id, from: c.from, to: c.to, kind: c.kind, name: c.callerName || c.contactName || '', reason: c.reason || '', state: c.state, startedAt: c.startedAt, durationSec: c.durationSec || 0, costUsd: c.costUsd || 0, summary: c.summary || '', decision: c.decision && c.decision.state === 'pending' && d.now <= c.decision.expiresAt ? { id: c.decision.id, expiresAt: c.decision.expiresAt } : null, transferBlocked: c.transferBlocked || '' }));
+  return out(200, { enabled: !isOff(d), provider: d.adapter && d.adapter.name ? d.adapter.name : 'none', capabilities: d.adapter && d.adapter.capabilities ? d.adapter.capabilities() : {}, limits: LIMITS, usage: s.usage, settings: s.settings, contacts: s.contacts, calls, messages: s.messages.slice().sort((a, b) => b.at - a.at) });
+}
+function setConfig(d, body) {
+  const g = ownerOk(d); if (g) return g;
+  const s = load(d);
+  if (body && body.settings) {
+    const st = body.settings;
+    for (const k of ['ownerNumber', 'mayaNumber']) if (k in st) { const n = st[k] ? e164(st[k]) : ''; if (st[k] && !n) return out(400, { error: 'number', field: k }); s.settings[k] = n; }
+    if (Array.isArray(st.forwardingNumbers)) { const ns = st.forwardingNumbers.map(e164); if (ns.some((n) => !n)) return out(400, { error: 'number', field: 'forwardingNumbers' }); s.settings.forwardingNumbers = ns.slice(0, 5); }
+    if (s.settings.ownerNumber && s.settings.ownerNumber === s.settings.mayaNumber) return out(400, { error: 'loop_owner_is_maya' });
+  }
+  if (Array.isArray(body && body.contacts)) {
+    const list = [];
+    for (const c of body.contacts.slice(0, 500)) {
+      const n = e164(c && c.number); if (!n || !['vip', 'allowed', 'blocked'].includes(c.kind)) return out(400, { error: 'contact', number: c && c.number });
+      if (!list.some((x) => x.number === n)) list.push({ number: n, name: String(c.name || '').slice(0, 80), kind: c.kind });
+    }
+    s.contacts = list;
+  }
+  save(d, s); return out(200, { ok: true });
+}
+function remove(d, body) {
+  const g = ownerOk(d); if (g) return g;
+  const s = load(d), id = String(body && body.id || '');
+  if (body && body.kind === 'call' && s.calls[id]) { if (!['ended', 'rejected', 'message_taken'].includes(s.calls[id].state)) return out(409, { error: 'active' }); delete s.calls[id]; }
+  else if (body && body.kind === 'message') s.messages = s.messages.filter((m) => m.id !== id);
+  else if (body && body.kind === 'all_history') { for (const [k, c] of Object.entries(s.calls)) if (['ended', 'rejected', 'message_taken'].includes(c.state)) delete s.calls[k]; s.messages = []; }
+  else return out(404, { error: 'not_found' });
+  save(d, s); return out(200, { ok: true });
+}
+
+// Service on/off from the admin screen. OFF always works; ON needs the owner and Maya numbers set (a misconfigured
+// service would otherwise answer calls it cannot route). The switch is a file on the server (d.setSwitch).
+function setSwitch(d, body) {
+  const g = ownerOk(d); if (g) return g;
+  const on = body && body.on === true;
+  if (on) { const s = load(d); if (!e164(s.settings.ownerNumber) || !e164(s.settings.mayaNumber)) return out(409, { error: 'not_configured' }); }
+  try { d.setSwitch(on); } catch { return out(500, { error: 'switch' }); }
+  log(d, { ev: 'tel_switch', on }); return out(200, { ok: true, enabled: on });
+}
+
+// ---------- provider adapters ----------
+// Capability flags are the contract: serverTransfer=false means NO transfer at all (message only).
+function mockAdapter(opts = {}) {
+  const calls = [];
+  return {
+    name: 'mock', calls,
+    capabilities: () => ({ serverTransfer: opts.serverTransfer !== false, outbound: true }),
+    transfer: async (a) => { calls.push(['transfer', a]); return opts.failTransfer ? { ok: false } : { ok: true }; },
+    dial: async (a) => { calls.push(['dial', a]); return opts.failDial ? { ok: false } : { ok: true, callId: 'MOCK-OUT-' + calls.length }; },
+    hangup: async (a) => { calls.push(['hangup', a]); return { ok: true }; },
+  };
+}
+// Twilio: transfer = redirect the live call to <Dial> the owner (server-side, not by the model). Outbound goes through ElevenLabs.
+function twilioAdapter({ accountSid, authToken, fetch: f, placeOutbound, callerId }) {
+  const auth = 'Basic ' + Buffer.from(accountSid + ':' + authToken).toString('base64');
+  const call = (sid, form) => f('https://api.twilio.com/2010-04-01/Accounts/' + encodeURIComponent(accountSid) + '/Calls/' + encodeURIComponent(sid) + '.json', { method: 'POST', headers: { Authorization: auth, 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form).toString() });
+  const esc = (x) => String(x).replace(/[<>&"']/g, '');
+  return {
+    name: 'twilio',
+    capabilities: () => ({ serverTransfer: true, outbound: typeof placeOutbound === 'function' }),
+    transfer: async ({ providerCallId, to }) => { const r = await call(providerCallId, { Twiml: '<Response><Dial callerId="' + esc(callerId || '') + '" timeout="25">' + esc(to) + '</Dial></Response>' }); return { ok: !!(r && r.ok) }; },
+    hangup: async ({ callId }) => { const r = await call(callId, { Status: 'completed' }); return { ok: !!(r && r.ok) }; },
+    dial: async ({ to }) => (placeOutbound ? placeOutbound(to) : { ok: false }),
+  };
+}
+// Generic SIP trunk (e.g. an Israeli provider): no server-controlled transfer unless that provider exposes an API for it.
+function sipAdapter({ placeOutbound } = {}) {
+  return { name: 'sip', capabilities: () => ({ serverTransfer: false, outbound: typeof placeOutbound === 'function' }), transfer: async () => ({ ok: false }), dial: async ({ to }) => (placeOutbound ? placeOutbound(to) : { ok: false }), hangup: async () => ({ ok: false }) };
+}
+
+module.exports = { LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };

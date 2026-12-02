@@ -1,0 +1,96 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const api = vi.hoisted(() => ({
+  getTelOverview: vi.fn(), telDecide: vi.fn(async () => ({ ok: true, state: "approved" })), telSetSwitch: vi.fn(async () => ({ ok: true, enabled: true })),
+  telSaveConfig: vi.fn(async () => ({ ok: true })), telDialRequest: vi.fn(), telDialConfirm: vi.fn(async () => ({ ok: true, call_id: "X" })), telDelete: vi.fn(async () => ({ ok: true })),
+}));
+vi.mock("@/lib/api", async (orig) => ({ ...(await orig<typeof import("@/lib/api")>()), ...api, isMockMode: () => false }));
+vi.mock("@/components/app/PageHeader", () => ({ PageHeader: ({ title }: { title: string }) => <h1>{title}</h1> }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+import { ApiError } from "@/lib/api";
+import { TelephonyPage } from "@/routes/telephony";
+import { toast } from "sonner";
+
+const base = () => ({
+  enabled: true, provider: "mock", capabilities: { serverTransfer: true, outbound: true },
+  limits: { maxConcurrent: 1, callsPerDay: 20, maxCallSec: 600, monthlyBudgetUsd: 20, dialsPerDay: 5, retentionDays: 30 },
+  usage: { day: "", month: "", callsToday: 1, dialsToday: 0, costMonthUsd: 0.1 },
+  settings: { ownerNumber: "+972501111111", mayaNumber: "+97233333333", forwardingNumbers: [] as string[] },
+  contacts: [{ number: "+972502222222", name: "אמא", kind: "vip" as const }],
+  calls: [
+    { id: "CA1", from: "+972504444444", to: "+97233333333", kind: "unknown", name: "דני", reason: "פגישה", state: "awaiting_owner", startedAt: Date.now(), durationSec: 0, costUsd: 0, summary: "", decision: { id: "DEC1", expiresAt: Date.now() + 100_000 }, transferBlocked: "" },
+    { id: "CA0", from: "+972505555555", to: "", kind: "unknown", name: "רון", reason: "", state: "message_taken", startedAt: Date.now() - 9e5, durationSec: 40, costUsd: 0.07, summary: "השאיר הודעה", decision: null, transferBlocked: "loop_forwarded_from_owner" },
+  ],
+  messages: [] as never[],
+});
+beforeEach(() => { vi.clearAllMocks(); api.getTelOverview.mockResolvedValue(base()); });
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+const ready = async () => { render(<TelephonyPage />); await screen.findByText("השירות פעיל"); };
+
+describe("telephony admin screen", () => {
+  it("shows the pending caller and sends the owner's decision bound to that decision id", async () => {
+    await ready();
+    expect(screen.getByRole("region", { name: "שיחה ממתינה להחלטה" })).toHaveTextContent("סיבה: פגישה");
+    fireEvent.click(screen.getByRole("button", { name: "העבר אליי" }));
+    await waitFor(() => expect(api.telDecide).toHaveBeenCalledWith("CA1", "DEC1", "approve"));
+  });
+  it("decline and leave-a-message are separate explicit actions", async () => {
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "דחה" })); await waitFor(() => expect(api.telDecide).toHaveBeenCalledWith("CA1", "DEC1", "decline"));
+    fireEvent.click(screen.getByRole("button", { name: "שתשאיר הודעה" })); await waitFor(() => expect(api.telDecide).toHaveBeenCalledWith("CA1", "DEC1", "message"));
+  });
+  it("history shows state, duration, cost, summary and why a transfer was blocked", async () => {
+    await ready();
+    expect(screen.getByText(/הודעה נרשמה · 0:40 · \$0.07/)).toBeInTheDocument();
+    expect(screen.getByText("השאיר הודעה")).toBeInTheDocument();
+    expect(screen.getByText(/מניעת לולאה: השיחה הופנתה מהקו שלך/)).toBeInTheDocument();
+  });
+  it("on/off switch calls the server; a server refusal is shown in Hebrew", async () => {
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "כבה" })); await waitFor(() => expect(api.telSetSwitch).toHaveBeenCalledWith(false));
+    api.getTelOverview.mockResolvedValue({ ...base(), enabled: false });
+    api.telSetSwitch.mockRejectedValueOnce(new ApiError("יש להגדיר את המספר שלך ואת המספר של מאיה לפני ההפעלה.", 409));
+    cleanup(); render(<TelephonyPage />); await screen.findByText("השירות כבוי");
+    fireEvent.click(screen.getByRole("button", { name: "הפעל" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("יש להגדיר את המספר שלך ואת המספר של מאיה לפני ההפעלה."));
+  });
+  it("outbound dialing is two steps: request shows the exact number, confirm sends the approval id with that same number", async () => {
+    api.telDialRequest.mockResolvedValue({ approval_id: "AP1", to: "+972506666666", expires_in: 120 });
+    await ready(); fireEvent.click(screen.getByRole("tab", { name: "חיוג" }));
+    fireEvent.change(screen.getByLabelText("מספר לחיוג"), { target: { value: "050-6666666" } });
+    fireEvent.click(screen.getByRole("button", { name: /בקש אישור לחיוג/ }));
+    expect(await screen.findByRole("alertdialog", { name: "אישור חיוג" })).toHaveTextContent("+972506666666");
+    expect(api.telDialConfirm).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /אשר וחייג/ }));
+    await waitFor(() => expect(api.telDialConfirm).toHaveBeenCalledWith("AP1", "+972506666666"));
+  });
+  it("dialing is not offered when the service is off", async () => {
+    api.getTelOverview.mockResolvedValue({ ...base(), enabled: false });
+    render(<TelephonyPage />); await screen.findByText("השירות כבוי");
+    fireEvent.click(screen.getByRole("tab", { name: "חיוג" }));
+    expect(screen.getByText("החיוג זמין רק כשהשירות פעיל.")).toBeInTheDocument(); expect(screen.queryByLabelText("מספר לחיוג")).toBeNull();
+  });
+  it("contacts: add a blocked number and save the whole list", async () => {
+    await ready(); fireEvent.click(screen.getByRole("tab", { name: "אנשי קשר" }));
+    fireEvent.change(screen.getByLabelText("שם"), { target: { value: "ספאם" } });
+    fireEvent.change(screen.getByLabelText("מספר"), { target: { value: "050-9999999" } });
+    fireEvent.change(screen.getByLabelText("סוג"), { target: { value: "blocked" } });
+    fireEvent.click(screen.getByRole("button", { name: /הוסף/ }));
+    fireEvent.click(screen.getByRole("button", { name: "שמור אנשי קשר" }));
+    await waitFor(() => expect(api.telSaveConfig).toHaveBeenCalledWith({ contacts: [{ number: "+972502222222", name: "אמא", kind: "vip" }, { number: "050-9999999", name: "ספאם", kind: "blocked" }] }));
+  });
+  it("delete-all needs a confirmation; cancelling sends nothing", async () => {
+    await ready();
+    const c = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    fireEvent.click(screen.getByRole("button", { name: /מחק את כל ההיסטוריה/ })); expect(api.telDelete).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /מחק את כל ההיסטוריה/ })); await waitFor(() => expect(api.telDelete).toHaveBeenCalledWith("all_history"));
+    c.mockRestore();
+  });
+  it("an expired decision disables the buttons", async () => {
+    api.getTelOverview.mockResolvedValue({ ...base(), calls: [{ ...base().calls[0]!, decision: { id: "DEC1", expiresAt: Date.now() - 1 } }] });
+    render(<TelephonyPage />); await screen.findByText("השירות פעיל");
+    expect(screen.getByRole("button", { name: "העבר אליי" })).toBeDisabled();
+    await act(async () => {});
+  });
+});

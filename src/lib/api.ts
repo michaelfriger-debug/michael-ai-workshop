@@ -1067,3 +1067,45 @@ export async function extendVoiceSession(): Promise<number> {
   if (!res.ok || typeof body.maxSeconds !== "number") throw new ApiError(VOICE_ERRORS[body.error ?? ""] ?? hebrewError(res.status), res.status);
   return body.maxSeconds;
 }
+
+// ---------------- Telephony (Hermes / Maya on the phone) ----------------
+// Owner-only admin API. The server enforces every rule (auth, approvals, limits); the browser only shows state and sends
+// explicit owner actions. No provider credentials ever reach the browser.
+export type TelContactKind = "vip" | "allowed" | "blocked";
+export interface TelContact { number: string; name: string; kind: TelContactKind }
+export interface TelCall { id: string; from: string; to: string; kind: string; name: string; reason: string; state: string; startedAt: number; durationSec: number; costUsd: number; summary: string; decision: { id: string; expiresAt: number } | null; transferBlocked: string }
+export interface TelMessage { id: string; callId: string; at: number; from: string; name: string; callback: string; subject: string; urgency: string; text: string; read: boolean }
+export interface TelOverview {
+  enabled: boolean; provider: string; capabilities: { serverTransfer?: boolean; outbound?: boolean };
+  limits: { maxConcurrent: number; callsPerDay: number; maxCallSec: number; monthlyBudgetUsd: number; dialsPerDay: number; retentionDays: number };
+  usage: { day: string; month: string; callsToday: number; dialsToday: number; costMonthUsd: number };
+  settings: { ownerNumber: string; mayaNumber: string; forwardingNumbers: string[] };
+  contacts: TelContact[]; calls: TelCall[]; messages: TelMessage[];
+}
+const TEL_ERRORS: Record<string, string> = {
+  disabled: "שירות הטלפוניה כבוי.", not_configured: "יש להגדיר את המספר שלך ואת המספר של מאיה לפני ההפעלה.",
+  expired: "פג תוקף הבקשה.", already_decided: "כבר התקבלה החלטה לשיחה הזו.", stale_decision: "הבקשה התעדכנה. רענן את המסך.",
+  number: "מספר טלפון לא תקין.", contact: "איש קשר לא תקין.", loop_owner_is_maya: "המספר שלך לא יכול להיות המספר של מאיה.",
+  loop_dial_self: "אי אפשר לחייג למספר של מאיה.", blocked_number: "המספר חסום.", dial_limit: "הגעת למגבלת החיוגים היומית.",
+  budget: "הגעת לתקציב החודשי.", number_mismatch: "המספר לא תואם לאישור.", used: "האישור כבר נוצל.", busy: "יש שיחה פעילה.",
+  provider: "ספק הטלפוניה לא הצליח לחייג.", active: "אי אפשר למחוק שיחה פעילה.", auth: "אין הרשאה.", origin: "הבקשה נדחתה.",
+};
+async function telCall<T>(path: string, init?: RequestInit): Promise<T> {
+  if (isMockMode()) throw new ApiError("פעולות טלפוניה זמינות רק באתר האמיתי.", 0);
+  let res: Response;
+  try { res = await fetch(path, { ...init, signal: AbortSignal.timeout(20_000) }); } catch { throw new ApiError(hebrewError(undefined)); }
+  let body: Record<string, unknown> = {};
+  try { body = await res.json(); } catch { /* keep empty */ }
+  if (!res.ok) throw new ApiError(TEL_ERRORS[String(body["error"] ?? "")] ?? hebrewError(res.status), res.status);
+  return body as T;
+}
+export async function getTelOverview(): Promise<TelOverview> {
+  if (isMockMode()) { const { mockTelOverview } = await import("@/mocks/telephony"); return structuredClone(mockTelOverview); }
+  return telCall<TelOverview>("/api/tel/overview", { cache: "no-store" });
+}
+export const telDecide = (call_id: string, decision_id: string, action: "approve" | "decline" | "message") => telCall<{ ok: boolean; state: string }>("/api/tel/decide", postJson({ call_id, decision_id, action }));
+export const telSetSwitch = (on: boolean) => telCall<{ ok: boolean; enabled: boolean }>("/api/tel/switch", postJson({ on }));
+export const telSaveConfig = (body: { settings?: Partial<TelOverview["settings"]>; contacts?: TelContact[] }) => telCall<{ ok: boolean }>("/api/tel/config", postJson(body));
+export const telDialRequest = (to: string, purpose: string) => telCall<{ approval_id: string; to: string; expires_in: number }>("/api/tel/dial/request", postJson({ to, purpose }));
+export const telDialConfirm = (approval_id: string, to: string) => telCall<{ ok: boolean; call_id: string }>("/api/tel/dial/confirm", postJson({ approval_id, to }));
+export const telDelete = (kind: "call" | "message" | "all_history", id = "") => telCall<{ ok: boolean }>("/api/tel/delete", postJson({ kind, id }));

@@ -1,0 +1,33 @@
+// ---------- Telephony control plane (Hermes / Maya on the phone; no audio here) ---------- // telephony v1
+const TEL = require("./telephony.js");
+const TEL_STATE_FILE = path.join(DATA_DIR, "telephony.json");
+const TEL_ON_FILE = path.join(DATA_DIR, "tel-on"); // service is OFF unless this file exists (instant stop = delete it)
+const TEL_SECRET = (name) => fs.readFileSync(path.join(process.env.MAI_TEL_SECRETS_DIR || "/opt/michael-ai/telephony", name), "utf8").trim();
+const telProvider = () => { try { return JSON.parse(fs.readFileSync(path.join(process.env.MAI_TEL_SECRETS_DIR || "/opt/michael-ai/telephony", "provider.json"), "utf8")); } catch { return null; } };
+const telAdapter = () => {
+  const p = telProvider();
+  if (!p || p.provider !== "twilio") return TEL.sipAdapter(); // no provider configured = no transfer, no dialing
+  const placeOutbound = async (to) => {
+    const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), 15000);
+    try {
+      const r = await fetch("https://api.elevenlabs.io/v1/convai/twilio/outbound-call", { method: "POST", headers: { "xi-api-key": fs.readFileSync(TTS_KEY_FILE, "utf8").trim(), "Content-Type": "application/json" }, body: JSON.stringify({ agent_id: p.agentId, agent_phone_number_id: p.agentPhoneNumberId, to_number: to }), signal: ctrl.signal });
+      if (!r.ok) { console.error("tel outbound status:", r.status); return { ok: false }; }
+      const j = await r.json(); return { ok: true, callId: (j && (j.callSid || j.call_sid || j.conversation_id)) || "" };
+    } finally { clearTimeout(t); }
+  };
+  return TEL.twilioAdapter({ accountSid: p.accountSid, authToken: TEL_SECRET("twilio.auth"), fetch, callerId: p.mayaNumber, placeOutbound: p.agentPhoneNumberId ? placeOutbound : null });
+};
+const telDeps = (req) => ({
+  headers: req.headers, now: Date.now(), adapter: telAdapter(),
+  readGatewayToken: () => fs.readFileSync(process.env.MAI_API_WRITE_TOKEN_FILE || "/opt/michael-ai/api-write.token", "utf8"),
+  readToolToken: () => TEL_SECRET("tool.token"), readWebhookSecret: () => TEL_SECRET("elevenlabs-webhook.secret"), readTwilioAuth: () => TEL_SECRET("twilio.auth"),
+  killed: () => !fs.existsSync(TEL_ON_FILE),
+  readState: () => { try { return JSON.parse(fs.readFileSync(TEL_STATE_FILE, "utf8")); } catch { return null; } },
+  writeState: s => { const tmp = TEL_STATE_FILE + ".tmp"; fs.writeFileSync(tmp, JSON.stringify(s), { mode: 0o600 }); fs.renameSync(tmp, TEL_STATE_FILE); },
+  push: p => sendPushToAll(p),
+  setSwitch: on => { if (on) fs.writeFileSync(TEL_ON_FILE, ""); else fs.rmSync(TEL_ON_FILE, { force: true }); },
+  log: e => console.log("tel " + JSON.stringify(e)),
+});
+const TEL_SWEEP = setInterval(() => { if (fs.existsSync(TEL_STATE_FILE)) TEL.sweep(telDeps({ headers: {} })).catch(() => {}); }, 60000);
+if (TEL_SWEEP.unref) TEL_SWEEP.unref();
+const telRaw = (req) => new Promise((resolve, reject) => { let d = ""; const t = setTimeout(() => reject(new Error("body timeout")), 20000); req.on("data", c => { d += c; if (d.length > 1e6) { clearTimeout(t); reject(new Error("too large")); } }); req.on("end", () => { clearTimeout(t); resolve(d); }); req.on("error", e => { clearTimeout(t); reject(e); }); });

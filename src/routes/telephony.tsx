@@ -1,0 +1,245 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
+import { Phone, PhoneCall, PhoneOff, Star, Ban, Trash2, Plus, ShieldCheck, Power } from "lucide-react";
+import { PageHeader } from "@/components/app/PageHeader";
+import { Btn } from "@/components/app/ui";
+import { getTelOverview, telDecide, telDelete, telDialConfirm, telDialRequest, telSaveConfig, telSetSwitch, ApiError, isMockMode, type TelCall, type TelContact, type TelContactKind, type TelOverview } from "@/lib/api";
+import { cn } from "@/lib/utils";
+
+export const Route = createFileRoute("/telephony")({
+  head: () => ({ meta: [{ title: "טלפוניה · Michael AI" }, { name: "description", content: "מאיה עונה לטלפון: שיחות, הודעות ואנשי קשר" }] }),
+  component: TelephonyPage,
+});
+
+const STATE: Record<string, string> = {
+  screening: "מאיה מבררת", awaiting_owner: "ממתין להחלטה שלך", transferring: "מעביר אליך", transferred: "הועבר אליך",
+  taking_message: "מאיה לוקחת הודעה", message_taken: "הודעה נרשמה", ended: "הסתיים", rejected: "נחסם", outbound: "שיחה יוצאת",
+};
+const KIND: Record<string, string> = { vip: "VIP", allowed: "מורשה", blocked: "חסום", unknown: "לא מוכר", outbound: "יוצאת" };
+const BLOCKED: Record<string, string> = {
+  provider_cannot_transfer: "הספק לא תומך בהעברה מהשרת", provider_error: "הספק נכשל בהעברה", no_owner_number: "לא הוגדר המספר שלך",
+  loop_caller_is_owner_or_maya: "מניעת לולאה: המתקשר הוא אתה או מאיה", loop_forwarded_from_owner: "מניעת לולאה: השיחה הופנתה מהקו שלך",
+  loop_recent_transfer: "מניעת לולאה: הועברה שיחה אליך ממש עכשיו", already_transferred: "כבר הועברה פעם אחת", loop_owner_is_maya: "המספר שלך זהה למספר של מאיה",
+};
+const fmtTime = (t: number) => new Date(t).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" });
+const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+const errMsg = (e: unknown, f: string) => (e instanceof ApiError ? e.message : f);
+type Tab = "calls" | "messages" | "contacts" | "settings" | "dial";
+
+export function TelephonyPage() {
+  const [data, setData] = useState<TelOverview | null>(null);
+  const [tab, setTab] = useState<Tab>("calls");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    try { setData(await getTelOverview()); setError(null); } catch (e) { setError(errMsg(e, "טעינת הטלפוניה נכשלה")); }
+  }, []);
+  useEffect(() => { void load(); const t = setInterval(() => { void load(); }, 5000); return () => clearInterval(t); }, [load]);
+
+  const act = async (fn: () => Promise<unknown>, ok: string) => {
+    if (busy) return; setBusy(true);
+    try { await fn(); toast.success(ok); await load(); } catch (e) { toast.error(errMsg(e, "הפעולה נכשלה")); } finally { setBusy(false); }
+  };
+  const pending = (data?.calls ?? []).filter((c) => c.decision);
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <PageHeader title="טלפוניה · מאיה" />
+      <main className="mx-auto w-full max-w-3xl flex-1 space-y-4 overflow-y-auto p-3 md:p-5">
+        {isMockMode() && <p className="rounded-lg bg-muted p-3 text-sm">מצב הדגמה: נתונים לדוגמה בלבד, בלי חיבור לשרת.</p>}
+        {error && <p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{error}</p>}
+        {data && (
+          <>
+            <section aria-label="מצב השירות" className="flex flex-wrap items-center gap-3 rounded-xl border border-border p-3">
+              <Power className={cn("size-5", data.enabled ? "text-green-600" : "text-muted-foreground")} aria-hidden />
+              <div className="min-w-0 flex-1">
+                <p className="font-medium">{data.enabled ? "השירות פעיל" : "השירות כבוי"}</p>
+                <p className="text-xs text-muted-foreground">ספק: {data.provider} · העברת שיחה מהשרת: {data.capabilities.serverTransfer ? "נתמכת" : "לא נתמכת (רק הודעות)"} · היום: {data.usage.callsToday}/{data.limits.callsPerDay} שיחות · החודש: ${data.usage.costMonthUsd.toFixed(2)} מתוך ${data.limits.monthlyBudgetUsd}</p>
+              </div>
+              <Btn variant={data.enabled ? "danger" : "primary"} disabled={busy} onClick={() => void act(() => telSetSwitch(!data.enabled), data.enabled ? "השירות כובה" : "השירות הופעל")}>
+                {data.enabled ? "כבה" : "הפעל"}
+              </Btn>
+            </section>
+
+            {pending.map((c) => <DecisionCard key={c.id} call={c} busy={busy} onAct={(a) => void act(() => telDecide(c.id, c.decision!.id, a), a === "approve" ? "השיחה תועבר אליך" : a === "decline" ? "השיחה נדחתה" : "מאיה תיקח הודעה")} />)}
+
+            <nav role="tablist" aria-label="אזורי טלפוניה" className="flex gap-1 overflow-x-auto">
+              {([["calls", "שיחות"], ["messages", `הודעות (${data.messages.filter((m) => !m.read).length})`], ["contacts", "אנשי קשר"], ["dial", "חיוג"], ["settings", "הגדרות"]] as [Tab, string][]).map(([k, l]) => (
+                <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={cn("min-h-11 shrink-0 rounded-lg px-3 text-sm", tab === k ? "bg-accent font-medium" : "hover:bg-accent/60")}>{l}</button>
+              ))}
+            </nav>
+
+            {tab === "calls" && <CallsList calls={data.calls} busy={busy} onDelete={(id) => void act(() => telDelete("call", id), "השיחה נמחקה")} onDeleteAll={() => { if (window.confirm("למחוק את כל ההיסטוריה וההודעות? אי אפשר לשחזר.")) void act(() => telDelete("all_history"), "ההיסטוריה נמחקה"); }} retentionDays={data.limits.retentionDays} />}
+            {tab === "messages" && (
+              <ul className="space-y-2">
+                {data.messages.length === 0 && <li className="text-sm text-muted-foreground">אין הודעות.</li>}
+                {data.messages.map((m) => (
+                  <li key={m.id} className="rounded-xl border border-border p-3">
+                    <div className="flex items-start gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-medium">{m.name || "מתקשר"} <span className="text-xs text-muted-foreground" dir="ltr">{m.callback}</span>{m.urgency === "high" && <span className="ms-2 text-xs text-destructive">דחוף</span>}</p>
+                        <p className="text-sm">{m.subject}</p>
+                        {m.text && <p className="text-sm text-muted-foreground">{m.text}</p>}
+                        <p className="text-xs text-muted-foreground">{fmtTime(m.at)}</p>
+                      </div>
+                      <Btn variant="ghost" aria-label="מחק הודעה" disabled={busy} onClick={() => void act(() => telDelete("message", m.id), "ההודעה נמחקה")}><Trash2 className="size-4" /></Btn>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {tab === "contacts" && <Contacts initial={data.contacts} busy={busy} onSave={(list) => void act(() => telSaveConfig({ contacts: list }), "אנשי הקשר נשמרו")} />}
+            {tab === "dial" && <Dial enabled={data.enabled} canDial={!!data.capabilities.outbound} limit={data.limits.dialsPerDay} used={data.usage.dialsToday} />}
+            {tab === "settings" && <Settings data={data} busy={busy} onSave={(s) => void act(() => telSaveConfig({ settings: s }), "ההגדרות נשמרו")} />}
+          </>
+        )}
+      </main>
+    </div>
+  );
+}
+
+function DecisionCard({ call, busy, onAct }: { call: TelCall; busy: boolean; onAct: (a: "approve" | "decline" | "message") => void }) {
+  const [left, setLeft] = useState(() => Math.max(0, Math.ceil(((call.decision?.expiresAt ?? 0) - Date.now()) / 1000)));
+  useEffect(() => { const t = setInterval(() => setLeft(Math.max(0, Math.ceil(((call.decision?.expiresAt ?? 0) - Date.now()) / 1000))), 1000); return () => clearInterval(t); }, [call.decision?.expiresAt]);
+  return (
+    <section aria-label="שיחה ממתינה להחלטה" className="space-y-3 rounded-xl border-2 border-primary p-3">
+      <p className="flex items-center gap-2 font-medium"><PhoneCall className="size-5" aria-hidden /> {call.name || "מתקשר"} {call.kind === "vip" && <Star className="size-4" aria-label="VIP" />} <span className="text-sm text-muted-foreground" dir="ltr">{call.from || "חסוי"}</span></p>
+      <p className="text-sm">סיבה: {call.reason || "לא נמסרה"}</p>
+      <p className="text-xs text-muted-foreground">{left > 0 ? `נותרו ${left} שניות להחלטה. בלי החלטה, מאיה תיקח הודעה.` : "פג הזמן. מאיה לוקחת הודעה."}</p>
+      <div className="grid grid-cols-3 gap-2">
+        <Btn variant="primary" disabled={busy || left === 0} onClick={() => onAct("approve")}>העבר אליי</Btn>
+        <Btn disabled={busy || left === 0} onClick={() => onAct("message")}>שתשאיר הודעה</Btn>
+        <Btn variant="danger" disabled={busy || left === 0} onClick={() => onAct("decline")}>דחה</Btn>
+      </div>
+    </section>
+  );
+}
+
+function CallsList({ calls, busy, onDelete, onDeleteAll, retentionDays }: { calls: TelCall[]; busy: boolean; onDelete: (id: string) => void; onDeleteAll: () => void; retentionDays: number }) {
+  return (
+    <div className="space-y-2">
+      <p className="text-xs text-muted-foreground">תמלולים וסיכומים נשמרים {retentionDays} יום ונמחקים אוטומטית. הקלטות שמע לא נשמרות.</p>
+      {calls.length === 0 && <p className="text-sm text-muted-foreground">אין שיחות.</p>}
+      <ul className="space-y-2">
+        {calls.map((c) => {
+          const done = ["ended", "rejected", "message_taken"].includes(c.state);
+          return (
+            <li key={c.id} className="rounded-xl border border-border p-3">
+              <div className="flex items-start gap-2">
+                {c.kind === "blocked" ? <Ban className="mt-1 size-4" aria-hidden /> : c.kind === "outbound" ? <Phone className="mt-1 size-4" aria-hidden /> : <PhoneCall className="mt-1 size-4" aria-hidden />}
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium">{c.name || (c.kind === "outbound" ? c.to : c.from) || "חסוי"} <span className="text-xs text-muted-foreground">· {KIND[c.kind] ?? c.kind}</span></p>
+                  <p className="text-sm">{STATE[c.state] ?? c.state}{c.durationSec ? ` · ${mmss(c.durationSec)}` : ""}{c.costUsd ? ` · $${c.costUsd.toFixed(2)}` : ""}</p>
+                  {c.reason && <p className="text-sm text-muted-foreground">סיבה: {c.reason}</p>}
+                  {c.summary && <p className="text-sm">{c.summary}</p>}
+                  {c.transferBlocked && <p className="text-xs text-destructive">לא הועבר: {BLOCKED[c.transferBlocked] ?? c.transferBlocked}</p>}
+                  <p className="text-xs text-muted-foreground">{fmtTime(c.startedAt)}</p>
+                </div>
+                {done && <Btn variant="ghost" aria-label="מחק שיחה" disabled={busy} onClick={() => onDelete(c.id)}><Trash2 className="size-4" /></Btn>}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {calls.length > 0 && <Btn variant="danger" disabled={busy} onClick={onDeleteAll}><Trash2 className="size-4" /> מחק את כל ההיסטוריה</Btn>}
+    </div>
+  );
+}
+
+function Contacts({ initial, busy, onSave }: { initial: TelContact[]; busy: boolean; onSave: (l: TelContact[]) => void }) {
+  const [list, setList] = useState<TelContact[]>(initial);
+  const [n, setN] = useState({ name: "", number: "", kind: "vip" as TelContactKind });
+  useEffect(() => setList(initial), [initial]);
+  const dirty = JSON.stringify(list) !== JSON.stringify(initial);
+  return (
+    <div className="space-y-3">
+      <ul className="space-y-2">
+        {list.length === 0 && <li className="text-sm text-muted-foreground">אין אנשי קשר.</li>}
+        {list.map((c, i) => (
+          <li key={c.number} className="flex items-center gap-2 rounded-xl border border-border p-2">
+            <span className="min-w-0 flex-1 truncate">{c.name || "ללא שם"} <span className="text-xs text-muted-foreground" dir="ltr">{c.number}</span></span>
+            <select aria-label={`סוג עבור ${c.name || c.number}`} value={c.kind} onChange={(e) => setList((p) => p.map((x, j) => (j === i ? { ...x, kind: e.target.value as TelContactKind } : x)))} className="min-h-11 rounded-lg border border-border bg-background px-2 text-sm">
+              <option value="vip">VIP</option><option value="allowed">מורשה</option><option value="blocked">חסום</option>
+            </select>
+            <Btn variant="ghost" aria-label={`הסר ${c.name || c.number}`} onClick={() => setList((p) => p.filter((_, j) => j !== i))}><Trash2 className="size-4" /></Btn>
+          </li>
+        ))}
+      </ul>
+      <div className="grid gap-2 rounded-xl border border-dashed border-border p-2 sm:grid-cols-[1fr_1fr_auto_auto]">
+        <input aria-label="שם" placeholder="שם" value={n.name} onChange={(e) => setN({ ...n, name: e.target.value })} className="min-h-11 rounded-lg border border-border bg-background px-3" />
+        <input aria-label="מספר" placeholder="050-0000000" dir="ltr" inputMode="tel" value={n.number} onChange={(e) => setN({ ...n, number: e.target.value })} className="min-h-11 rounded-lg border border-border bg-background px-3" />
+        <select aria-label="סוג" value={n.kind} onChange={(e) => setN({ ...n, kind: e.target.value as TelContactKind })} className="min-h-11 rounded-lg border border-border bg-background px-2">
+          <option value="vip">VIP</option><option value="allowed">מורשה</option><option value="blocked">חסום</option>
+        </select>
+        <Btn disabled={!n.number.trim()} onClick={() => { setList((p) => [...p, { ...n, number: n.number.trim() }]); setN({ name: "", number: "", kind: "vip" }); }}><Plus className="size-4" /> הוסף</Btn>
+      </div>
+      <Btn variant="primary" disabled={busy || !dirty} onClick={() => onSave(list)}>שמור אנשי קשר</Btn>
+      <p className="text-xs text-muted-foreground">השרת בודק כל מספר. מספר לא תקין לא יישמר.</p>
+    </div>
+  );
+}
+
+function Dial({ enabled, canDial, limit, used }: { enabled: boolean; canDial: boolean; limit: number; used: number }) {
+  const [to, setTo] = useState(""); const [purpose, setPurpose] = useState("");
+  const [approval, setApproval] = useState<{ id: string; to: string; until: number } | null>(null);
+  const [left, setLeft] = useState(0); const [busy, setBusy] = useState(false);
+  useEffect(() => { if (!approval) return; const t = setInterval(() => { const l = Math.max(0, Math.ceil((approval.until - Date.now()) / 1000)); setLeft(l); if (l === 0) setApproval(null); }, 500); return () => clearInterval(t); }, [approval]);
+  const request = async () => {
+    setBusy(true);
+    try { const r = await telDialRequest(to, purpose); setApproval({ id: r.approval_id, to: r.to, until: Date.now() + r.expires_in * 1000 }); setLeft(r.expires_in); }
+    catch (e) { toast.error(errMsg(e, "הבקשה נכשלה")); } finally { setBusy(false); }
+  };
+  const confirm = async () => {
+    if (!approval) return; setBusy(true);
+    try { await telDialConfirm(approval.id, approval.to); toast.success("מאיה מחייגת"); setApproval(null); setTo(""); setPurpose(""); }
+    catch (e) { toast.error(errMsg(e, "החיוג נכשל")); setApproval(null); } finally { setBusy(false); }
+  };
+  if (!enabled) return <p className="text-sm text-muted-foreground">החיוג זמין רק כשהשירות פעיל.</p>;
+  if (!canDial) return <p className="text-sm text-muted-foreground">ספק הטלפוניה הנוכחי לא תומך בחיוג יוצא.</p>;
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-muted-foreground">כל חיוג דורש שני שלבים: בקשה ואישור עבור אותו מספר, בתוך 2 דקות. היום: {used}/{limit} חיוגים.</p>
+      {!approval ? (
+        <div className="grid gap-2">
+          <input aria-label="מספר לחיוג" placeholder="050-0000000" dir="ltr" inputMode="tel" value={to} onChange={(e) => setTo(e.target.value)} className="min-h-11 rounded-lg border border-border bg-background px-3" />
+          <input aria-label="מטרת השיחה" placeholder="מטרת השיחה (למשל קביעת תור)" value={purpose} onChange={(e) => setPurpose(e.target.value)} className="min-h-11 rounded-lg border border-border bg-background px-3" />
+          <Btn variant="primary" disabled={busy || !to.trim()} onClick={() => void request()}><ShieldCheck className="size-4" /> בקש אישור לחיוג</Btn>
+        </div>
+      ) : (
+        <div role="alertdialog" aria-label="אישור חיוג" className="space-y-2 rounded-xl border-2 border-primary p-3">
+          <p>מאיה תחייג אל <b dir="ltr">{approval.to}</b>{purpose ? ` · ${purpose}` : ""}</p>
+          <p className="text-xs text-muted-foreground">האישור תקף עוד {left} שניות.</p>
+          <div className="grid grid-cols-2 gap-2">
+            <Btn variant="primary" disabled={busy} onClick={() => void confirm()}><PhoneCall className="size-4" /> אשר וחייג</Btn>
+            <Btn disabled={busy} onClick={() => setApproval(null)}><PhoneOff className="size-4" /> בטל</Btn>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Settings({ data, busy, onSave }: { data: TelOverview; busy: boolean; onSave: (s: TelOverview["settings"]) => void }) {
+  const [s, setS] = useState(data.settings);
+  useEffect(() => setS(data.settings), [data.settings]);
+  const field = "min-h-11 w-full rounded-lg border border-border bg-background px-3";
+  return (
+    <div className="space-y-3">
+      <label className="block text-sm">המספר שלי (לשם מועברות שיחות שאישרת)<input dir="ltr" inputMode="tel" value={s.ownerNumber} onChange={(e) => setS({ ...s, ownerNumber: e.target.value })} className={field} /></label>
+      <label className="block text-sm">המספר של מאיה (מספר הטלפוניה)<input dir="ltr" inputMode="tel" value={s.mayaNumber} onChange={(e) => setS({ ...s, mayaNumber: e.target.value })} className={field} /></label>
+      <label className="block text-sm">קווים שמפנים אל מאיה (למשל Partner), מופרדים בפסיק<input dir="ltr" value={s.forwardingNumbers.join(", ")} onChange={(e) => setS({ ...s, forwardingNumbers: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} className={field} /></label>
+      <p className="text-xs text-muted-foreground">שיחה שהופנתה מאחד הקווים האלה, או מהמספר שלך, לא תועבר אליך בחזרה. כך נמנעת לולאה.</p>
+      <Btn variant="primary" disabled={busy} onClick={() => onSave(s)}>שמור הגדרות</Btn>
+      <dl className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-3 text-sm">
+        <dt>שיחות במקביל</dt><dd>{data.limits.maxConcurrent}</dd>
+        <dt>שיחות ביום</dt><dd>{data.limits.callsPerDay}</dd>
+        <dt>משך שיחה מרבי</dt><dd>{Math.round(data.limits.maxCallSec / 60)} דקות</dd>
+        <dt>תקציב חודשי</dt><dd>${data.limits.monthlyBudgetUsd}</dd>
+        <dt>חיוגים ביום</dt><dd>{data.limits.dialsPerDay}</dd>
+        <dt>שמירת תמלולים</dt><dd>{data.limits.retentionDays} יום</dd>
+      </dl>
+      <p className="text-xs text-muted-foreground">המגבלות קבועות בשרת. מחירי הספקים הם הערכה עד לאימות רשמי.</p>
+    </div>
+  );
+}

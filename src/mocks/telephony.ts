@@ -1,0 +1,24 @@
+// Demo data for the telephony admin screen (mock/demo hosts only). Fictional numbers and people.
+import type { TelOverview } from "@/lib/api";
+
+const now = Date.now();
+export const mockTelOverview: TelOverview = {
+  enabled: false,
+  provider: "mock",
+  capabilities: { serverTransfer: true, outbound: true },
+  limits: { maxConcurrent: 1, callsPerDay: 20, maxCallSec: 600, monthlyBudgetUsd: 20, dialsPerDay: 5, retentionDays: 30 },
+  usage: { day: "", month: "", callsToday: 2, dialsToday: 0, costMonthUsd: 0.31 },
+  settings: { ownerNumber: "+972500000001", mayaNumber: "+97230000002", forwardingNumbers: [] },
+  contacts: [
+    { number: "+972500000011", name: "אמא", kind: "vip" },
+    { number: "+972500000012", name: "רואה חשבון", kind: "allowed" },
+    { number: "+972500000099", name: "ספאם", kind: "blocked" },
+  ],
+  calls: [
+    { id: "demo-1", from: "+972500000013", to: "+97230000002", kind: "unknown", name: "דני", reason: "הצעת עבודה", state: "awaiting_owner", startedAt: now - 20_000, durationSec: 0, costUsd: 0, summary: "", decision: { id: "demo-decision", expiresAt: now + 100_000 }, transferBlocked: "" },
+    { id: "demo-2", from: "+972500000011", to: "+97230000002", kind: "vip", name: "אמא", reason: "שאלה קצרה", state: "ended", startedAt: now - 3_600_000, durationSec: 84, costUsd: 0.14, summary: "ביקשה שתחזור אליה אחרי העבודה.", decision: null, transferBlocked: "" },
+  ],
+  messages: [
+    { id: "m-1", callId: "demo-2", at: now - 3_550_000, from: "+972500000011", name: "אמא", callback: "+972500000011", subject: "תחזור אליי", urgency: "normal", text: "אחרי העבודה", read: false },
+  ],
+};

@@ -1,0 +1,27 @@
+  // ---------- Telephony routes (see telephony.js: tool token, gateway secret, webhook signatures) ---------- // telephony v1 route
+  if (req.url && req.url.split("?")[0].startsWith("/api/tel/")) {
+    const tp = req.url.split("?")[0], M = req.method;
+    try {
+      let r = null;
+      const json = async () => { try { return JSON.parse((await telRaw(req)) || "{}"); } catch { return null; } };
+      if (M === "POST" && tp === "/api/tel/el/init") r = TEL.init(telDeps(req), await json());
+      else if (M === "POST" && tp === "/api/tel/tool/screen") r = await TEL.screen(telDeps(req), await json());
+      else if (M === "POST" && tp === "/api/tel/tool/decision") r = await TEL.checkDecision(telDeps(req), await json());
+      else if (M === "POST" && tp === "/api/tel/tool/message") r = TEL.takeMessage(telDeps(req), await json());
+      else if (M === "POST" && tp === "/api/tel/el/post") r = TEL.postCall(telDeps(req), await telRaw(req), req.headers);
+      else if (M === "POST" && tp === "/api/tel/twilio/status") { const raw = await telRaw(req); const p = telProvider(); r = TEL.twilioStatus(telDeps(req), ((p && p.publicUrl) || "") + tp, Object.fromEntries(new URLSearchParams(raw)), req.headers); }
+      else if (M === "GET" && tp === "/api/tel/overview") r = TEL.overview(telDeps(req));
+      else if (M === "POST" && tp === "/api/tel/config") r = TEL.setConfig(telDeps(req), await json());
+      else if (M === "POST" && tp === "/api/tel/decide") r = TEL.decide(telDeps(req), await json());
+      else if (M === "POST" && tp === "/api/tel/dial/request") r = TEL.dialRequest(telDeps(req), await json());
+      else if (M === "POST" && tp === "/api/tel/dial/confirm") r = await TEL.dialConfirm(telDeps(req), await json());
+      else if (M === "POST" && tp === "/api/tel/switch") r = TEL.setSwitch(telDeps(req), await json());
+      else if (M === "POST" && tp === "/api/tel/delete") r = TEL.remove(telDeps(req), await json());
+      if (r) { res.setHeader("Cache-Control", "no-store"); return send(res, r.status, JSON.stringify(r.body)); }
+      return send(res, 404, JSON.stringify({ error: "not_found" }));
+    } catch (err) {
+      console.error("tel route error:", err && err.message);
+      return send(res, 502, JSON.stringify({ error: "tel_failed" }));
+    }
+  }
+

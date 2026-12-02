@@ -20,6 +20,7 @@ import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as PodcastRouteImport } from './routes/podcast'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StoryRouteImport } from './routes/story'
+import { Route as TelephonyRouteImport } from './routes/telephony'
 import { Route as VideoRouteImport } from './routes/video'
 import { Route as AgentAgentIdRouteImport } from './routes/agent.$agentId'
 import { Route as ChatChatIdRouteImport } from './routes/chat.$chatId'
@@ -84,6 +85,11 @@ const StoryRoute = StoryRouteImport.update({
   path: '/story',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TelephonyRoute = TelephonyRouteImport.update({
+  id: '/telephony',
+  path: '/telephony',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const VideoRoute = VideoRouteImport.update({
   id: '/video',
   path: '/video',
@@ -138,6 +144,7 @@ export interface FileRoutesByFullPath {
   '/podcast': typeof PodcastRoute
   '/settings': typeof SettingsRoute
   '/story': typeof StoryRoute
+  '/telephony': typeof TelephonyRoute
   '/video': typeof VideoRoute
   '/agent/$agentId': typeof AgentAgentIdRoute
   '/chat/$chatId': typeof ChatChatIdRoute
@@ -159,6 +166,7 @@ export interface FileRoutesByTo {
   '/podcast': typeof PodcastRoute
   '/settings': typeof SettingsRoute
   '/story': typeof StoryRoute
+  '/telephony': typeof TelephonyRoute
   '/video': typeof VideoRoute
   '/agent/$agentId': typeof AgentAgentIdRoute
   '/chat/$chatId': typeof ChatChatIdRoute
@@ -181,6 +189,7 @@ export interface FileRoutesById {
   '/podcast': typeof PodcastRoute
   '/settings': typeof SettingsRoute
   '/story': typeof StoryRoute
+  '/telephony': typeof TelephonyRoute
   '/video': typeof VideoRoute
   '/agent/$agentId': typeof AgentAgentIdRoute
   '/chat/$chatId': typeof ChatChatIdRoute
@@ -204,6 +213,7 @@ export interface FileRouteTypes {
     | '/podcast'
     | '/settings'
     | '/story'
+    | '/telephony'
     | '/video'
     | '/agent/$agentId'
     | '/chat/$chatId'
@@ -225,6 +235,7 @@ export interface FileRouteTypes {
     | '/podcast'
     | '/settings'
     | '/story'
+    | '/telephony'
     | '/video'
     | '/agent/$agentId'
     | '/chat/$chatId'
@@ -246,6 +257,7 @@ export interface FileRouteTypes {
     | '/podcast'
     | '/settings'
     | '/story'
+    | '/telephony'
     | '/video'
     | '/agent/$agentId'
     | '/chat/$chatId'
@@ -268,6 +280,7 @@ export interface RootRouteChildren {
   PodcastRoute: typeof PodcastRoute
   SettingsRoute: typeof SettingsRoute
   StoryRoute: typeof StoryRoute
+  TelephonyRoute: typeof TelephonyRoute
   VideoRoute: typeof VideoRoute
   AgentAgentIdRoute: typeof AgentAgentIdRoute
   ChatChatIdRoute: typeof ChatChatIdRoute
@@ -357,6 +370,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StoryRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/telephony': {
+      id: '/telephony'
+      path: '/telephony'
+      fullPath: '/telephony'
+      preLoaderRoute: typeof TelephonyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/video': {
       id: '/video'
       path: '/video'
@@ -428,6 +448,7 @@ const rootRouteChildren: RootRouteChildren = {
   PodcastRoute: PodcastRoute,
   SettingsRoute: SettingsRoute,
   StoryRoute: StoryRoute,
+  TelephonyRoute: TelephonyRoute,
   VideoRoute: VideoRoute,
   AgentAgentIdRoute: AgentAgentIdRoute,
   ChatChatIdRoute: ChatChatIdRoute,
