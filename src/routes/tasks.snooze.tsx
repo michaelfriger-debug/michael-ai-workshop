@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 /* ---------- Route ---------- */
 export const Route = createFileRoute("/tasks/snooze")({
@@ -173,9 +173,16 @@ function TasksSnoozePage() {
     else navigate({ to: "/" });
   }, [navigate]);
 
+  // One request per task at a time: a second tap (even within the same frame) is ignored, and a handled task is never sent again.
+  const inFlight = useRef(new Set<string>());
+  const finished = useRef(new Set<string>());
   const run = async (id: string, action: "done" | "snooze", due?: string) => {
+    if (inFlight.current.has(id) || finished.current.has(id)) return;
+    inFlight.current.add(id);
     setState((s) => ({ ...s, [id]: { status: "busy" } }));
     const r = await act(id, action, due);
+    inFlight.current.delete(id);
+    if (r.ok) finished.current.add(id);
     setState((s) => ({ ...s, [id]: r.ok ? { status: action === "done" ? "done" : "snoozed", message: action === "done" ? "סומן כבוצע" : `נדחה ל-${due}` } : { status: "open", message: r.message } }));
     if (r.ok) setSnoozing(null);
   };
