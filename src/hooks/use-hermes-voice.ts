@@ -76,8 +76,12 @@ export function useHermesVoice() {
       const { Conversation } = await import("@elevenlabs/client");
       // Callbacks act only once a connection is established (live.current set); a failed attempt is reported by its rejected
       // promise instead, so a failed WebRTC attempt never ends the call before the WebSocket fallback runs.
+      // `started` turns true the moment ElevenLabs reports a connected conversation. Fallback to WebSocket is allowed ONLY
+      // while it is false: a conversation that already started (even if it then broke) is never replaced by a second one,
+      // so one press can never open two ElevenLabs conversations.
+      let started = false;
       const callbacks = {
-        onConnect: () => { if (run.current === my) setStatus("connected"); },
+        onConnect: () => { started = true; if (run.current === my) setStatus("connected"); },
         onDisconnect: () => { if (run.current === my && live.current) void end("idle"); },
         onError: () => { if (run.current === my && live.current) void end("error", "החיבור נפסק. נסה שוב."); },
         onModeChange: ({ mode: m }: { mode: string }) => { if (run.current === my) setMode(m === "speaking" ? "speaking" : "listening"); },
@@ -87,10 +91,10 @@ export function useHermesVoice() {
         try { conv = await Conversation.startSession({ conversationToken: s.conversationToken, connectionType: "webrtc", ...callbacks }); used = "webrtc"; }
         catch { conv = null; }
       }
-      if (!conv && run.current === my && s.signedUrl) {
+      if (!conv && !started && run.current === my && s.signedUrl) {
         conv = await Conversation.startSession({ signedUrl: s.signedUrl, connectionType: "websocket", ...callbacks }); used = "websocket";
       }
-      if (!conv) throw new ApiError("לא ניתן להתחבר לשירות הקול. נסה שוב.");
+      if (!conv) throw new ApiError(started ? "החיבור נפסק. נסה שוב." : "לא ניתן להתחבר לשירות הקול. נסה שוב.");
       if (run.current !== my) { try { await conv.endSession(); } catch { /* ignore */ } return; }
       live.current = conv; setTransport(used);
       setStatus("connected");

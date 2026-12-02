@@ -214,4 +214,40 @@ describe("useHermesVoice", () => {
       h.unmount(); await flush();
     }
   });
+  it("fallback guard: WebRTC that already connected and then threw -> NO websocket attempt, error, slot released once", async () => {
+    api.startVoiceSession.mockResolvedValue(RTC);
+    sdk.startSession.mockImplementationOnce(async (o: Record<string, (...a: never[]) => void>) => { (o["onConnect"] as () => void)(); throw new Error("dropped after connect"); });
+    const { result } = renderHook(() => useHermesVoice());
+    await act(async () => { void result.current.start(); }); await flush();
+    expect(sdk.startSession).toHaveBeenCalledTimes(1); expect(result.current.status).toBe("error");
+    expect(api.endVoiceSession).toHaveBeenCalledTimes(1); expect(api.startVoiceSession).toHaveBeenCalledTimes(1);
+  });
+  it("fallback guard: an established WebRTC call that disconnects later ends the call; no new websocket call is opened", async () => {
+    vi.useFakeTimers(); api.startVoiceSession.mockResolvedValue(RTC);
+    const { result } = renderHook(() => useHermesVoice());
+    await act(async () => { void result.current.start(); }); await flush();
+    await act(async () => { vi.advanceTimersByTime(20_000); }); await flush();
+    await act(async () => { (sdk.cbs["onDisconnect"] as () => void)(); }); await flush();
+    await act(async () => { vi.advanceTimersByTime(60_000); }); await flush();
+    expect(sdk.startSession).toHaveBeenCalledTimes(1); expect(api.startVoiceSession).toHaveBeenCalledTimes(1);
+    expect(result.current.status).toBe("idle"); expect(api.endVoiceSession).toHaveBeenCalledTimes(1);
+  });
+  it("one press = at most one ElevenLabs conversation: every failure path makes <= 2 connect attempts and at most one succeeds", async () => {
+    const cases: Array<[string, () => void]> = [
+      ["webrtc ok", () => {}],
+      ["webrtc fails before connect", () => { sdk.startSession.mockImplementationOnce(async () => { throw new Error("x"); }); }],
+      ["webrtc connects then throws", () => { sdk.startSession.mockImplementationOnce(async (o: Record<string, (...a: never[]) => void>) => { (o["onConnect"] as () => void)(); throw new Error("x"); }); }],
+    ];
+    for (const [, arrange] of cases) {
+      vi.clearAllMocks(); api.startVoiceSession.mockResolvedValue(RTC);
+      let opened = 0;
+      sdk.startSession.mockImplementation(async (o: Record<string, (...a: never[]) => void>) => { sdk.cbs = o; opened++; return { endSession: sdk.endSession, setMicMuted: sdk.setMicMuted }; });
+      arrange();
+      const h = renderHook(() => useHermesVoice());
+      await act(async () => { void h.result.current.start(); void h.result.current.start(); }); await flush();
+      expect(api.startVoiceSession).toHaveBeenCalledTimes(1);
+      expect(sdk.startSession.mock.calls.length).toBeLessThanOrEqual(2); expect(opened).toBeLessThanOrEqual(1);
+      h.unmount(); await flush();
+    }
+  });
 });
