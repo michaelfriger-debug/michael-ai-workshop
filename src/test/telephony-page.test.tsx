@@ -87,6 +87,27 @@ describe("telephony admin screen", () => {
     fireEvent.click(screen.getByRole("button", { name: /מחק את כל ההיסטוריה/ })); await waitFor(() => expect(api.telDelete).toHaveBeenCalledWith("all_history"));
     c.mockRestore();
   });
+  it("transfer unavailable (serverTransfer=false): the approve button is disabled and labelled, nothing is sent", async () => {
+    api.getTelOverview.mockResolvedValue({ ...base(), capabilities: { serverTransfer: false, outbound: true } });
+    render(<TelephonyPage />); await screen.findByText("השירות פעיל");
+    expect(screen.queryByRole("button", { name: "העבר אליי" })).toBeNull();
+    const b = screen.getByRole("button", { name: "העברה לא זמינה" }); expect(b).toBeDisabled();
+    fireEvent.click(b); expect(api.telDecide).not.toHaveBeenCalled();
+    expect(screen.getByText(/לא זמינה עד בדיקה אמיתית/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "שתשאיר הודעה" })); await waitFor(() => expect(api.telDecide).toHaveBeenCalledWith("CA1", "DEC1", "message"));
+  });
+  it("cannot be turned on without a provider and both numbers (installed state: provider sip, no numbers)", async () => {
+    api.getTelOverview.mockResolvedValue({ ...base(), enabled: false, provider: "sip", capabilities: { serverTransfer: false }, settings: { ownerNumber: "", mayaNumber: "", forwardingNumbers: [] }, calls: [] });
+    render(<TelephonyPage />); await screen.findByText("השירות כבוי");
+    const on = screen.getByRole("button", { name: "הפעל" }); expect(on).toBeDisabled();
+    fireEvent.click(on); expect(api.telSetSwitch).not.toHaveBeenCalled();
+    expect(screen.getByText(/חסר: ספק טלפוניה .*המספר שלך, המספר של מאיה/)).toBeInTheDocument();
+  });
+  it("approving never claims the call was transferred", async () => {
+    await ready(); fireEvent.click(screen.getByRole("button", { name: "העבר אליי" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    expect(String((toast.success as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]![0])).not.toMatch(/הועבר|תועבר/);
+  });
   it("an expired decision disables the buttons", async () => {
     api.getTelOverview.mockResolvedValue({ ...base(), calls: [{ ...base().calls[0]!, decision: { id: "DEC1", expiresAt: Date.now() - 1 } }] });
     render(<TelephonyPage />); await screen.findByText("השירות פעיל");

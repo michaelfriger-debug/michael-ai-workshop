@@ -5,7 +5,7 @@ const now = Date.now();
 export const mockTelOverview: TelOverview = {
   enabled: false,
   provider: "mock",
-  capabilities: { serverTransfer: true, outbound: true },
+  capabilities: { serverTransfer: false, outbound: true },
   limits: { maxConcurrent: 1, callsPerDay: 20, maxCallSec: 600, monthlyBudgetUsd: 20, dialsPerDay: 5, retentionDays: 30 },
   usage: { day: "", month: "", callsToday: 2, dialsToday: 0, costMonthUsd: 0.31 },
   settings: { ownerNumber: "+972500000001", mayaNumber: "+97230000002", forwardingNumbers: [] },

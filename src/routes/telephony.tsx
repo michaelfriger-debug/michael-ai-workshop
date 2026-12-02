@@ -42,6 +42,14 @@ export function TelephonyPage() {
     try { await fn(); toast.success(ok); await load(); } catch (e) { toast.error(errMsg(e, "הפעולה נכשלה")); } finally { setBusy(false); }
   };
   const pending = (data?.calls ?? []).filter((c) => c.decision);
+  // Turning ON needs a configured provider and both numbers. The server also refuses without numbers, and without its secrets
+  // (tool token, webhook secret) every webhook is refused anyway; the screen does not offer what cannot work.
+  const missing = data ? [
+    ...(data.provider === "twilio" || data.provider === "mock" ? [] : ["ספק טלפוניה (מספר, חשבון וסודות בשרת)"]),
+    ...(data.settings.ownerNumber ? [] : ["המספר שלך"]),
+    ...(data.settings.mayaNumber ? [] : ["המספר של מאיה"]),
+  ] : [];
+  const canTransfer = !!data?.capabilities.serverTransfer;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -55,14 +63,15 @@ export function TelephonyPage() {
               <Power className={cn("size-5", data.enabled ? "text-green-600" : "text-muted-foreground")} aria-hidden />
               <div className="min-w-0 flex-1">
                 <p className="font-medium">{data.enabled ? "השירות פעיל" : "השירות כבוי"}</p>
-                <p className="text-xs text-muted-foreground">ספק: {data.provider} · העברת שיחה מהשרת: {data.capabilities.serverTransfer ? "נתמכת" : "לא נתמכת (רק הודעות)"} · היום: {data.usage.callsToday}/{data.limits.callsPerDay} שיחות · החודש: ${data.usage.costMonthUsd.toFixed(2)} מתוך ${data.limits.monthlyBudgetUsd}</p>
+                <p className="text-xs text-muted-foreground">ספק: {data.provider} · העברת שיחה: {canTransfer ? "זמינה" : "לא זמינה עד בדיקה אמיתית (רק הודעות)"} · היום: {data.usage.callsToday}/{data.limits.callsPerDay} שיחות · החודש: ${data.usage.costMonthUsd.toFixed(2)} מתוך ${data.limits.monthlyBudgetUsd}</p>
               </div>
-              <Btn variant={data.enabled ? "danger" : "primary"} disabled={busy} onClick={() => void act(() => telSetSwitch(!data.enabled), data.enabled ? "השירות כובה" : "השירות הופעל")}>
+              <Btn variant={data.enabled ? "danger" : "primary"} disabled={busy || (!data.enabled && missing.length > 0)} onClick={() => void act(() => telSetSwitch(!data.enabled), data.enabled ? "השירות כובה" : "השירות הופעל")}>
                 {data.enabled ? "כבה" : "הפעל"}
               </Btn>
+              {!data.enabled && missing.length > 0 && <p className="w-full text-xs text-muted-foreground">אי אפשר להפעיל עדיין. חסר: {missing.join(", ")}.</p>}
             </section>
 
-            {pending.map((c) => <DecisionCard key={c.id} call={c} busy={busy} onAct={(a) => void act(() => telDecide(c.id, c.decision!.id, a), a === "approve" ? "השיחה תועבר אליך" : a === "decline" ? "השיחה נדחתה" : "מאיה תיקח הודעה")} />)}
+            {pending.map((c) => <DecisionCard key={c.id} call={c} busy={busy} canTransfer={canTransfer} onAct={(a) => void act(() => telDecide(c.id, c.decision!.id, a), a === "approve" ? "האישור נשלח. אם ההעברה לא תצליח, מאיה תיקח הודעה." : a === "decline" ? "השיחה נדחתה" : "מאיה תיקח הודעה")} />)}
 
             <nav role="tablist" aria-label="אזורי טלפוניה" className="flex gap-1 overflow-x-auto">
               {([["calls", "שיחות"], ["messages", `הודעות (${data.messages.filter((m) => !m.read).length})`], ["contacts", "אנשי קשר"], ["dial", "חיוג"], ["settings", "הגדרות"]] as [Tab, string][]).map(([k, l]) => (
@@ -99,7 +108,7 @@ export function TelephonyPage() {
   );
 }
 
-function DecisionCard({ call, busy, onAct }: { call: TelCall; busy: boolean; onAct: (a: "approve" | "decline" | "message") => void }) {
+function DecisionCard({ call, busy, canTransfer, onAct }: { call: TelCall; busy: boolean; canTransfer: boolean; onAct: (a: "approve" | "decline" | "message") => void }) {
   const [left, setLeft] = useState(() => Math.max(0, Math.ceil(((call.decision?.expiresAt ?? 0) - Date.now()) / 1000)));
   useEffect(() => { const t = setInterval(() => setLeft(Math.max(0, Math.ceil(((call.decision?.expiresAt ?? 0) - Date.now()) / 1000))), 1000); return () => clearInterval(t); }, [call.decision?.expiresAt]);
   return (
@@ -107,8 +116,9 @@ function DecisionCard({ call, busy, onAct }: { call: TelCall; busy: boolean; onA
       <p className="flex items-center gap-2 font-medium"><PhoneCall className="size-5" aria-hidden /> {call.name || "מתקשר"} {call.kind === "vip" && <Star className="size-4" aria-label="VIP" />} <span className="text-sm text-muted-foreground" dir="ltr">{call.from || "חסוי"}</span></p>
       <p className="text-sm">סיבה: {call.reason || "לא נמסרה"}</p>
       <p className="text-xs text-muted-foreground">{left > 0 ? `נותרו ${left} שניות להחלטה. בלי החלטה, מאיה תיקח הודעה.` : "פג הזמן. מאיה לוקחת הודעה."}</p>
+      {!canTransfer && <p className="text-xs text-muted-foreground">העברת שיחה אליך עדיין לא זמינה. אפשר לבקש ממאיה לקחת הודעה.</p>}
       <div className="grid grid-cols-3 gap-2">
-        <Btn variant="primary" disabled={busy || left === 0} onClick={() => onAct("approve")}>העבר אליי</Btn>
+        <Btn variant="primary" disabled={busy || left === 0 || !canTransfer} title={canTransfer ? undefined : "העברת שיחה לא זמינה עד בדיקה אמיתית"} onClick={() => onAct("approve")}>{canTransfer ? "העבר אליי" : "העברה לא זמינה"}</Btn>
         <Btn disabled={busy || left === 0} onClick={() => onAct("message")}>שתשאיר הודעה</Btn>
         <Btn variant="danger" disabled={busy || left === 0} onClick={() => onAct("decline")}>דחה</Btn>
       </div>
