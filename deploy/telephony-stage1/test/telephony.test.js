@@ -120,9 +120,9 @@ test('provider without server-side transfer (SIP) = message only, even after app
   assert.strictEqual(f.st.v.calls.CA1.transfers, 1, 'a failed attempt still counts: no retry loop');
   const n = env(); configure(n, { ownerNumber: '' }); inbound(n, STRANGER); assert.strictEqual((await approveFlow(n)).body.status, 'take_message');
 });
-test('messages: stored once per call, owner notified, callback normalised, call ended or abandoned still keeps the message', async () => {
+test('messages: stored once per call, owner notified (urgent), callback normalised, call ended or abandoned still keeps the message', async () => {
   const e = env(); configure(e); inbound(e, STRANGER);
-  assert.strictEqual(T.takeMessage(e.d, { call_id: 'CA1', name: 'דני', callback: '050-4444444', subject: 'חוזה', text: 'תחזור אליי' }).status, 200);
+  assert.strictEqual(T.takeMessage(e.d, { call_id: 'CA1', name: 'דני', callback: '050-4444444', subject: 'חוזה', text: 'תחזור אליי', urgency: 'high' }).status, 200);
   assert.strictEqual(T.takeMessage(e.d, { call_id: 'CA1', name: 'דני' }).body.duplicate, true);
   await new Promise((r) => setTimeout(r, 5));
   assert.strictEqual(e.st.v.messages.length, 1); assert.strictEqual(e.st.v.messages[0].callback, STRANGER); assert.ok(e.st.pushes.some((p) => p.title.includes('הודעה')));

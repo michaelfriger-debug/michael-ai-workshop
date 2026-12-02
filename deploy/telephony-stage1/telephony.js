@@ -44,7 +44,7 @@ const out = (status, body) => ({ status, body });
 const log = (d, ev) => { try { d.log && d.log(ev); } catch { /* never breaks a call */ } };
 const redact = (n) => (n ? String(n).slice(0, -4).replace(/\d/g, '•') + String(n).slice(-4) : '');
 
-function blank() { return { calls: {}, alias: {}, messages: [], contacts: [], settings: { ownerNumber: '', mayaNumber: '', forwardingNumbers: [] }, dials: {}, seen: {}, usage: { day: '', month: '', callsToday: 0, dialsToday: 0, costMonthUsd: 0 }, transfers: [] }; }
+function blank() { return { calls: {}, alias: {}, messages: [], contacts: [], settings: { ownerNumber: '', mayaNumber: '', forwardingNumbers: [], phoneAgentId: '', messageNotify: 'urgent' }, dials: {}, seen: {}, usage: { day: '', month: '', callsToday: 0, dialsToday: 0, costMonthUsd: 0 }, transfers: [] }; }
 function load(d) {
   let s = null; try { s = d.readState(); } catch { s = null; }
   const b = blank(); s = s && typeof s === 'object' ? { ...b, ...s, settings: { ...b.settings, ...(s.settings || {}) }, usage: { ...b.usage, ...(s.usage || {}) } } : b;
@@ -209,7 +209,9 @@ function takeMessage(d, body) {
   const m = { id: crypto.randomUUID(), callId: c.id, at: d.now, from: c.from, name: String((body && body.name) || c.callerName || '').slice(0, 80), callback: e164(body && body.callback) || c.from || '', subject: String((body && body.subject) || c.reason || '').slice(0, 300), urgency: ['low', 'normal', 'high'].includes(body && body.urgency) ? body.urgency : 'normal', text: String((body && body.text) || '').slice(0, 2000), read: false };
   s.messages.push(m); c.messageId = m.id; c.state = 'message_taken';
   save(d, s); log(d, { ev: 'tel_message' });
-  Promise.resolve().then(() => d.push({ title: '✉️ הודעה מ' + (m.name || 'מתקשר'), body: m.subject || 'הודעה חדשה', url: '/telephony?msg=' + m.id, tag: 'telmsg-' + m.id, source: 'telephony' })).catch(() => {});
+  // Spec: no routine notification per call. Push only urgent messages (or VIP callers) unless the owner chose "all".
+  const notify = s.settings.messageNotify === 'all' || m.urgency === 'high' || c.kind === 'vip';
+  if (notify) Promise.resolve().then(() => d.push({ title: '✉️ הודעה מ' + (m.name || 'מתקשר'), body: m.subject || 'הודעה חדשה', url: '/telephony?msg=' + m.id, tag: 'telmsg-' + m.id, source: 'telephony' })).catch(() => {});
   return out(200, { ok: true });
 }
 
@@ -276,7 +278,12 @@ function postCall(d, raw, headers) {
   const data = (j && j.data) || {};
   const meta = data.metadata || {}, phone = meta.phone_call || {};
   const id = String(phone.call_sid || data.conversation_id || '');
-  const c = callOf(s, phone.call_sid) || callOf(s, data.conversation_id) || (id ? (s.calls[id] = { id, from: e164(phone.external_number), kind: 'unknown', startedAt: d.now, transfers: 0 }) : null);
+  // The post-call webhook is configured per WORKSPACE: browser voice chats (and any other agent) arrive here too.
+  // Only phone conversations of the configured phone agent may create or close a call record (never the browser Maya).
+  const known = callOf(s, phone.call_sid) || callOf(s, data.conversation_id);
+  const phoneAgent = String(s.settings.phoneAgentId || '');
+  if (!known && (!meta.phone_call || (phoneAgent && String(data.agent_id || '') !== phoneAgent))) { save(d, s); return out(200, { ok: true, ignored: 'not_a_phone_call' }); }
+  const c = known || (id ? (s.calls[id] = { id, from: e164(phone.external_number), kind: 'unknown', startedAt: d.now, transfers: 0 }) : null);
   if (!c) { save(d, s); return out(200, { ok: true, ignored: true }); }
   c.state = 'ended'; c.endedAt = d.now;
   c.durationSec = Number(meta.call_duration_secs) || c.durationSec || 0;
@@ -336,6 +343,8 @@ function setConfig(d, body) {
   const s = load(d);
   if (body && body.settings) {
     const st = body.settings;
+    if ('messageNotify' in st) { if (!['urgent', 'all'].includes(st.messageNotify)) return out(400, { error: 'messageNotify' }); s.settings.messageNotify = st.messageNotify; }
+    if ('phoneAgentId' in st) { const v = String(st.phoneAgentId || ''); if (v && !/^agent_[A-Za-z0-9]{8,64}$/.test(v)) return out(400, { error: 'agent_id' }); s.settings.phoneAgentId = v; }
     for (const k of ['ownerNumber', 'mayaNumber']) if (k in st) { const n = st[k] ? e164(st[k]) : ''; if (st[k] && !n) return out(400, { error: 'number', field: k }); s.settings[k] = n; }
     if (Array.isArray(st.forwardingNumbers)) { const ns = st.forwardingNumbers.map(e164); if (ns.some((n) => !n)) return out(400, { error: 'number', field: 'forwardingNumbers' }); s.settings.forwardingNumbers = ns.slice(0, 5); }
     if (s.settings.ownerNumber && s.settings.ownerNumber === s.settings.mayaNumber) return out(400, { error: 'loop_owner_is_maya' });

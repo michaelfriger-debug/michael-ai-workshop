@@ -32,12 +32,13 @@ SETTLE="${MAI_SETTLE:-15}"
 TOKF="${MAI_API_WRITE_TOKEN_FILE:-$APP/api-write.token}"
 TELSEC="${MAI_TEL_SECRETS_DIR:-$APP/telephony}"
 VOICE3=f3c741755ac7912d75c05cd9f235ad102f27d0df4514d4033fdc18a18828850b   # installed voice v3 voice-session.js
-TEL1=95b8f3409b90b2f44800b4bfc12f6717c55485615c8bd15d867eedf59fec510f     # telephony.js of the first install (2026-12-02); upgraded in place
+TELPREV="95b8f3409b90b2f44800b4bfc12f6717c55485615c8bd15d867eedf59fec510f 40cc2190b52af7dbf9ef4b947c68e7bc080566722198648943bdf4a37e3c0413"   # installed telephony.js versions that are upgraded in place
 
 # staged files (sha256)
 declare -A WANT=(
-  [telephony.js]=40cc2190b52af7dbf9ef4b947c68e7bc080566722198648943bdf4a37e3c0413
-  [telephony.test.js]=651836fbd44f78f3b64de00728f029ebf6ed514807f83f64da067fc7871d2a29
+  [telephony.js]=9c6093b6e7b1a8c541c090661b984d43fa4e26639ed32bb89677ac8c510206e9
+  [telephony.test.js]=80e0fad786efb5cd317f76757ee31180b6bf23c8e801010014b728c59f1d1a92
+  [telephonySip.test.js]=42b7b4eac501d15ac22eec65de37ee2e8f9728d6c6d5fd682d8838fdbdb946a5
   [telephonyHttp.test.js]=a62081af7580490ae5ac8498f81408df25f1a5dfc6b456e03477f66c59578f77
   [patch_server_tel.js]=a042d16a9bb7438f8c420308cdc96a478a51d7e58459dc5fee778d7111810978
   [server-block-constants.js.txt]=8b6ff7889a80d4b604f52fb4c237c4c46c54b2f18f8f325affc37af2f5ea06f7
@@ -83,8 +84,8 @@ if [ "$HT" = 1 ] && [ -f "$APP/telephony.js" ] && [ "$(sha "$APP/telephony.js")"
   exit 0
 fi
 UPG=0
-if [ "$HT" = 1 ] && [ -f "$APP/telephony.js" ] && [ ! -L "$APP/telephony.js" ] && [ "$(sha "$APP/telephony.js")" = "$TEL1" ] && [ "$(grep -c 'telephony v1 route$' "$APP/server.js")" = 1 ] && [ "$(grep -c '// telephony v1$' "$APP/server.js")" = 1 ]; then
-  UPG=1; ok "telephony stage 1 (first version) found: UPGRADE, only telephony.js is replaced, server.js stays exactly as it is"
+if [ "$HT" = 1 ] && [ -f "$APP/telephony.js" ] && [ ! -L "$APP/telephony.js" ] && TELOLD="$(sha "$APP/telephony.js")" && [[ " $TELPREV " == *" $TELOLD "* ]] && [ "$(grep -c 'telephony v1 route$' "$APP/server.js")" = 1 ] && [ "$(grep -c '// telephony v1$' "$APP/server.js")" = 1 ]; then
+  UPG=1; ok "earlier telephony.js (${TELOLD:0:12}) found: UPGRADE, only telephony.js is replaced, server.js stays exactly as it is"
 else
   [ "$HT" = 0 ] || die "server.js already contains telephony code from a different version; run that version's rollback first"
   [ ! -e "$APP/telephony.js" ] || die "$APP/telephony.js exists but server.js has no telephony blocks (partial earlier attempt?); remove it or run that rollback first"
@@ -115,13 +116,13 @@ cp "${AT[patch_server_tel.js]}" "$TMP/patch_server_tel.js"   # run from the temp
 if [ "$UPG" = 1 ]; then cp "$APP/server.js" "$TMP/server.js"; else
 "$NODE" "$TMP/patch_server_tel.js" "$APP/server.js" "$TMP/server.js" "${AT[server-block-constants.js.txt]}" "${AT[server-block-routes.js.txt]}" || die "server.js could not be patched safely"; fi
 "$NODE" --check "$TMP/server.js" || die "patched copy fails node --check"
-cp "${AT[telephony.js]}" "$TMP/telephony.js"; cp "${AT[telephony.test.js]}" "${AT[telephonyHttp.test.js]}" "$TMP/test/"
+cp "${AT[telephony.js]}" "$TMP/telephony.js"; cp "${AT[telephony.test.js]}" "${AT[telephonyHttp.test.js]}" "${AT[telephonySip.test.js]}" "$TMP/test/"
 "$NODE" --check "$TMP/telephony.js" || die "telephony.js fails node --check"
 DEL="$(diff "$APP/server.js" "$TMP/server.js" | grep -c '^<' || true)"; ADD="$(diff "$APP/server.js" "$TMP/server.js" | grep -c '^>' || true)"
 EXP=$(( $(wc -l < "${AT[server-block-constants.js.txt]}") + $(wc -l < "${AT[server-block-routes.js.txt]}") ))
 [ "$UPG" = 1 ] && EXP=0
 [ "$DEL" = 0 ] && [ "$ADD" = "$EXP" ] || die "the patch is not a pure insertion ($DEL lines removed/changed, $ADD added, expected 0 and $EXP)"
-if ! (cd "$TMP" && TMPDIR="$TMP" "$NODE" --test --test-timeout=60000 test/telephony.test.js test/telephonyHttp.test.js > "$TMP/unit.log" 2>&1); then { grep -E '^(not ok|✖)|error:|expected|actual' "$TMP/unit.log" | head -30; } || true; die "module tests failed on this server"; fi
+if ! (cd "$TMP" && TMPDIR="$TMP" "$NODE" --test --test-timeout=60000 test/telephony.test.js test/telephonyHttp.test.js test/telephonySip.test.js > "$TMP/unit.log" 2>&1); then { grep -E '^(not ok|✖)|error:|expected|actual' "$TMP/unit.log" | head -30; } || true; die "module tests failed on this server"; fi
 PASS="$(sed -nE 's/^(# |ℹ )pass ([0-9]+).*/\2/p' "$TMP/unit.log" | tail -n 1)"; SKIP="$(sed -nE 's/^(# |ℹ )skipped ([0-9]+).*/\2/p' "$TMP/unit.log" | tail -n 1)"
 [ "${SKIP:-1}" = 0 ] || die "some tests were skipped ($SKIP): the wiring and HTTP tests must run on the real patched server.js here"
 ok "patched copy passes node --check, pure insertion of $ADD lines; $PASS tests passed here, 0 skipped (wiring + HTTP tests ran on the real patched server.js)"
@@ -138,7 +139,7 @@ cp -p "$APP/server.js" "$BK/server.js"
 SV_OLD="$(sha "$APP/server.js")"
 [ "$(sha "$BK/server.js")" = "$SV_OLD" ] || die "backup verification failed"
 if [ "$UPG" = 1 ]; then
-  cp -p "$APP/telephony.js" "$BK/telephony.js"; [ "$(sha "$BK/telephony.js")" = "$TEL1" ] || die "backup verification failed (telephony.js)"
+  cp -p "$APP/telephony.js" "$BK/telephony.js"; [ "$(sha "$BK/telephony.js")" = "$TELOLD" ] || die "backup verification failed (telephony.js)"
   (cd "$BK" && sha256sum server.js telephony.js > SHA256SUMS)
   RB_TEL='cp -p telephony.js "'"$APP"'/telephony.js.rb" && mv -f "'"$APP"'/telephony.js.rb" "'"$APP"'/telephony.js"'; RB_WHAT="previous telephony.js restored"
 else

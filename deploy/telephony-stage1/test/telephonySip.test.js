@@ -115,3 +115,27 @@ test('SIP: transfer stays blocked no matter what the owner clicks; dialing out i
   const cap = T.sipAdapter().capabilities();
   assert.strictEqual(cap.serverTransfer, false); assert.strictEqual(cap.serverHangup, false); assert.strictEqual(cap.outbound, false);
 });
+
+test('post-call webhook is workspace-wide: browser voice chats and other agents never become phone calls or cost', () => {
+  const e = env(); configure(e);
+  assert.strictEqual(T.setConfig(owner(e.d), { settings: { phoneAgentId: 'agent_phone12345' } }).status, 200);
+  assert.strictEqual(T.setConfig(owner(e.d), { settings: { phoneAgentId: 'bad id' } }).status, 400);
+  const t = Math.floor(e.d.now / 1000);
+  const web = JSON.stringify({ data: { agent_id: 'agent_2501m8shh0jeetftx3jgemhscsbw', conversation_id: 'conv_web', metadata: { call_duration_secs: 60, cost_fiat: 0.07 } } });
+  assert.strictEqual(T.postCall(e.d, web, { 'elevenlabs-signature': sign(web, t) }).body.ignored, 'not_a_phone_call');
+  const other = JSON.stringify({ data: { agent_id: 'agent_other999999', conversation_id: 'conv_o', metadata: { cost_fiat: 0.05, phone_call: { external_number: '+972504444444' } } } });
+  assert.strictEqual(T.postCall({ ...e.d, now: e.d.now + 1 }, other, { 'elevenlabs-signature': sign(other, t) }).body.ignored, 'not_a_phone_call');
+  assert.deepStrictEqual(Object.keys(e.st.v.calls), []); assert.strictEqual(e.st.v.usage.costMonthUsd, 0);
+  const mine = JSON.stringify({ data: { agent_id: 'agent_phone12345', conversation_id: 'conv_p', metadata: { cost_fiat: 0.03, phone_call: { external_number: '+972504444444' } } } });
+  assert.strictEqual(T.postCall(e.d, mine, { 'elevenlabs-signature': sign(mine, t) }).status, 200); assert.ok(e.st.v.calls.conv_p);
+});
+
+test('message notifications: by default only urgent messages or VIP callers push; "all" pushes every message', () => {
+  const e = env(); configure(e);
+  sipInit(e, STRANGER); T.takeMessage(e.d, { call_id: 'conv_1', name: 'x', subject: 'רגיל' }); assert.strictEqual(e.st.pushes.length, 0);
+  const u = env(); configure(u); sipInit(u, STRANGER); T.takeMessage(u.d, { call_id: 'conv_1', name: 'x', subject: 'דחוף', urgency: 'high' });
+  const v = env(); configure(v); sipInit(v, VIP); T.takeMessage(v.d, { call_id: 'conv_1', name: 'אמא', subject: 'שאלה' });
+  const a = env(); configure(a); assert.strictEqual(T.setConfig(owner(a.d), { settings: { messageNotify: 'all' } }).status, 200); sipInit(a, STRANGER); T.takeMessage(a.d, { call_id: 'conv_1', name: 'x', subject: 'y' });
+  assert.strictEqual(T.setConfig(owner(a.d), { settings: { messageNotify: 'loud' } }).status, 400);
+  return new Promise((r) => setImmediate(r)).then(() => { assert.strictEqual(u.st.pushes.length, 1); assert.strictEqual(v.st.pushes.length, 1); assert.strictEqual(a.st.pushes.length, 1); assert.strictEqual(e.st.pushes.length, 0); });
+});
