@@ -51,4 +51,12 @@ describe("voice api", () => {
       vi.stubGlobal("fetch", reply(429, { error: code })); const e = await startVoiceSession().catch((x) => x); expect((e as ApiError).message).toContain(txt);
     }
   });
+  it("session may carry a WebRTC token, a signed URL or both; neither is an error", async () => {
+    real();
+    vi.stubGlobal("fetch", reply(200, { conversationToken: "t", signedUrl: "wss://a", maxSeconds: 180 }));
+    expect(await startVoiceSession()).toMatchObject({ conversationToken: "t", signedUrl: "wss://a" });
+    vi.stubGlobal("fetch", reply(200, { conversationToken: "t", maxSeconds: 180 }));
+    expect(await startVoiceSession()).toMatchObject({ conversationToken: "t", signedUrl: undefined });
+    vi.stubGlobal("fetch", reply(200, { maxSeconds: 180 })); await expect(startVoiceSession()).rejects.toBeInstanceOf(ApiError);
+  });
 });

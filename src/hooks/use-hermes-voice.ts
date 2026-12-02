@@ -6,13 +6,26 @@ const PING_LOST_MS = 45_000; // same grace as the server: no answer this long = 
 
 export type VoiceStatus = "idle" | "connecting" | "connected" | "error";
 export type VoiceMode = "listening" | "speaking";
+export type VoiceTransport = "webrtc" | "websocket";
 type Live = { endSession: () => Promise<void>; setMicMuted: (m: boolean) => void };
 
 /**
  * Real-time voice conversation with the Hermes ElevenLabs agent.
- * Flow: mic permission -> POST /api/voice/session (signed URL) -> websocket session. No keys in the browser.
+ * Flow: mic permission -> POST /api/voice/session -> WebRTC (conversation token); if WebRTC fails to connect, the SAME server
+ * session falls back to WebSocket (signed URL), so a fallback costs no extra daily session. No keys in the browser.
+ * The microphone is opened by the SDK only; a short permission probe runs only when permission was not granted yet.
  * end() is idempotent and always releases the server slot; the call also ends by itself at maxSeconds.
  */
+/** Asks for the microphone only when permission is not granted yet (the SDK opens the real stream itself). */
+async function ensureMicPermission() {
+  let state: string | null = null;
+  try { state = (await navigator.permissions?.query({ name: "microphone" as PermissionName }))?.state ?? null; } catch { state = null; }
+  if (state === "granted") return;
+  if (state === "denied") throw new ApiError("אין הרשאת מיקרופון. אשר אותה בהגדרות הדפדפן ונסה שוב.");
+  try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach((t) => t.stop()); }
+  catch { throw new ApiError("אין הרשאת מיקרופון. אשר אותה בהגדרות הדפדפן ונסה שוב."); }
+}
+
 export function useHermesVoice() {
   const [status, setStatus] = useState<VoiceStatus>("idle");
   const [mode, setMode] = useState<VoiceMode>("listening");
@@ -25,6 +38,7 @@ export function useHermesVoice() {
   const maxRef = useRef(180);
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [transport, setTransport] = useState<VoiceTransport | null>(null);
   const live = useRef<Live | null>(null);
   const run = useRef(0);
   const timer = useRef<number | null>(null);
@@ -42,7 +56,7 @@ export function useHermesVoice() {
     clearTimer();
     const c = live.current; live.current = null;
     const wasReserved = reserved.current; reserved.current = false; active.current = false;
-    setStatus(next); setError(message); setMuted(false); setMode("listening"); setCanExtend(false); setExtending(false);
+    setStatus(next); setError(message); setMuted(false); setMode("listening"); setCanExtend(false); setExtending(false); setTransport(null);
     if (c) { try { await c.endSession(); } catch { /* already closed */ } }
     if (wasReserved) await endVoiceSession();
   }, []);
@@ -54,22 +68,31 @@ export function useHermesVoice() {
     setStatus("connecting"); setOff(false); setError(null); setSeconds(0); setMuted(false); setMode("listening");
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new ApiError("הדפדפן לא תומך במיקרופון.");
-      try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach((t) => t.stop()); }
-      catch { throw new ApiError("אין הרשאת מיקרופון. אשר אותה בהגדרות הדפדפן ונסה שוב."); }
+      await ensureMicPermission();
       const s = await startVoiceSession();
       if (run.current !== my) { await endVoiceSession(); return; }
       reserved.current = true;
       setMaxSeconds(s.maxSeconds); maxRef.current = s.maxSeconds; setWarnAfter(s.warnAfterSeconds ?? 1500); setCanExtend(s.canExtend === true);
       const { Conversation } = await import("@elevenlabs/client");
-      const conv = await Conversation.startSession({
-        signedUrl: s.signedUrl,
+      // Callbacks act only once a connection is established (live.current set); a failed attempt is reported by its rejected
+      // promise instead, so a failed WebRTC attempt never ends the call before the WebSocket fallback runs.
+      const callbacks = {
         onConnect: () => { if (run.current === my) setStatus("connected"); },
-        onDisconnect: () => { if (run.current === my) void end("idle"); },
-        onError: () => { if (run.current === my) void end("error", "החיבור נפסק. נסה שוב."); },
-        onModeChange: ({ mode: m }) => { if (run.current === my) setMode(m === "speaking" ? "speaking" : "listening"); },
-      });
+        onDisconnect: () => { if (run.current === my && live.current) void end("idle"); },
+        onError: () => { if (run.current === my && live.current) void end("error", "החיבור נפסק. נסה שוב."); },
+        onModeChange: ({ mode: m }: { mode: string }) => { if (run.current === my) setMode(m === "speaking" ? "speaking" : "listening"); },
+      };
+      let conv: Live | null = null; let used: VoiceTransport | null = null;
+      if (s.conversationToken) {
+        try { conv = await Conversation.startSession({ conversationToken: s.conversationToken, connectionType: "webrtc", ...callbacks }); used = "webrtc"; }
+        catch { conv = null; }
+      }
+      if (!conv && run.current === my && s.signedUrl) {
+        conv = await Conversation.startSession({ signedUrl: s.signedUrl, connectionType: "websocket", ...callbacks }); used = "websocket";
+      }
+      if (!conv) throw new ApiError("לא ניתן להתחבר לשירות הקול. נסה שוב.");
       if (run.current !== my) { try { await conv.endSession(); } catch { /* ignore */ } return; }
-      live.current = conv;
+      live.current = conv; setTransport(used);
       setStatus("connected");
       const t0 = Date.now();
       timer.current = window.setInterval(() => {
@@ -114,5 +137,5 @@ export function useHermesVoice() {
   }, [end]);
 
   const warn = status === "connected" && maxSeconds > warnAfter && seconds >= warnAfter;
-  return { status, mode, seconds, maxSeconds, muted, error, start, end: () => end("idle"), toggleMute, warn, canExtend, extending, extend, off };
+  return { status, mode, seconds, maxSeconds, muted, error, start, end: () => end("idle"), toggleMute, warn, canExtend, extending, extend, off, transport };
 }

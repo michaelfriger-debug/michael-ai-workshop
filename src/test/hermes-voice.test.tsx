@@ -143,4 +143,75 @@ describe("useHermesVoice", () => {
     await act(async () => { void result.current.start(); }); await flush();
     expect(result.current.off).toBe(false); expect(result.current.status).toBe("error");
   });
+  const RTC = { signedUrl: "wss://x/y", conversationToken: "tok_1", maxSeconds: 180, remainingToday: 4, warnAfterSeconds: 1500, canExtend: false };
+  const gum = () => (navigator.mediaDevices.getUserMedia as unknown as ReturnType<typeof vi.fn>);
+  const perm = (state: string | null) => Object.defineProperty(navigator, "permissions", { configurable: true, value: state === null ? undefined : { query: vi.fn(async () => ({ state })) } });
+  afterEach(() => perm(null));
+  it("WebRTC first: token + connectionType webrtc, no signed URL and no key sent to the SDK", async () => {
+    api.startVoiceSession.mockResolvedValue(RTC);
+    const { result } = renderHook(() => useHermesVoice());
+    await act(async () => { void result.current.start(); }); await flush();
+    expect(sdk.startSession).toHaveBeenCalledTimes(1);
+    const o = sdk.startSession.mock.calls[0]![0] as Record<string, unknown>;
+    expect(o["conversationToken"]).toBe("tok_1"); expect(o["connectionType"]).toBe("webrtc"); expect(o["signedUrl"]).toBeUndefined();
+    expect(result.current.transport).toBe("webrtc"); expect(result.current.status).toBe("connected");
+  });
+  it("WebRTC fails to connect -> WebSocket fallback inside the SAME server session (no second session, slot not released)", async () => {
+    api.startVoiceSession.mockResolvedValue(RTC);
+    sdk.startSession.mockImplementationOnce(async () => { throw new Error("ice failed"); });
+    const { result } = renderHook(() => useHermesVoice());
+    await act(async () => { void result.current.start(); }); await flush();
+    expect(sdk.startSession).toHaveBeenCalledTimes(2);
+    const o = sdk.startSession.mock.calls[1]![0] as Record<string, unknown>;
+    expect(o["signedUrl"]).toBe("wss://x/y"); expect(o["connectionType"]).toBe("websocket");
+    expect(api.startVoiceSession).toHaveBeenCalledTimes(1); expect(api.endVoiceSession).not.toHaveBeenCalled();
+    expect(result.current.transport).toBe("websocket"); expect(result.current.status).toBe("connected");
+  });
+  it("both transports fail -> error and the server slot is released once", async () => {
+    api.startVoiceSession.mockResolvedValue(RTC);
+    sdk.startSession.mockImplementation(async () => { throw new Error("down"); });
+    const { result } = renderHook(() => useHermesVoice());
+    await act(async () => { void result.current.start(); }); await flush();
+    expect(result.current.status).toBe("error"); expect(api.endVoiceSession).toHaveBeenCalledTimes(1); expect(result.current.transport).toBeNull();
+  });
+  it("token only (no signed URL): WebRTC failure is an error, no websocket attempt", async () => {
+    api.startVoiceSession.mockResolvedValue({ ...RTC, signedUrl: undefined });
+    sdk.startSession.mockImplementationOnce(async () => { throw new Error("ice failed"); });
+    const { result } = renderHook(() => useHermesVoice());
+    await act(async () => { void result.current.start(); }); await flush();
+    expect(sdk.startSession).toHaveBeenCalledTimes(1); expect(result.current.status).toBe("error"); expect(api.endVoiceSession).toHaveBeenCalledTimes(1);
+  });
+  it("a failed WebRTC attempt firing onError/onDisconnect does not end the call before the fallback", async () => {
+    api.startVoiceSession.mockResolvedValue(RTC);
+    sdk.startSession.mockImplementationOnce(async (o: Record<string, (...a: never[]) => void>) => { (o["onError"] as () => void)(); (o["onDisconnect"] as () => void)(); throw new Error("ice failed"); });
+    const { result } = renderHook(() => useHermesVoice());
+    await act(async () => { void result.current.start(); }); await flush();
+    expect(result.current.status).toBe("connected"); expect(result.current.transport).toBe("websocket"); expect(api.endVoiceSession).not.toHaveBeenCalled();
+  });
+  it("microphone opened once: no probe when permission is already granted; probe when it is 'prompt' or unknown; refused when 'denied'", async () => {
+    perm("granted"); api.startVoiceSession.mockResolvedValue(RTC);
+    let h = renderHook(() => useHermesVoice()); await act(async () => { void h.result.current.start(); }); await flush();
+    expect(gum()).not.toHaveBeenCalled(); h.unmount(); await flush();
+    perm("prompt"); h = renderHook(() => useHermesVoice()); await act(async () => { void h.result.current.start(); }); await flush();
+    expect(gum()).toHaveBeenCalledTimes(1); h.unmount(); await flush();
+    vi.clearAllMocks(); api.startVoiceSession.mockResolvedValue(RTC); perm("denied");
+    h = renderHook(() => useHermesVoice()); await act(async () => { void h.result.current.start(); }); await flush();
+    expect(gum()).not.toHaveBeenCalled(); expect(api.startVoiceSession).not.toHaveBeenCalled(); expect(h.result.current.error).toContain("הרשאת מיקרופון");
+  });
+  it("WebRTC call: remote disconnect, network error and closing the window all end the call and release the slot", async () => {
+    for (const how of ["disconnect", "error", "pagehide"] as const) {
+      vi.clearAllMocks(); api.startVoiceSession.mockResolvedValue(RTC); api.pingVoiceSession.mockResolvedValue(true);
+      sdk.startSession.mockImplementation(async (o: Record<string, (...a: never[]) => void>) => { sdk.cbs = o; return { endSession: sdk.endSession, setMicMuted: sdk.setMicMuted }; });
+      const h = renderHook(() => useHermesVoice()); await act(async () => { void h.result.current.start(); }); await flush();
+      expect(h.result.current.transport).toBe("webrtc");
+      await act(async () => {
+        if (how === "disconnect") (sdk.cbs["onDisconnect"] as () => void)();
+        else if (how === "error") (sdk.cbs["onError"] as () => void)();
+        else window.dispatchEvent(new Event("pagehide"));
+      }); await flush();
+      expect(h.result.current.status).not.toBe("connected"); expect(api.endVoiceSession).toHaveBeenCalledTimes(1);
+      if (how === "pagehide") expect(sdk.endSession).toHaveBeenCalled();
+      h.unmount(); await flush();
+    }
+  });
 });

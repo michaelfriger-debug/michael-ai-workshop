@@ -1006,7 +1006,8 @@ export async function generatePodcastScript(prompt: string, model: string, topic
 
 // ---------- Hermes voice talk (ElevenLabs agent) ----------
 // The server holds the API key and issues a short-lived signed URL; the browser never sees a key or an agent id.
-export interface VoiceSession { signedUrl: string; maxSeconds: number; remainingToday: number; warnAfterSeconds: number; canExtend: boolean }
+/** One server session carries a WebRTC token (preferred) and/or a WebSocket signed URL (fallback). Never an API key. */
+export interface VoiceSession { signedUrl?: string | undefined; conversationToken?: string | undefined; maxSeconds: number; remainingToday: number; warnAfterSeconds: number; canExtend: boolean }
 /** Shown when the server switch is off. Not an error: the UI shows it as a state and hides "try again". */
 export const VOICE_OFF_MESSAGE = "השירות הקולי עדיין לא הופעל.";
 const VOICE_ERRORS: Record<string, string> = {
@@ -1034,8 +1035,10 @@ export async function startVoiceSession(): Promise<VoiceSession> {
   try { res = await fetch("/api/voice/session", { method: "POST", signal: AbortSignal.timeout(15_000) }); } catch { throw new ApiError(hebrewError(undefined)); }
   let body: { error?: string } & Partial<VoiceSession> = {};
   try { body = await res.json(); } catch { /* keep empty */ }
-  if (!res.ok || typeof body.signedUrl !== "string" || !body.signedUrl) throw new ApiError(VOICE_ERRORS[body.error ?? ""] ?? hebrewError(res.status), res.status);
-  return { signedUrl: body.signedUrl, maxSeconds: body.maxSeconds ?? 180, remainingToday: body.remainingToday ?? 0, warnAfterSeconds: body.warnAfterSeconds ?? 1500, canExtend: body.canExtend === true };
+  const signedUrl = typeof body.signedUrl === "string" && body.signedUrl ? body.signedUrl : undefined;
+  const conversationToken = typeof body.conversationToken === "string" && body.conversationToken ? body.conversationToken : undefined;
+  if (!res.ok || (!signedUrl && !conversationToken)) throw new ApiError(VOICE_ERRORS[body.error ?? ""] ?? hebrewError(res.status), res.status);
+  return { signedUrl, conversationToken, maxSeconds: body.maxSeconds ?? 180, remainingToday: body.remainingToday ?? 0, warnAfterSeconds: body.warnAfterSeconds ?? 1500, canExtend: body.canExtend === true };
 }
 /** Releases the server-side slot. Never throws; safe to call more than once. */
 export async function endVoiceSession(): Promise<void> {
