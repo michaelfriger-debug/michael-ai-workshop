@@ -10,6 +10,8 @@
 #   Hermes Voice, AgentCore, push or any other route. (The module tests listen on 127.0.0.1 on a random port for about a second.)
 # Order: read-only checks -> patch and test on temporary copies -> verified backup -> typed confirmation -> install
 #        -> restart -> health + free API checks -> automatic rollback on any failure.
+# Upgrade: if the first version is installed (server.js blocks present, telephony.js = that version), ONLY telephony.js is replaced
+#   (server.js is not touched) and rollback.sh restores the previous telephony.js.
 # Usage: bash install_telephony.txt            (full install, asks to type INSTALL before changing anything)
 #        bash install_telephony.txt --check    (read-only checks and tests only; changes nothing, no restart)
 set -euo pipefail
@@ -30,12 +32,13 @@ SETTLE="${MAI_SETTLE:-15}"
 TOKF="${MAI_API_WRITE_TOKEN_FILE:-$APP/api-write.token}"
 TELSEC="${MAI_TEL_SECRETS_DIR:-$APP/telephony}"
 VOICE3=f3c741755ac7912d75c05cd9f235ad102f27d0df4514d4033fdc18a18828850b   # installed voice v3 voice-session.js
+TEL1=95b8f3409b90b2f44800b4bfc12f6717c55485615c8bd15d867eedf59fec510f     # telephony.js of the first install (2026-12-02); upgraded in place
 
 # staged files (sha256)
 declare -A WANT=(
-  [telephony.js]=95b8f3409b90b2f44800b4bfc12f6717c55485615c8bd15d867eedf59fec510f
-  [telephony.test.js]=fb44308bedc35b0052003b749b8ed695a9c5276e68dee769573390fdff0093da
-  [telephonyHttp.test.js]=0c0c151a3d65634268aa0bc735b206cf4b2d6ee875d1fe41760f4c781e37ce6a
+  [telephony.js]=40cc2190b52af7dbf9ef4b947c68e7bc080566722198648943bdf4a37e3c0413
+  [telephony.test.js]=651836fbd44f78f3b64de00728f029ebf6ed514807f83f64da067fc7871d2a29
+  [telephonyHttp.test.js]=a62081af7580490ae5ac8498f81408df25f1a5dfc6b456e03477f66c59578f77
   [patch_server_tel.js]=a042d16a9bb7438f8c420308cdc96a478a51d7e58459dc5fee778d7111810978
   [server-block-constants.js.txt]=8b6ff7889a80d4b604f52fb4c237c4c46c54b2f18f8f325affc37af2f5ea06f7
   [server-block-routes.js.txt]=70d4183c144f8ae0d1add9be731f45750533ac5900f0f0ba119a978a94f31334
@@ -79,10 +82,16 @@ if [ "$HT" = 1 ] && [ -f "$APP/telephony.js" ] && [ "$(sha "$APP/telephony.js")"
   say "ALREADY INSTALLED: telephony stage 1 is in place. Nothing was changed, no restart."
   exit 0
 fi
-[ "$HT" = 0 ] || die "server.js already contains telephony code from a different version; run that version's rollback first"
-[ ! -e "$APP/telephony.js" ] || die "$APP/telephony.js exists but server.js has no telephony blocks (partial earlier attempt?); remove it or run that rollback first"
+UPG=0
+if [ "$HT" = 1 ] && [ -f "$APP/telephony.js" ] && [ ! -L "$APP/telephony.js" ] && [ "$(sha "$APP/telephony.js")" = "$TEL1" ] && [ "$(grep -c 'telephony v1 route$' "$APP/server.js")" = 1 ] && [ "$(grep -c '// telephony v1$' "$APP/server.js")" = 1 ]; then
+  UPG=1; ok "telephony stage 1 (first version) found: UPGRADE, only telephony.js is replaced, server.js stays exactly as it is"
+else
+  [ "$HT" = 0 ] || die "server.js already contains telephony code from a different version; run that version's rollback first"
+  [ ! -e "$APP/telephony.js" ] || die "$APP/telephony.js exists but server.js has no telephony blocks (partial earlier attempt?); remove it or run that rollback first"
+fi
 grep -qE '// voice v3$' "$APP/server.js" && [ -f "$APP/voice-session.js" ] && [ "$(sha "$APP/voice-session.js")" = "$VOICE3" ] || die "voice v3 is not installed as expected; this installer only runs on top of it"
-ok "voice v3 found, no telephony code yet"
+[ "$UPG" = 1 ] || ok "voice v3 found, no telephony code yet"
+[ "$UPG" = 0 ] || ok "voice v3 found"
 [ ! -e "$DATA/tel-on" ] || die "$DATA/tel-on already exists: telephony would be ON right after the restart. Remove it first (this installer keeps it OFF)"
 ok "switch file data/tel-on is absent: telephony will be OFF after the install"
 if [ -e "$TELSEC" ]; then say "NOTE    $TELSEC already exists; it is not read or changed by this installer"; else ok "no secrets folder $TELSEC (not created by this installer: webhooks and tools refuse every request)"; fi
@@ -103,12 +112,14 @@ ok "$SVC active and healthy, no active team runs (before: /api/team=$OLD_TEAM /a
 say "== 3. patch a copy of server.js and test on this server (fake provider, no network, no call)"
 mkdir "$TMP/test"
 cp "${AT[patch_server_tel.js]}" "$TMP/patch_server_tel.js"   # run from the temp folder: a package.json with "type":"module" next to the staged files must not matter
-"$NODE" "$TMP/patch_server_tel.js" "$APP/server.js" "$TMP/server.js" "${AT[server-block-constants.js.txt]}" "${AT[server-block-routes.js.txt]}" || die "server.js could not be patched safely"
+if [ "$UPG" = 1 ]; then cp "$APP/server.js" "$TMP/server.js"; else
+"$NODE" "$TMP/patch_server_tel.js" "$APP/server.js" "$TMP/server.js" "${AT[server-block-constants.js.txt]}" "${AT[server-block-routes.js.txt]}" || die "server.js could not be patched safely"; fi
 "$NODE" --check "$TMP/server.js" || die "patched copy fails node --check"
 cp "${AT[telephony.js]}" "$TMP/telephony.js"; cp "${AT[telephony.test.js]}" "${AT[telephonyHttp.test.js]}" "$TMP/test/"
 "$NODE" --check "$TMP/telephony.js" || die "telephony.js fails node --check"
 DEL="$(diff "$APP/server.js" "$TMP/server.js" | grep -c '^<' || true)"; ADD="$(diff "$APP/server.js" "$TMP/server.js" | grep -c '^>' || true)"
 EXP=$(( $(wc -l < "${AT[server-block-constants.js.txt]}") + $(wc -l < "${AT[server-block-routes.js.txt]}") ))
+[ "$UPG" = 1 ] && EXP=0
 [ "$DEL" = 0 ] && [ "$ADD" = "$EXP" ] || die "the patch is not a pure insertion ($DEL lines removed/changed, $ADD added, expected 0 and $EXP)"
 if ! (cd "$TMP" && TMPDIR="$TMP" "$NODE" --test --test-timeout=60000 test/telephony.test.js test/telephonyHttp.test.js > "$TMP/unit.log" 2>&1); then { grep -E '^(not ok|✖)|error:|expected|actual' "$TMP/unit.log" | head -30; } || true; die "module tests failed on this server"; fi
 PASS="$(sed -nE 's/^(# |ℹ )pass ([0-9]+).*/\2/p' "$TMP/unit.log" | tail -n 1)"; SKIP="$(sed -nE 's/^(# |ℹ )skipped ([0-9]+).*/\2/p' "$TMP/unit.log" | tail -n 1)"
@@ -126,7 +137,14 @@ mkdir -p "$BK_ROOT"; chmod 700 "$BK_ROOT"; mkdir "$BK"
 cp -p "$APP/server.js" "$BK/server.js"
 SV_OLD="$(sha "$APP/server.js")"
 [ "$(sha "$BK/server.js")" = "$SV_OLD" ] || die "backup verification failed"
-(cd "$BK" && sha256sum server.js > SHA256SUMS)
+if [ "$UPG" = 1 ]; then
+  cp -p "$APP/telephony.js" "$BK/telephony.js"; [ "$(sha "$BK/telephony.js")" = "$TEL1" ] || die "backup verification failed (telephony.js)"
+  (cd "$BK" && sha256sum server.js telephony.js > SHA256SUMS)
+  RB_TEL='cp -p telephony.js "'"$APP"'/telephony.js.rb" && mv -f "'"$APP"'/telephony.js.rb" "'"$APP"'/telephony.js"'; RB_WHAT="previous telephony.js restored"
+else
+  (cd "$BK" && sha256sum server.js > SHA256SUMS)
+  RB_TEL='rm -f "'"$APP"'/telephony.js"'; RB_WHAT="telephony.js removed"
+fi
 cat > "$BK/rollback.sh" <<RB
 #!/usr/bin/env bash
 # Rolls back telephony stage 1: restores the previous server.js from this folder, removes telephony.js, restarts $SVC once, checks health.
@@ -136,10 +154,11 @@ cd "\$(dirname "\${BASH_SOURCE[0]}")"
 sha256sum -c --quiet SHA256SUMS || { echo "STOP backup files changed"; exit 1; }
 if [ "\${1:-}" != --yes ]; then read -r -p 'Type ROLLBACK to restore and restart $SVC: ' A < $TTY; [ "\$A" = ROLLBACK ] || { echo "STOP not confirmed, nothing changed"; exit 1; }; fi
 cp -p server.js "$APP/server.js.rb" && mv -f "$APP/server.js.rb" "$APP/server.js"
-rm -f "$APP/telephony.js" "$APP/server.js.tel-new" "$APP/telephony.js.tel-new"
+$RB_TEL
+rm -f "$APP/server.js.tel-new" "$APP/telephony.js.tel-new"
 [ "\$(sha256sum "$APP/server.js" | cut -d' ' -f1)" = "$SV_OLD" ] || { echo "STOP restored server.js does not match"; exit 1; }
 "$SYSTEMCTL" restart "$SVC"
-for i in \$(seq 1 45); do [ "\$(curl --noproxy '*' -s -m 5 -o /dev/null -w '%{http_code}' "$URL/api/team" || true)" = 200 ] && { echo "ROLLED BACK: previous server.js restored, telephony.js removed, $SVC healthy."; exit 0; }; sleep 2; done
+for i in \$(seq 1 45); do [ "\$(curl --noproxy '*' -s -m 5 -o /dev/null -w '%{http_code}' "$URL/api/team" || true)" = 200 ] && { echo "ROLLED BACK: previous server.js restored, $RB_WHAT, $SVC healthy."; exit 0; }; sleep 2; done
 echo "ROLLED BACK FILES, BUT $SVC IS NOT HEALTHY: journalctl -u $SVC -n 50"; exit 1
 RB
 chmod 700 "$BK/rollback.sh"
@@ -168,9 +187,9 @@ say "   (progress is also written to $LOGF)"
 
 say "== 6. install"
 OWNER="$(stat -c %u "$APP/server.js")"; GROUP="$(stat -c %g "$APP/server.js")"
-cp -p "$APP/server.js" "$APP/server.js.tel-new"; cat "$TMP/server.js" > "$APP/server.js.tel-new"
+[ "$UPG" = 1 ] || { cp -p "$APP/server.js" "$APP/server.js.tel-new"; cat "$TMP/server.js" > "$APP/server.js.tel-new"; }
 install -o "$OWNER" -g "$GROUP" -m "$(stat -c %a "$APP/voice-session.js")" "${AT[telephony.js]}" "$APP/telephony.js.tel-new"
-mv -f "$APP/telephony.js.tel-new" "$APP/telephony.js"; mv -f "$APP/server.js.tel-new" "$APP/server.js"
+mv -f "$APP/telephony.js.tel-new" "$APP/telephony.js"; [ "$UPG" = 1 ] || mv -f "$APP/server.js.tel-new" "$APP/server.js"
 [ "$(sha "$APP/telephony.js")" = "${WANT[telephony.js]}" ] && cmp -s "$APP/server.js" "$TMP/server.js" || { FAILWHY="installed files do not match"; rollback; }
 ok "files installed and verified"
 
@@ -190,8 +209,12 @@ say "== 8. free checks through the API (no provider or ElevenLabs call is possib
 TOK="$(tr -d '[:space:]' < "$TOKF")"
 C1="$(code /api/tel/overview)"
 [ "$C1" = 401 ] || { unset TOK; FAILWHY="overview without the gateway secret returned HTTP $C1 (expected 401)"; rollback; }
-C2="$(code /api/tel/overview /dev/null -H "X-MCP-Token: $TOK")"
-[ "$C2" = 403 ] || { unset TOK; FAILWHY="overview without Origin returned HTTP $C2 (expected 403)"; rollback; }
+C2="$(code /api/tel/overview /dev/null -H "X-MCP-Token: $TOK" -H 'Sec-Fetch-Site: cross-site')"
+[ "$C2" = 403 ] || { unset TOK; FAILWHY="cross-site overview returned HTTP $C2 (expected 403)"; rollback; }
+C2B="$(code /api/tel/overview /dev/null -H "X-MCP-Token: $TOK" -H 'Sec-Fetch-Site: same-origin')"
+[ "$C2B" = 200 ] || { unset TOK; FAILWHY="same-origin browser read (no Origin) returned HTTP $C2B (expected 200)"; rollback; }
+C2C="$(code /api/tel/switch /dev/null -X POST -H "X-MCP-Token: $TOK" -H 'Content-Type: application/json' --data '{"on":false}')"
+[ "$C2C" = 403 ] || { unset TOK; FAILWHY="switch without Origin returned HTTP $C2C (expected 403)"; rollback; }
 C3="$(code /api/tel/overview "$TMP/ov.json" -H "X-MCP-Token: $TOK" -H "Origin: $URL")"
 unset TOK
 [ "$C3" = 200 ] && grep -q '"enabled":false' "$TMP/ov.json" && grep -q '"serverTransfer":false' "$TMP/ov.json" || { FAILWHY="overview returned HTTP $C3, or telephony is not OFF, or transfer is not marked unavailable"; rollback; }
@@ -204,7 +227,7 @@ C6="$(code /api/tel/switch /dev/null -X POST -H 'Content-Type: application/json'
 [ ! -e "$DATA/tel-on" ] || { FAILWHY="the switch file appeared during the install"; rollback; }
 N_TEAM="$(code /api/team)"; N_PUSH="$(code /api/push/key)"; N_VOICE="$(vstate "$TMP/v1.json")"
 [ "$N_TEAM" = "$OLD_TEAM" ] && [ "$N_PUSH" = "$OLD_PUSH" ] && [ "$N_VOICE" = "$OLD_VOICE" ] || { FAILWHY="other routes answer differently (team $OLD_TEAM->$N_TEAM, push $OLD_PUSH->$N_PUSH, voice $OLD_VOICE->$N_VOICE)"; rollback; }
-ok "overview: no secret 401, no Origin 403, with both 200 enabled=false serverTransfer=false; webhooks and switch refuse without credentials (401); team/push/voice unchanged (team=$N_TEAM push=$N_PUSH voice $N_VOICE)"
+ok "overview: no secret 401, cross-site 403, same-origin read 200, switch without Origin 403, with both 200 enabled=false serverTransfer=false; webhooks and switch refuse without credentials (401); team/push/voice unchanged (team=$N_TEAM push=$N_PUSH voice $N_VOICE)"
 trap - ERR INT TERM
 
 say "RESULT: INSTALLED. The telephony routes are live but telephony is OFF (no data/tel-on, no secrets folder). No number, no call, no transfer."

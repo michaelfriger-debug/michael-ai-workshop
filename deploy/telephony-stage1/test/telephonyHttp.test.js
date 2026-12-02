@@ -54,7 +54,9 @@ test('HTTP: telephony routes of the real server.js over HTTP (off by default, au
     const J = (o) => JSON.stringify(o);
     // OFF by default, everything authenticated
     assert.strictEqual((await req(port, 'GET', '/api/tel/overview')).status, 401);
-    assert.strictEqual((await req(port, 'GET', '/api/tel/overview', { headers: { 'x-mcp-token': GW } })).status, 403, 'no origin');
+    assert.strictEqual((await req(port, 'GET', '/api/tel/overview', { headers: { 'x-mcp-token': GW, 'sec-fetch-site': 'same-origin' } })).status, 200, 'same-origin browser GET carries no Origin');
+    assert.strictEqual((await req(port, 'GET', '/api/tel/overview', { headers: { 'x-mcp-token': GW, 'sec-fetch-site': 'cross-site' } })).status, 403, 'cross-site read refused');
+    assert.strictEqual((await req(port, 'POST', '/api/tel/switch', { headers: { 'x-mcp-token': GW, 'content-type': 'application/json' }, body: '{"on":false}' })).status, 403, 'change without Origin refused');
     const ov = await req(port, 'GET', '/api/tel/overview', { headers: OWNER(port) });
     assert.strictEqual(ov.status, 200); assert.strictEqual(ov.body.enabled, false); assert.strictEqual(ov.body.provider, 'sip'); assert.strictEqual(ov.body.capabilities.serverTransfer, false); assert.strictEqual(ov.headers['cache-control'], 'no-store');
     assert.strictEqual((await req(port, 'POST', '/api/tel/el/init', { headers: { 'content-type': 'application/json' }, body: J({ call_sid: 'X' }) })).status, 401);

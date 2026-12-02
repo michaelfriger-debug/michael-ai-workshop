@@ -65,10 +65,13 @@ function contactOf(s, number) { const n = e164(number); return n ? s.contacts.fi
 const active = (s) => Object.values(s.calls).filter((c) => !['ended', 'rejected'].includes(c.state));
 
 // ---------- auth ----------
-function ownerOk(d) {
+// read=true (GET overview only): browsers send no Origin on a same-origin GET, so a missing Origin is accepted there, but only
+// when the browser does not mark the request as cross-site (Sec-Fetch-Site). Every change (POST) still needs a matching Origin.
+function ownerOk(d, read = false) {
   let tok = ''; try { tok = String(d.readGatewayToken() || '').trim(); } catch { tok = ''; }
   if (tok.length < 32 || !safeEq((d.headers || {})['x-mcp-token'], tok)) return out(401, { error: 'auth' });
-  const o = String((d.headers || {}).origin || ''), host = String((d.headers || {}).host || '');
+  const h = d.headers || {}, o = String(h.origin || ''), host = String(h.host || ''), sfs = String(h['sec-fetch-site'] || '');
+  if (read && !o) return !sfs || sfs === 'same-origin' || sfs === 'none' ? null : out(403, { error: 'origin' });
   try { if (!o || !host || new URL(o).host !== host) return out(403, { error: 'origin' }); } catch { return out(403, { error: 'origin' }); }
   return null;
 }
@@ -311,7 +314,7 @@ async function sweep(d) {
 
 // ---------- admin ----------
 function overview(d) {
-  const g = ownerOk(d); if (g) return g;
+  const g = ownerOk(d, true); if (g) return g;
   const s = load(d); save(d, s);
   const calls = Object.values(s.calls).sort((a, b) => b.startedAt - a.startedAt).map((c) => ({ id: c.id, from: c.from, to: c.to, kind: c.kind, name: c.callerName || c.contactName || '', reason: c.reason || '', state: c.state, startedAt: c.startedAt, durationSec: c.durationSec || 0, costUsd: c.costUsd || 0, summary: c.summary || '', decision: c.decision && c.decision.state === 'pending' && d.now <= c.decision.expiresAt ? { id: c.decision.id, expiresAt: c.decision.expiresAt } : null, transferBlocked: c.transferBlocked || '' }));
   return out(200, { enabled: !isOff(d), provider: d.adapter && d.adapter.name ? d.adapter.name : 'none', capabilities: d.adapter && d.adapter.capabilities ? d.adapter.capabilities() : {}, limits: LIMITS, usage: s.usage, settings: s.settings, contacts: s.contacts, calls, messages: s.messages.slice().sort((a, b) => b.at - a.at) });

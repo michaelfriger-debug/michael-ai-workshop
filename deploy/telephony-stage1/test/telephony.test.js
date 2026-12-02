@@ -47,8 +47,9 @@ test('auth: agent tools need the tool token; owner routes need the gateway secre
     const d = { ...e.d, headers: h };
     for (const f of [() => T.init(d, {}), () => T.screen(d, {}), () => T.checkDecision(d, {}), () => T.takeMessage(d, {})]) assert.strictEqual((await f()).status, 401);
   }
-  const bad = [{ 'x-mcp-token': GW }, { 'x-mcp-token': GW, origin: 'https://evil.example', host: 'michael1986.com' }, { 'x-forwarded-email': 'me@x', origin: 'https://michael1986.com', host: 'michael1986.com' }];
+  const bad = [{ 'x-mcp-token': GW, 'sec-fetch-site': 'cross-site' }, { 'x-mcp-token': GW, origin: 'https://evil.example', host: 'michael1986.com' }, { 'x-forwarded-email': 'me@x', origin: 'https://michael1986.com', host: 'michael1986.com' }];
   for (const h of bad) { const d = { ...e.d, headers: h }; for (const f of [T.decide, T.dialRequest, T.dialConfirm, T.overview, T.setConfig, T.remove]) assert.ok([401, 403].includes((await f(d, {})).status)); }
+  for (const f of [T.decide, T.dialRequest, T.dialConfirm, T.setConfig, T.remove]) assert.strictEqual((await f({ ...e.d, headers: { 'x-mcp-token': GW } }, {})).status, 403, 'changes need Origin');
   const e2 = env({ d: { readGatewayToken: () => 'short' } }); assert.strictEqual(T.overview(owner(e2.d)).status, 401, 'fail closed on a weak secret');
 });
 test('inbound: VIP recognised by number in any format, unknown caller, blocked caller rejected and logged', async () => {
@@ -304,4 +305,16 @@ test('edge: forged and repeated webhooks: wrong secret, tampered body, old times
   const url = 'https://michael1986.com/api/tel/twilio/status', p = { CallSid: 'CA1', CallStatus: 'completed', SequenceNumber: '1' };
   assert.strictEqual(T.twilioStatus(e.d, url, p, { 'x-twilio-signature': T.twilioSignature('wrong_auth_token_123456', url, p) }).status, 401);
   const n = env({ d: { readTwilioAuth: () => '' } }); assert.strictEqual(T.twilioStatus(n.d, url, p, { 'x-twilio-signature': 'x' }).body.error, 'no_secret');
+});
+
+test('owner GET overview: same-origin browser GET without Origin is accepted; cross-site or wrong Origin refused; changes still need Origin', () => {
+  const e = env(); const tok = { 'x-mcp-token': GW, host: 'michael1986.com' };
+  assert.strictEqual(T.overview({ ...e.d, headers: { ...tok, 'sec-fetch-site': 'same-origin' } }).status, 200);
+  assert.strictEqual(T.overview({ ...e.d, headers: { ...tok } }).status, 200, 'non-browser client with the secret');
+  assert.strictEqual(T.overview({ ...e.d, headers: { ...tok, 'sec-fetch-site': 'cross-site' } }).status, 403);
+  assert.strictEqual(T.overview({ ...e.d, headers: { ...tok, 'sec-fetch-site': 'same-site' } }).status, 403);
+  assert.strictEqual(T.overview({ ...e.d, headers: { ...tok, origin: 'https://evil.example' } }).status, 403);
+  assert.strictEqual(T.overview({ ...e.d, headers: { 'sec-fetch-site': 'same-origin', host: 'michael1986.com' } }).status, 401);
+  assert.strictEqual(T.setSwitch({ ...e.d, headers: { ...tok, 'sec-fetch-site': 'same-origin' } }, { on: false }).status, 403, 'POST without Origin refused');
+  assert.strictEqual(T.decide({ ...e.d, headers: { ...tok } }, {}).status, 403);
 });
