@@ -15,7 +15,7 @@ const telAdapter = () => {
       const j = await r.json(); return { ok: true, callId: (j && (j.callSid || j.call_sid || j.conversation_id)) || "" };
     } finally { clearTimeout(t); }
   };
-  return TEL.twilioAdapter({ accountSid: p.accountSid, authToken: TEL_SECRET("twilio.auth"), fetch, callerId: p.mayaNumber, placeOutbound: p.agentPhoneNumberId ? placeOutbound : null });
+  return TEL.twilioAdapter({ accountSid: p.accountSid, authToken: TEL_SECRET("twilio.auth"), fetch, callerId: p.mayaNumber, transferVerified: p.transferVerified === true, placeOutbound: p.agentPhoneNumberId ? placeOutbound : null });
 };
 const telDeps = (req) => ({
   headers: req.headers, now: Date.now(), adapter: telAdapter(),

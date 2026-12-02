@@ -205,6 +205,7 @@ function decide(d, body) {
   if (!c || !c.decision) return out(404, { error: 'no_decision' });
   const dec = c.decision;
   if (String(body && body.decision_id || '') !== dec.id) return out(409, { error: 'stale_decision' });
+  if (['ended', 'rejected', 'message_taken'].includes(c.state)) return out(409, { error: 'call_ended' }); // caller hung up first
   if (dec.state !== 'pending') return out(409, { error: 'already_decided', state: dec.state });
   if (d.now > dec.expiresAt) { dec.state = 'timeout'; save(d, s); return out(410, { error: 'expired' }); }
   const action = body && body.action;
@@ -283,13 +284,26 @@ function twilioStatus(d, url, params, headers) {
   save(d, s); return out(200, { ok: true });
 }
 
-// Periodic: purge, and hang up calls that run past the limit (also frees the slot if the provider never reported the end).
+// Periodic: purge, and enforce the call-length limit FOR REAL.
+//  1st line of defence: the phone agent's own max_duration_seconds in ElevenLabs (configured at the agent; ElevenLabs ends the call).
+//  2nd line: this sweeper asks the provider to hang up (Twilio REST "completed"). The call is marked ended ONLY when the provider
+//  confirms; a failed hang-up keeps the call active (so the slot is not freed while it may still be running), retries every sweep,
+//  and alerts the owner once. Providers without a server-side hang-up rely on the agent limit; the slot is freed only after that
+//  limit plus a grace period has certainly passed.
+const HANGUP_GRACE_MS = 120000;
 async function sweep(d) {
   const s = load(d);
+  const cap = d.adapter && d.adapter.capabilities ? d.adapter.capabilities() : {};
   for (const c of active(s)) {
-    if (d.now - c.startedAt > LIMITS.maxCallSec * 1000) {
-      try { if (d.adapter && d.adapter.hangup) await d.adapter.hangup({ callId: c.id }); } catch { /* still mark ended */ }
-      c.state = 'ended'; c.endedAt = d.now; c.endReason = 'max_duration'; log(d, { ev: 'tel_overrun_hangup' });
+    const age = d.now - c.startedAt;
+    if (age <= LIMITS.maxCallSec * 1000) continue;
+    if (cap.serverHangup) {
+      let r = null; try { r = await d.adapter.hangup({ callId: c.id }); } catch { r = null; }
+      if (r && r.ok) { c.state = 'ended'; c.endedAt = d.now; c.endReason = 'max_duration'; log(d, { ev: 'tel_overrun_hangup' }); continue; }
+      c.state = 'overrun'; c.hangupFailures = (c.hangupFailures || 0) + 1; log(d, { ev: 'tel_overrun_hangup_failed', n: c.hangupFailures });
+      if (!c.overrunAlerted) { c.overrunAlerted = true; try { await d.push({ title: '⚠️ שיחה חרגה ממגבלת הזמן', body: 'הניתוק האוטומטי נכשל. בדוק בספק הטלפוניה.', url: '/telephony', tag: 'tel-overrun-' + c.id, source: 'telephony' }); } catch { /* logged above */ } }
+    } else if (age > LIMITS.maxCallSec * 1000 + HANGUP_GRACE_MS) {
+      c.state = 'ended'; c.endedAt = d.now; c.endReason = 'agent_limit'; log(d, { ev: 'tel_overrun_agent_limit' });
     }
   }
   save(d, s); return out(200, { ok: true });
@@ -347,20 +361,23 @@ function mockAdapter(opts = {}) {
   const calls = [];
   return {
     name: 'mock', calls,
-    capabilities: () => ({ serverTransfer: opts.serverTransfer !== false, outbound: true }),
-    transfer: async (a) => { calls.push(['transfer', a]); return opts.failTransfer ? { ok: false } : { ok: true }; },
-    dial: async (a) => { calls.push(['dial', a]); return opts.failDial ? { ok: false } : { ok: true, callId: 'MOCK-OUT-' + calls.length }; },
-    hangup: async (a) => { calls.push(['hangup', a]); return { ok: true }; },
+    capabilities: () => ({ serverTransfer: opts.serverTransfer !== false, serverHangup: opts.serverHangup !== false, outbound: true }),
+    transfer: async (a) => { calls.push(['transfer', a]); if (opts.transferThrows) throw new Error('provider down'); return opts.failTransfer ? { ok: false } : { ok: true }; },
+    dial: async (a) => { calls.push(['dial', a]); if (opts.dialThrows) throw new Error('provider down'); return opts.failDial ? { ok: false } : { ok: true, callId: 'MOCK-OUT-' + calls.length }; },
+    hangup: async (a) => { calls.push(['hangup', a]); if (opts.hangupThrows) throw new Error('provider down'); return opts.failHangup ? { ok: false } : { ok: true }; },
   };
 }
 // Twilio: transfer = redirect the live call to <Dial> the owner (server-side, not by the model). Outbound goes through ElevenLabs.
-function twilioAdapter({ accountSid, authToken, fetch: f, placeOutbound, callerId }) {
+// ElevenLabs documents transfers only through the agent's own transfer_to_number tool; redirecting a call that the native
+// ElevenLabs integration holds is NOT documented. So server-side transfer stays OFF until a real test proves it and the owner sets
+// transferVerified=true. Until then approved calls get a message instead (never an unverified transfer).
+function twilioAdapter({ accountSid, authToken, fetch: f, placeOutbound, callerId, transferVerified = false }) {
   const auth = 'Basic ' + Buffer.from(accountSid + ':' + authToken).toString('base64');
   const call = (sid, form) => f('https://api.twilio.com/2010-04-01/Accounts/' + encodeURIComponent(accountSid) + '/Calls/' + encodeURIComponent(sid) + '.json', { method: 'POST', headers: { Authorization: auth, 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form).toString() });
   const esc = (x) => String(x).replace(/[<>&"']/g, '');
   return {
     name: 'twilio',
-    capabilities: () => ({ serverTransfer: true, outbound: typeof placeOutbound === 'function' }),
+    capabilities: () => ({ serverTransfer: transferVerified === true, serverHangup: true, outbound: typeof placeOutbound === 'function' }),
     transfer: async ({ providerCallId, to }) => { const r = await call(providerCallId, { Twiml: '<Response><Dial callerId="' + esc(callerId || '') + '" timeout="25">' + esc(to) + '</Dial></Response>' }); return { ok: !!(r && r.ok) }; },
     hangup: async ({ callId }) => { const r = await call(callId, { Status: 'completed' }); return { ok: !!(r && r.ok) }; },
     dial: async ({ to }) => (placeOutbound ? placeOutbound(to) : { ok: false }),
@@ -368,7 +385,7 @@ function twilioAdapter({ accountSid, authToken, fetch: f, placeOutbound, callerI
 }
 // Generic SIP trunk (e.g. an Israeli provider): no server-controlled transfer unless that provider exposes an API for it.
 function sipAdapter({ placeOutbound } = {}) {
-  return { name: 'sip', capabilities: () => ({ serverTransfer: false, outbound: typeof placeOutbound === 'function' }), transfer: async () => ({ ok: false }), dial: async ({ to }) => (placeOutbound ? placeOutbound(to) : { ok: false }), hangup: async () => ({ ok: false }) };
+  return { name: 'sip', capabilities: () => ({ serverTransfer: false, serverHangup: false, outbound: typeof placeOutbound === 'function' }), transfer: async () => ({ ok: false }), dial: async ({ to }) => (placeOutbound ? placeOutbound(to) : { ok: false }), hangup: async () => ({ ok: false }) };
 }
 
 module.exports = { LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };

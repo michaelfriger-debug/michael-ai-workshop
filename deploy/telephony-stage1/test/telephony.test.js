@@ -215,10 +215,11 @@ test('admin: overview shows calls, pending decision, messages, limits, provider 
   assert.strictEqual(T.setConfig(owner(e.d), { contacts: [{ number: STRANGER, kind: 'god' }] }).status, 400);
   assert.strictEqual(T.setConfig(owner(e.d), { settings: { ownerNumber: 'nope' } }).status, 400);
 });
-test('Twilio adapter: transfer redirects the live call to <Dial> the owner, hangup completes it, credentials never in the TwiML', async () => {
+test('Twilio adapter: server transfer is OFF unless verified; when verified it redirects the live call to <Dial> the owner, hangup completes it, credentials never in the TwiML', async () => {
   const sent = []; const fetch = async (url, init) => { sent.push({ url, init }); return { ok: true }; };
-  const a = T.twilioAdapter({ accountSid: 'AC123', authToken: 'secret_token_value', fetch, callerId: MAYA });
-  assert.strictEqual(a.capabilities().serverTransfer, true);
+  assert.strictEqual(T.twilioAdapter({ accountSid: 'AC123', authToken: 'x', fetch }).capabilities().serverTransfer, false, 'unverified by default');
+  const a = T.twilioAdapter({ accountSid: 'AC123', authToken: 'secret_token_value', fetch, callerId: MAYA, transferVerified: true });
+  assert.strictEqual(a.capabilities().serverTransfer, true); assert.strictEqual(a.capabilities().serverHangup, true);
   await a.transfer({ providerCallId: 'CA1', to: OWNER }); await a.hangup({ callId: 'CA1' });
   assert.ok(sent[0].url.endsWith('/Accounts/AC123/Calls/CA1.json')); const body = new URLSearchParams(sent[0].init.body);
   assert.strictEqual(body.get('Twiml'), '<Response><Dial callerId="' + MAYA + '" timeout="25">' + OWNER + '</Dial></Response>');
@@ -243,4 +244,64 @@ test('server.js wiring (when present): one constants block, one route block befo
   const a = s.indexOf('// telephony v1 route'), b = s.indexOf('// voice v2 route', a);
   assert.ok(a > 0 && b > a, 'route block sits right before the voice routes (the voice block keeps its place next to the push routes)'); assert.ok(!/xi-api-key|auth\.token|tool\.token/.test(s.slice(a, b)), 'no secret handling in the route block');
   assert.ok(s.indexOf('// telephony v1\n') < s.indexOf('function ttsClean('), 'constants before ttsClean');
+});
+
+// ---------- edge cases (stage 1b) ----------
+test('edge: caller hung up before the owner approved: the decision is refused and nothing is transferred', async () => {
+  const e = env(); configure(e); inbound(e, STRANGER); await T.screen(e.d, { call_id: 'CA1', name: 'x', reason: 'y' });
+  const dec = e.st.v.calls.CA1.decision.id;
+  const raw = JSON.stringify({ data: { metadata: { phone_call: { call_sid: 'CA1' } } } }); const t = Math.floor(e.d.now / 1000);
+  T.postCall(e.d, raw, { 'elevenlabs-signature': signEL(raw, t) });
+  assert.strictEqual(T.decide(owner(e.d), { call_id: 'CA1', decision_id: dec, action: 'approve' }).body.error, 'call_ended');
+  await T.checkDecision(e.d, { call_id: 'CA1' }); assert.strictEqual(e.adapter.calls.length, 0);
+});
+test('edge: owner approves after the wait expired: 410, Maya keeps taking the message, no transfer', async () => {
+  const e = env(); configure(e); inbound(e, STRANGER); await T.screen(e.d, { call_id: 'CA1', name: 'x', reason: 'y' });
+  e.d.now += LIMITS_TTL() + 1000;
+  assert.strictEqual(T.decide(owner(e.d), { call_id: 'CA1', decision_id: e.st.v.calls.CA1.decision.id, action: 'approve' }).status, 410);
+  assert.strictEqual((await T.checkDecision(e.d, { call_id: 'CA1' })).body.status, 'take_message'); assert.strictEqual(e.adapter.calls.length, 0);
+});
+function LIMITS_TTL() { return T.LIMITS.decisionTtlMs; }
+test('edge: duplicate notifications: repeated screening, parallel screening and a duplicate init send ONE push', async () => {
+  const e = env(); configure(e); inbound(e, STRANGER); inbound(e, STRANGER);
+  await Promise.all([T.screen(e.d, { call_id: 'CA1', name: 'x', reason: 'y' }), T.screen(e.d, { call_id: 'CA1', name: 'x', reason: 'y' })]);
+  await T.screen(e.d, { call_id: 'CA1', name: 'x', reason: 'y' });
+  assert.strictEqual(e.st.pushes.filter((p) => p.tag === 'tel-CA1').length, 1);
+});
+test('edge: provider unavailable (throws): transfer -> message, dial -> 502 and approval consumed, hang-up -> call stays active, retried, owner alerted once', async () => {
+  const t = env({ adapterOpts: { transferThrows: true } }); configure(t); inbound(t, STRANGER);
+  assert.strictEqual((await approveFlow(t)).body.status, 'take_message'); assert.strictEqual(t.st.v.calls.CA1.transferBlocked, 'provider_error');
+  const d = env({ adapterOpts: { dialThrows: true } }); configure(d); const o = owner(d.d); const id = T.dialRequest(o, { to: STRANGER }).body.approval_id;
+  assert.strictEqual((await T.dialConfirm(o, { approval_id: id, to: STRANGER })).status, 502); assert.strictEqual((await T.dialConfirm(o, { approval_id: id, to: STRANGER })).body.error, 'used');
+  const h = env({ adapterOpts: { hangupThrows: true } }); configure(h); inbound(h, STRANGER);
+  h.d.now += 601000; await T.sweep(h.d); h.d.now += 60000; await T.sweep(h.d);
+  assert.strictEqual(h.st.v.calls.CA1.state, 'overrun', 'never marked ended while the provider did not confirm');
+  assert.strictEqual(h.adapter.calls.filter((c) => c[0] === 'hangup').length, 2, 'retried every sweep');
+  assert.strictEqual(h.st.pushes.filter((p) => p.tag === 'tel-overrun-CA1').length, 1, 'alert once');
+  assert.strictEqual(inbound(h, '+972506666666', 'CA2').body.dynamic_variables.caller_kind, 'service_busy', 'slot not freed');
+});
+test('edge: call longer than 10 minutes: the PROVIDER is asked to hang up and only its confirmation ends the call', async () => {
+  const e = env(); configure(e); inbound(e, STRANGER);
+  e.d.now += 599000; await T.sweep(e.d); assert.strictEqual(e.adapter.calls.length, 0, 'not before the limit');
+  e.d.now += 2000; await T.sweep(e.d);
+  assert.deepStrictEqual(e.adapter.calls.map((c) => c[0]), ['hangup']); assert.strictEqual(e.st.v.calls.CA1.state, 'ended'); assert.strictEqual(e.st.v.calls.CA1.endReason, 'max_duration');
+  const f = env({ adapterOpts: { failHangup: true } }); configure(f); inbound(f, STRANGER); f.d.now += 601000; await T.sweep(f.d);
+  assert.strictEqual(f.st.v.calls.CA1.state, 'overrun');
+});
+test('edge: provider without server hang-up relies on the agent limit; the slot frees only after limit + grace', async () => {
+  const e = env({ adapter: T.sipAdapter() }); configure(e); inbound(e, STRANGER);
+  e.d.now += 601000; await T.sweep(e.d); assert.notStrictEqual(e.st.v.calls.CA1.state, 'ended');
+  e.d.now += 120000; await T.sweep(e.d); assert.strictEqual(e.st.v.calls.CA1.state, 'ended'); assert.strictEqual(e.st.v.calls.CA1.endReason, 'agent_limit');
+});
+test('edge: forged and repeated webhooks: wrong secret, tampered body, old timestamp, future timestamp, replay, Twilio forged and replayed', () => {
+  const e = env(); configure(e); inbound(e, STRANGER);
+  const raw = JSON.stringify({ data: { metadata: { call_duration_secs: 5, cost_fiat: 0.01, phone_call: { call_sid: 'CA1' } } } }); const t = Math.floor(e.d.now / 1000);
+  for (const [h, why] of [[signEL(raw, t, 'whsec_forged_secret_1234567'), 'bad_signature'], [signEL(raw, t + 400), 'stale'], [signEL(raw, t - 301), 'stale'], ['', 'malformed']]) assert.strictEqual(T.postCall(e.d, raw, { 'elevenlabs-signature': h }).body.error, why);
+  assert.strictEqual(T.postCall(e.d, raw + ' ', { 'elevenlabs-signature': signEL(raw, t) }).body.error, 'bad_signature');
+  const good = signEL(raw, t); T.postCall(e.d, raw, { 'elevenlabs-signature': good });
+  for (let i = 0; i < 3; i++) assert.strictEqual(T.postCall(e.d, raw, { 'elevenlabs-signature': good }).body.duplicate, true);
+  assert.ok(Math.abs(e.st.v.usage.costMonthUsd - 0.01) < 1e-9, 'counted once');
+  const url = 'https://michael1986.com/api/tel/twilio/status', p = { CallSid: 'CA1', CallStatus: 'completed', SequenceNumber: '1' };
+  assert.strictEqual(T.twilioStatus(e.d, url, p, { 'x-twilio-signature': T.twilioSignature('wrong_auth_token_123456', url, p) }).status, 401);
+  const n = env({ d: { readTwilioAuth: () => '' } }); assert.strictEqual(T.twilioStatus(n.d, url, p, { 'x-twilio-signature': 'x' }).body.error, 'no_secret');
 });
