@@ -17,6 +17,7 @@ const A2 = String.raw`        return { status: 200, signedUrl: j && j.signed_url
 const N2 = String.raw`        return { status: 200, signedUrl: j && j.signed_url };
       } finally { clearTimeout(t); }
     },
+    webrtcOnly: () => fs.existsSync(path.join(DATA_DIR, "voice-webrtc-only")), // test switch: no WebSocket fallback
     fetchToken: async (key, agentId) => {
       const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), 10000);
       try {

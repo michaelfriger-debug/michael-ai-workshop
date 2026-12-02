@@ -32,9 +32,9 @@ V1SHA=91df4f56f43b7341e53f17d677b981c35a50a666ae2c336dbc17f5363764f45f   # the i
 
 # staged files (sha256)
 declare -A WANT=(
-  [voice-session.js]=1a63e2391d325c139ea2b5acb012e099695688ae6179809eb916d7532d8fa21d
-  [voiceSession.test.js]=160dd8b1d6eae39d20b992c35f125c62015f5d39bc75f29bd24d76be2a236b46
-  [patch_server_v3.js]=2c907377114f8291ed46434a1194a14173f3b79d7bb2ebff668fc3b7a17c1ab2
+  [voice-session.js]=f3c741755ac7912d75c05cd9f235ad102f27d0df4514d4033fdc18a18828850b
+  [voiceSession.test.js]=54dd92ac1fb260b46cb1d305d51f19bbdb76f03286407a505442d91eaa5a3e5b
+  [patch_server_v3.js]=7a6495e6858572ecfd31a8633d19347db059c328008a4884e569312ba9d3e8f9
 )
 
 LOGF=""

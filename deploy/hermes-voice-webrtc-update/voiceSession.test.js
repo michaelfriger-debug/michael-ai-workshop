@@ -170,10 +170,18 @@ test('v3: a key without Agents permission (403 on both) = bad_key, slot freed, n
   const { d, st } = mk(LONG, { fetchSigned: async () => ({ status: 401 }), fetchToken: async () => ({ status: 403 }) });
   const r = await V.createSession(d); assert.strictEqual(r.body.error, 'bad_key'); assert.strictEqual(st.v.sessions, 0); assert.strictEqual(st.v.activeUntil, 0);
 });
+test('v3: WebRTC-only mode (switch file) never requests or returns a signed URL; no token = error, slot freed', async () => {
+  const { d, st } = mk(LONG, { webrtcOnly: () => true }); const r = await V.createSession(d);
+  assert.strictEqual(r.status, 200); assert.strictEqual(r.body.signedUrl, undefined); assert.strictEqual(r.body.conversationToken, 'lk_token_abc');
+  assert.strictEqual(st.upstream || 0, 0, 'signed URL never requested'); assert.ok(st.logs.some(e => e.ev === 'session_start' && e.webrtcOnly === true));
+  const b = mk(LONG, { webrtcOnly: () => true, fetchToken: async () => ({ status: 500 }) }); const rb = await V.createSession(b.d);
+  assert.strictEqual(rb.status, 502); assert.strictEqual(b.st.v.sessions, 0); assert.strictEqual(b.st.upstream || 0, 0);
+  const c = mk(LONG, { webrtcOnly: () => { throw new Error('fs'); } }); assert.ok((await V.createSession(c.d)).body.signedUrl, 'unreadable switch = normal mode');
+});
 test('server.js wiring (when present): v3 constants + v2 routes once, all 5 routes, limits file read, off unless switch file, no key in the route block', () => {
   const p = path.join(__dirname, '..', 'server.js'); if (!fs.existsSync(p)) return;
   const s = fs.readFileSync(p, 'utf8'), count = (x) => s.split(x).length - 1;
-  assert.strictEqual(count('// voice v2 route'), 1); assert.strictEqual(count('// voice v3\n'), 1); assert.strictEqual(count('// voice v1'), 0, 'old block replaced'); assert.ok(s.includes('/v1/convai/conversation/token?agent_id='), 'token fetch wired');
+  assert.strictEqual(count('// voice v2 route'), 1); assert.strictEqual(count('// voice v3\n'), 1); assert.strictEqual(count('// voice v1'), 0, 'old block replaced'); assert.ok(s.includes('/v1/convai/conversation/token?agent_id='), 'token fetch wired'); assert.ok(s.includes('webrtcOnly: () => fs.existsSync(path.join(DATA_DIR, "voice-webrtc-only"))'), 'webrtc-only switch wired');
   for (const r of ['/api/voice/session', '/api/voice/ping', '/api/voice/end', '/api/voice/status', '/api/voice/extend']) assert.strictEqual(count('"' + r + '"'), 1, r);
   assert.ok(s.includes('killed: () => !fs.existsSync(VOICE_ON_FILE)')); assert.ok(s.includes('voice-limits.json'));
   const a = s.indexOf('// voice v2 route'), b = s.indexOf('// ---------- Push notification routes', a);

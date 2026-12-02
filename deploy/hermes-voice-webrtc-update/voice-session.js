@@ -12,6 +12,8 @@
 //  - transport: one reserved session gets BOTH a WebRTC conversation token and a WebSocket signed URL (two free upstream calls,
 //    neither starts a call). The browser tries WebRTC first and falls back to the signed URL inside the SAME session, so a
 //    fallback never costs a second daily session or hits the cooldown. Either credential alone is enough.
+//    WebRTC-only test mode: when d.webrtcOnly() is true (data/voice-webrtc-only exists) no signed URL is requested or
+//    returned, so the browser has nothing to fall back to and makes exactly one connection attempt.
 //  - minute budgets: 90 min/day and 200 min/month (below the 275 min included in the Creator plan). Seconds are accrued on every
 //    ping/end and, for abandoned sessions, up to the last ping + 45 s (conservative).
 const crypto = require('crypto');
@@ -111,7 +113,7 @@ function alertCheck(d, s, cfg) {
 }
 const finLog = (d, s, cfg) => { if (s.fin) log(d, { ev: 'session_end', ...s.fin, estLlmUsd: +((s.fin.seconds / 60) * cfg.llmUsdPerMin).toFixed(3), ...usage(s, cfg) }); };
 
-// d: { headers, now, day, readToken(), killed(), readKey(), readLimits(), readState(), writeState(s), log(e), fetchSigned(key, agentId), fetchToken(key, agentId) }
+// d: { headers, now, day, readToken(), killed(), readKey(), readLimits(), readState(), writeState(s), log(e), fetchSigned(key, agentId), fetchToken(key, agentId), webrtcOnly() }
 async function createSession(d) {
   const g = gate(d); if (g) return g;
   let off = true;
@@ -132,7 +134,8 @@ async function createSession(d) {
   s.sessions += 1; s.lastAt = d.now; s.lastPing = d.now; s.startAt = d.now; s.accruedTo = d.now; s.extended = false; s.activeUntil = d.now + len * 1000;
   try { persist(d, s); } catch { return out(500, { error: 'state' }); }
   const call = async (f) => { if (typeof f !== 'function') return null; try { return await f(key, AGENT_ID); } catch { return null; } };
-  const [r, t] = await Promise.all([call(d.fetchSigned), call(d.fetchToken)]);
+  let rtcOnly = false; try { rtcOnly = !!(d.webrtcOnly && d.webrtcOnly()); } catch { rtcOnly = false; }
+  const [r, t] = await Promise.all([rtcOnly ? null : call(d.fetchSigned), call(d.fetchToken)]);
   const signedUrl = r && typeof r.signedUrl === 'string' && r.signedUrl ? r.signedUrl : undefined;
   const conversationToken = t && typeof t.token === 'string' && t.token ? t.token : undefined;
   if (!signedUrl && !conversationToken) {
@@ -141,7 +144,7 @@ async function createSession(d) {
     const bad = [r, t].some(x => x && (x.status === 401 || x.status === 403));
     return out(bad ? 503 : 502, { error: bad ? 'bad_key' : 'upstream' });
   }
-  log(d, { ev: 'session_start', seconds: len, canExtend: cfg.allowExtend && cfg.extendCapSec > len, webrtc: !!conversationToken, websocket: !!signedUrl });
+  log(d, { ev: 'session_start', seconds: len, canExtend: cfg.allowExtend && cfg.extendCapSec > len, webrtc: !!conversationToken, websocket: !!signedUrl, webrtcOnly: rtcOnly });
   return out(200, { signedUrl, conversationToken, maxSeconds: len, warnAfterSeconds: LIMITS.warnAfterSec, canExtend: cfg.allowExtend && cfg.extendCapSec > len, remainingToday: LIMITS.dailySessions - s.sessions });
 }
 
