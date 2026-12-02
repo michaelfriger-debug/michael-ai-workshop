@@ -30,7 +30,10 @@ const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 function safeEq(a, b) { const A = Buffer.from(String(a || '')), B = Buffer.from(String(b || '')); return A.length > 0 && A.length === B.length && crypto.timingSafeEqual(A, B); }
 // Israeli-aware E.164 normalisation: 050-1234567 -> +972501234567, 972... -> +972..., +... kept. Anything else -> '' (rejected).
 function e164(n) {
-  let s = String(n || '').replace(/[\s\-().]/g, '');
+  let s = String(n || '');
+  // SIP providers send caller IDs as URIs: "Name" <sip:+972501234567@host;user=phone>, sip:0501234567@host, tel:+972...
+  const uri = s.match(/(?:sips?|tel):([^@;>\s]+)/i); if (uri) s = uri[1];
+  s = s.replace(/[\s\-().]/g, '');
   if (/^00\d+$/.test(s)) s = '+' + s.slice(2);
   else if (/^0\d{8,9}$/.test(s)) s = '+972' + s.slice(1);
   else if (/^972\d{8,9}$/.test(s)) s = '+' + s;
@@ -41,7 +44,7 @@ const out = (status, body) => ({ status, body });
 const log = (d, ev) => { try { d.log && d.log(ev); } catch { /* never breaks a call */ } };
 const redact = (n) => (n ? String(n).slice(0, -4).replace(/\d/g, '•') + String(n).slice(-4) : '');
 
-function blank() { return { calls: {}, messages: [], contacts: [], settings: { ownerNumber: '', mayaNumber: '', forwardingNumbers: [] }, dials: {}, seen: {}, usage: { day: '', month: '', callsToday: 0, dialsToday: 0, costMonthUsd: 0 }, transfers: [] }; }
+function blank() { return { calls: {}, alias: {}, messages: [], contacts: [], settings: { ownerNumber: '', mayaNumber: '', forwardingNumbers: [] }, dials: {}, seen: {}, usage: { day: '', month: '', callsToday: 0, dialsToday: 0, costMonthUsd: 0 }, transfers: [] }; }
 function load(d) {
   let s = null; try { s = d.readState(); } catch { s = null; }
   const b = blank(); s = s && typeof s === 'object' ? { ...b, ...s, settings: { ...b.settings, ...(s.settings || {}) }, usage: { ...b.usage, ...(s.usage || {}) } } : b;
@@ -52,9 +55,14 @@ function load(d) {
   return s;
 }
 function save(d, s) { d.writeState(s); }
+// A call is stored under its provider call id (Twilio CallSid / SIP call id) and is also reachable by the ElevenLabs
+// conversation id, because SIP trunks do not always deliver a provider call id to the agent's tools.
+function callOf(s, key) { key = String(key || ''); if (!key) return null; return s.calls[key] || (s.alias && s.alias[key] && s.calls[s.alias[key]]) || null; }
+function bodyCall(s, body) { return callOf(s, body && body.call_id) || callOf(s, body && body.conversation_id); }
 function purge(s, now) {
   const cut = now - LIMITS.retentionDays * 86400000;
   for (const [id, c] of Object.entries(s.calls)) if ((c.startedAt || 0) < cut) delete s.calls[id];
+  for (const [a, id] of Object.entries(s.alias || {})) if (!s.calls[id]) delete s.alias[a];
   s.messages = s.messages.filter((m) => (m.at || 0) >= cut);
   for (const [k, t] of Object.entries(s.seen)) if (t < now - 3600000) delete s.seen[k];
   for (const [k, a] of Object.entries(s.dials)) if ((a.createdAt || 0) < now - 86400000) delete s.dials[k];
@@ -109,12 +117,16 @@ function verifyTwilio(d, url, params, header) {
 function init(d, body) {
   const g = toolOk(d); if (g) return g;
   const s = load(d);
-  const callId = String((body && (body.call_sid || body.conversation_id)) || '');
+  const callId = String((body && (body.call_sid || body.call_id || body.conversation_id)) || '');
+  const aliasesOf = () => [body.call_sid, body.call_id, body.conversation_id].map((x) => String(x || '')).filter((x) => x && x !== callId);
   const from = e164(body && body.caller_id), to = e164(body && body.called_number);
   const vars = (kind, extra = {}) => out(200, { type: 'conversation_initiation_client_data', dynamic_variables: { caller_kind: kind, caller_name: '', ...extra } });
   if (isOff(d)) return vars('service_off');
   if (!callId) return vars('service_off');
-  if (s.calls[callId]) return vars(s.calls[callId].kind, { caller_name: s.calls[callId].contactName || '' }); // duplicate webhook: same answer
+  const dup = callOf(s, callId) || aliasesOf().map((a) => callOf(s, a)).find(Boolean);
+  if (dup) return vars(dup.kind, { caller_name: dup.contactName || '' }); // duplicate webhook: same answer
+  if (!s.alias) s.alias = {};
+  for (const a of aliasesOf()) s.alias[a] = callId;
   const c = contactOf(s, from);
   let kind = c ? c.kind : 'unknown';
   if (kind === 'blocked') {
@@ -136,7 +148,7 @@ function init(d, body) {
 async function screen(d, body) {
   const g = toolOk(d); if (g) return g;
   if (isOff(d)) return out(503, { error: 'disabled' });
-  const s = load(d), c = s.calls[String(body && body.call_id || '')];
+  const s = load(d), c = bodyCall(s, body);
   if (!c || c.state === 'ended' || c.state === 'rejected') return out(404, { error: 'no_call' });
   c.callerName = String((body && body.name) || c.contactName || '').slice(0, 80);
   c.reason = String((body && body.reason) || '').slice(0, 300);
@@ -155,7 +167,7 @@ async function screen(d, body) {
 // Agent tool: poll the owner's decision. On "approved" the SERVER transfers (once); the model never holds a transfer tool.
 async function checkDecision(d, body) {
   const g = toolOk(d); if (g) return g;
-  const s = load(d), c = s.calls[String(body && body.call_id || '')];
+  const s = load(d), c = bodyCall(s, body);
   if (!c || !c.decision) return out(404, { error: 'no_decision' });
   const dec = c.decision;
   if (dec.state === 'pending' && d.now > dec.expiresAt) { dec.state = 'timeout'; c.state = 'taking_message'; save(d, s); }
@@ -191,7 +203,7 @@ async function transfer(d, s, c) {
 // Agent tool: store a message (also the path for decline / timeout / transfer failure).
 function takeMessage(d, body) {
   const g = toolOk(d); if (g) return g;
-  const s = load(d), c = s.calls[String(body && body.call_id || '')];
+  const s = load(d), c = bodyCall(s, body);
   if (!c) return out(404, { error: 'no_call' });
   if (c.messageId) return out(200, { ok: true, duplicate: true });
   const m = { id: crypto.randomUUID(), callId: c.id, at: d.now, from: c.from, name: String((body && body.name) || c.callerName || '').slice(0, 80), callback: e164(body && body.callback) || c.from || '', subject: String((body && body.subject) || c.reason || '').slice(0, 300), urgency: ['low', 'normal', 'high'].includes(body && body.urgency) ? body.urgency : 'normal', text: String((body && body.text) || '').slice(0, 2000), read: false };
@@ -204,7 +216,7 @@ function takeMessage(d, body) {
 // ---------- owner ----------
 function decide(d, body) {
   const g = ownerOk(d); if (g) return g;
-  const s = load(d), c = s.calls[String(body && body.call_id || '')];
+  const s = load(d), c = bodyCall(s, body);
   if (!c || !c.decision) return out(404, { error: 'no_decision' });
   const dec = c.decision;
   if (String(body && body.decision_id || '') !== dec.id) return out(409, { error: 'stale_decision' });
@@ -264,7 +276,7 @@ function postCall(d, raw, headers) {
   const data = (j && j.data) || {};
   const meta = data.metadata || {}, phone = meta.phone_call || {};
   const id = String(phone.call_sid || data.conversation_id || '');
-  const c = s.calls[id] || (id ? (s.calls[id] = { id, from: e164(phone.external_number), kind: 'unknown', startedAt: d.now, transfers: 0 }) : null);
+  const c = callOf(s, phone.call_sid) || callOf(s, data.conversation_id) || (id ? (s.calls[id] = { id, from: e164(phone.external_number), kind: 'unknown', startedAt: d.now, transfers: 0 }) : null);
   if (!c) { save(d, s); return out(200, { ok: true, ignored: true }); }
   c.state = 'ended'; c.endedAt = d.now;
   c.durationSec = Number(meta.call_duration_secs) || c.durationSec || 0;
@@ -282,7 +294,7 @@ function twilioStatus(d, url, params, headers) {
   const s = load(d), key = 'tw:' + sha([params.CallSid, params.CallStatus, params.SequenceNumber || ''].join('|'));
   if (s.seen[key]) return out(200, { ok: true, duplicate: true });
   s.seen[key] = d.now;
-  const c = s.calls[String(params.CallSid || '')];
+  const c = callOf(s, params.CallSid);
   if (c && ['completed', 'busy', 'failed', 'no-answer', 'canceled'].includes(params.CallStatus)) { c.state = 'ended'; c.endedAt = c.endedAt || d.now; c.durationSec = Number(params.CallDuration) || c.durationSec || 0; }
   save(d, s); return out(200, { ok: true });
 }
