@@ -22,6 +22,7 @@ import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StoryRouteImport } from './routes/story'
 import { Route as TelephonyRouteImport } from './routes/telephony'
 import { Route as VideoRouteImport } from './routes/video'
+import { Route as WarRoomRouteImport } from './routes/war-room'
 import { Route as AgentAgentIdRouteImport } from './routes/agent.$agentId'
 import { Route as ChatChatIdRouteImport } from './routes/chat.$chatId'
 import { Route as TasksSnoozeRouteImport } from './routes/tasks.snooze'
@@ -95,6 +96,11 @@ const VideoRoute = VideoRouteImport.update({
   path: '/video',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WarRoomRoute = WarRoomRouteImport.update({
+  id: '/war-room',
+  path: '/war-room',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AgentAgentIdRoute = AgentAgentIdRouteImport.update({
   id: '/agent/$agentId',
   path: '/agent/$agentId',
@@ -146,6 +152,7 @@ export interface FileRoutesByFullPath {
   '/story': typeof StoryRoute
   '/telephony': typeof TelephonyRoute
   '/video': typeof VideoRoute
+  '/war-room': typeof WarRoomRoute
   '/agent/$agentId': typeof AgentAgentIdRoute
   '/chat/$chatId': typeof ChatChatIdRoute
   '/tasks/snooze': typeof TasksSnoozeRoute
@@ -168,6 +175,7 @@ export interface FileRoutesByTo {
   '/story': typeof StoryRoute
   '/telephony': typeof TelephonyRoute
   '/video': typeof VideoRoute
+  '/war-room': typeof WarRoomRoute
   '/agent/$agentId': typeof AgentAgentIdRoute
   '/chat/$chatId': typeof ChatChatIdRoute
   '/tasks/snooze': typeof TasksSnoozeRoute
@@ -191,6 +199,7 @@ export interface FileRoutesById {
   '/story': typeof StoryRoute
   '/telephony': typeof TelephonyRoute
   '/video': typeof VideoRoute
+  '/war-room': typeof WarRoomRoute
   '/agent/$agentId': typeof AgentAgentIdRoute
   '/chat/$chatId': typeof ChatChatIdRoute
   '/tasks/snooze': typeof TasksSnoozeRoute
@@ -215,6 +224,7 @@ export interface FileRouteTypes {
     | '/story'
     | '/telephony'
     | '/video'
+    | '/war-room'
     | '/agent/$agentId'
     | '/chat/$chatId'
     | '/tasks/snooze'
@@ -237,6 +247,7 @@ export interface FileRouteTypes {
     | '/story'
     | '/telephony'
     | '/video'
+    | '/war-room'
     | '/agent/$agentId'
     | '/chat/$chatId'
     | '/tasks/snooze'
@@ -259,6 +270,7 @@ export interface FileRouteTypes {
     | '/story'
     | '/telephony'
     | '/video'
+    | '/war-room'
     | '/agent/$agentId'
     | '/chat/$chatId'
     | '/tasks/snooze'
@@ -282,6 +294,7 @@ export interface RootRouteChildren {
   StoryRoute: typeof StoryRoute
   TelephonyRoute: typeof TelephonyRoute
   VideoRoute: typeof VideoRoute
+  WarRoomRoute: typeof WarRoomRoute
   AgentAgentIdRoute: typeof AgentAgentIdRoute
   ChatChatIdRoute: typeof ChatChatIdRoute
   TasksSnoozeRoute: typeof TasksSnoozeRoute
@@ -384,6 +397,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VideoRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/war-room': {
+      id: '/war-room'
+      path: '/war-room'
+      fullPath: '/war-room'
+      preLoaderRoute: typeof WarRoomRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/agent/$agentId': {
       id: '/agent/$agentId'
       path: '/agent/$agentId'
@@ -450,6 +470,7 @@ const rootRouteChildren: RootRouteChildren = {
   StoryRoute: StoryRoute,
   TelephonyRoute: TelephonyRoute,
   VideoRoute: VideoRoute,
+  WarRoomRoute: WarRoomRoute,
   AgentAgentIdRoute: AgentAgentIdRoute,
   ChatChatIdRoute: ChatChatIdRoute,
   TasksSnoozeRoute: TasksSnoozeRoute,

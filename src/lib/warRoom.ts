@@ -1,0 +1,41 @@
+// War Room: three personas debate a dilemma. Pure helpers (no network).
+export type PersonaId = "maverick" | "skeptic" | "strategist";
+export type Intensity = "calm" | "heated";
+export interface Persona { id: PersonaId; name: string; role: string; color: string; brief: string }
+export interface DebateLine { persona: PersonaId | "ceo"; text: string; round: number }
+
+export const PERSONAS: Persona[] = [
+  { id: "maverick", name: "אריאל", role: "צמיחה ושיווק", color: "emerald", brief: "אופטימי ונועז, מזהה הזדמנויות, חושב בגדול ומציע רעיונות יצירתיים וויראליים." },
+  { id: "skeptic", name: "דן", role: "הסמנכ״ל הסקפטי", color: "rose", brief: "מאתגר, מחפש חורים, מזהיר מסיכונים כספיים, רגולטוריים, תדמיתיים ותגובת מתחרים." },
+  { id: "strategist", name: "רונית", role: "האסטרטגית", color: "sky", brief: "מגשרת, שוקלת עלות מול תועלת ומגיעה להכרעה מאוזנת וברורה." },
+];
+
+/** Speaking order: opening (3), crossfire (maverick, skeptic), verdict (strategist). */
+export const SCHEDULE: { persona: PersonaId; round: number }[] = [
+  { persona: "maverick", round: 1 }, { persona: "skeptic", round: 1 }, { persona: "strategist", round: 1 },
+  { persona: "maverick", round: 2 }, { persona: "skeptic", round: 2 },
+  { persona: "strategist", round: 3 },
+];
+export const ROUND_LABELS: Record<number, string> = { 1: "עמדות פתיחה", 2: "התקפה והגנה", 3: "פסיקת האסטרטגית" };
+
+export const personaById = (id: PersonaId) => PERSONAS.find((p) => p.id === id)!;
+
+export function systemPrompt(p: Persona, intensity: Intensity, round: number): string {
+  const tone = intensity === "heated" ? "סגנון חריף, תקיף ומתפרץ – אבל בלי עלבונות אישיים." : "סגנון מקצועי, רגוע ומנומק.";
+  const task = round === 1 ? "הצג את עמדת הפתיחה שלך."
+    : round === 2 ? "התייחס ישירות לטענות של האחרים בשמם, תקוף והגן."
+    : "סכם והכרע. כתוב בדיוק שלושה חלקים בכותרות: '## השורה התחתונה' (המלצה חד-משמעית), '## הזדמנויות מול סיכונים' (טבלת Markdown עם שתי עמודות), '## צעדים מיידיים' (רשימה ממוספרת של 3 צעדים).";
+  const length = round === 3 ? "" : " ענה ב-2 עד 4 משפטים בלבד.";
+  return `אתה ${p.name}, ${p.role} בישיבת הנהלה. ${p.brief} ${tone} ${task}${length} כתוב בעברית, בגוף ראשון, בלי להציג את עצמך ובלי לכתוב בשם אחרים.`;
+}
+
+/** Turns the transcript so far into one user message the next speaker answers. */
+export function transcriptPrompt(dilemma: string, lines: DebateLine[]): string {
+  const log = lines.map((l) => `${l.persona === "ceo" ? "המנכ״ל (התערבות)" : personaById(l.persona).name}: ${l.text}`).join("\n\n");
+  return `הדילמה: ${dilemma}${log ? `\n\nהדיון עד כה:\n${log}` : ""}`;
+}
+
+export function briefToText(dilemma: string, lines: DebateLine[]): string {
+  const verdict = lines.filter((l) => l.persona === "strategist" && l.round === 3).at(-1)?.text ?? "";
+  return `פרוטוקול חדר המלחמה\nהדילמה: ${dilemma}\n\n${verdict}`;
+}

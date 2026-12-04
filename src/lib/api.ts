@@ -1109,3 +1109,24 @@ export const telSaveConfig = (body: { settings?: Partial<TelOverview["settings"]
 export const telDialRequest = (to: string, purpose: string) => telCall<{ approval_id: string; to: string; expires_in: number }>("/api/tel/dial/request", postJson({ to, purpose }));
 export const telDialConfirm = (approval_id: string, to: string) => telCall<{ ok: boolean; call_id: string }>("/api/tel/dial/confirm", postJson({ approval_id, to }));
 export const telDelete = (kind: "call" | "message" | "all_history", id = "") => telCall<{ ok: boolean }>("/api/tel/delete", postJson({ kind, id }));
+
+// ---------- War Room: one debate turn = one POST /api/chat with a persona system prompt ----------
+export async function debateTurn(
+  body: { system: string; user: string; model: string; personaId: string; turnIndex: number },
+  onDelta: (fullText: string) => void,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (isMockMode()) {
+    const { mockWarRoomLines } = await import("@/mocks/warRoom");
+    const pool = mockWarRoomLines[body.personaId] ?? ["(דמו)"];
+    const text = pool[Math.min(body.turnIndex, pool.length - 1)]!;
+    await sleep(500);
+    let acc = "";
+    for (const w of text.split(/(\s+)/)) {
+      if (signal?.aborted) throw new ApiError("הבקשה בוטלה", 0);
+      acc += w; onDelta(acc); await sleep(20);
+    }
+    return acc;
+  }
+  return streamChat({ model: body.model, messages: [{ role: "system", content: body.system }, { role: "user", content: body.user }] }, onDelta, signal);
+}
