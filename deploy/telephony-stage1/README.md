@@ -9,7 +9,9 @@ Dev workspace result (2026-12-05): full regression 231/231 incl. backup messages
 An installer (backup, rollback, health and free checks, service stays OFF) is written only after approval of the install step.
 
 ## v3 upgrade package (2026-12-05) — test record
-Package: `install_telephony.txt` v3.1 (upgrade path: replaces telephony.js + ONE server.js line, readState). telephony.js sha256 `39bc5baa…`.
+Package: `install_telephony.txt` v3.2 (upgrade from v3.1: replaces telephony.js only — sensitive-data masking). telephony.js sha256 `4522e792…` (previous `39bc5baa…`).
+
+v3.2 tests (2026-12-05): module 88/88 (0 skipped, real server.js), dev workspace 255/255; fake production env (upgraded first to v3.1 = 39bc5baa, seeded with unmasked old data): --check changes nothing; wrong confirmation = nothing changed; crash loop = automatic rollback to 39bc5baa, healthy; install = OK, overview and the state file masked (no card/ID/code left), counts kept; re-run = ALREADY INSTALLED; rollback.sh = 39bc5baa restored; reinstall = OK. Not testable here: the real systemd service and real ElevenLabs payloads (shape from the docs).
 Production today: telephony.js `9c6093b6…` (listed in TELPREV, so it upgrades in place).
 
 Dev workspace, real server.js: full regression **241/241** (telephony, B1, health, resilience, HTTP wiring, voice, AgentCore, video, auth).

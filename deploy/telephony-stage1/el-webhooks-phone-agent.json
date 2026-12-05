@@ -1,0 +1,24 @@
+{
+  "_note": "PREPARED, NOT APPLIED. Applied by Claude with agents_update_client_overrides on the phone agent only, after Michael's approval. Workspace settings are never changed.",
+  "phone_agent": "agent_8001m92cek3sea5shenwnwmmemcn",
+  "browser_agent_must_stay": { "agent": "agent_2501m8shh0jeetftx3jgemhscsbw", "post_call_webhook_id": null, "enable_conversation_initiation_client_data_from_webhook": false },
+  "workspace_must_stay": { "webhooks.post_call_webhook_id": null, "conversation_initiation_client_data_webhook": null },
+  "verified_before": "2026-12-05: workspace has no post-call or initiation webhook, no workspace webhooks exist, both agents have the initiation flag false",
+  "step_post_call": {
+    "requires": "webhook 'maya-phone-post-call' (HMAC, https://michael1986.com/api/tel/el/post) created by Michael and NOT selected as the workspace post-call webhook; its secret saved on the server with setup_tel_secrets webhook (readiness.webhookSecret=true)",
+    "agent_id": "agent_8001m92cek3sea5shenwnwmmemcn",
+    "workspace_overrides": { "webhooks": { "post_call_webhook_id": "<WEBHOOK_ID>", "events": ["transcript"], "transcript_format": "json", "exclude_transcript": false } }
+  },
+  "step_init": {
+    "agent_id": "agent_8001m92cek3sea5shenwnwmmemcn",
+    "workspace_overrides": { "conversation_initiation_client_data_webhook": { "url": "https://michael1986.com/api/tel/el/init", "request_headers": { "x-tel-tool-token": { "secret_id": "PYmE7xzkFpBNlb4xiIKk" } } } },
+    "overrides": { "enable_conversation_initiation_client_data_from_webhook": true },
+    "note": "fires only for inbound phone calls to this agent; the agent has no phone number, so nothing triggers until a number is assigned"
+  },
+  "rollback": {
+    "agent_id": "agent_8001m92cek3sea5shenwnwmmemcn",
+    "workspace_overrides": { "webhooks": { "post_call_webhook_id": null }, "conversation_initiation_client_data_webhook": null },
+    "overrides": { "enable_conversation_initiation_client_data_from_webhook": false },
+    "then": "delete webhook maya-phone-post-call in ElevenLabs; on the server remove the webhook secret file"
+  }
+}

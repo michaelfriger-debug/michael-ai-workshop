@@ -17,6 +17,8 @@
 #   line released 6.5 min after a call without a report. server.js: ONE line changes (readState: an unreadable state file is an
 #   error, never "empty"; see server-readstate-fix.json), verified as an exact one-line replacement; rollback.sh restores it.
 #   The backup also holds the state file and restore_state.sh (manual, typed confirmation) to put it back.
+# v3.2 (2026-12-05): sensitive-data masking before storage (cards, CVV/expiry, ID, bank/IBAN, passwords/codes; phone numbers
+#   kept) in transcripts, summaries, messages and pushes; data stored by v3.1 is masked on first load. telephony.js only.
 # Usage: bash install_telephony.txt            (full install, asks to type INSTALL before changing anything)
 #        bash install_telephony.txt --check    (read-only checks and tests only; changes nothing, no restart)
 set -euo pipefail
@@ -37,11 +39,12 @@ SETTLE="${MAI_SETTLE:-15}"
 TOKF="${MAI_API_WRITE_TOKEN_FILE:-$APP/api-write.token}"
 TELSEC="${MAI_TEL_SECRETS_DIR:-$APP/telephony}"
 VOICE3=f3c741755ac7912d75c05cd9f235ad102f27d0df4514d4033fdc18a18828850b   # installed voice v3 voice-session.js
-TELPREV="95b8f3409b90b2f44800b4bfc12f6717c55485615c8bd15d867eedf59fec510f 40cc2190b52af7dbf9ef4b947c68e7bc080566722198648943bdf4a37e3c0413 9c6093b6e7b1a8c541c090661b984d43fa4e26639ed32bb89677ac8c510206e9"   # installed telephony.js versions that are upgraded in place
+TELPREV="95b8f3409b90b2f44800b4bfc12f6717c55485615c8bd15d867eedf59fec510f 40cc2190b52af7dbf9ef4b947c68e7bc080566722198648943bdf4a37e3c0413 9c6093b6e7b1a8c541c090661b984d43fa4e26639ed32bb89677ac8c510206e9 39bc5baa84827f3b2715421985d8dbc2b043eb114a32a93838f440502476d741"   # installed telephony.js versions that are upgraded in place
 
 # staged files (sha256)
 declare -A WANT=(
-  [telephony.js]=39bc5baa84827f3b2715421985d8dbc2b043eb114a32a93838f440502476d741
+  [telephony.js]=4522e79203328646669e1a9f045c9377ffe02ad68e012bd1cb0f590e1bebd426
+  [telephonyMask.test.js]=eeb59806c08e29018cc98871baeaa11ad5a9326fd7702c88159b2b620166ef69
   [telephony.test.js]=26e24463c66f7b51fced508e845fc7f8e27c6fc2542b8cfa3e3acbed9528d895
   [telephonySip.test.js]=2413e6dce9ecda0226996d86a79f79f609fbe32878a79fc0c606c729f3c60276
   [telephonyHttp.test.js]=2c2a9dbdd4fdab89a0f2f180a44f3ff74be99b8bc1f9846ab4c6690f133c28cb
@@ -135,14 +138,14 @@ if [ "$UPG" = 1 ]; then cp "$APP/server.js" "$TMP/server.js"
 else
 "$NODE" "$TMP/patch_server_tel.js" "$APP/server.js" "$TMP/server.js" "${AT[server-block-constants.js.txt]}" "${AT[server-block-routes.js.txt]}" || die "server.js could not be patched safely"; fi
 "$NODE" --check "$TMP/server.js" || die "patched copy fails node --check"
-cp "${AT[telephony.js]}" "$TMP/telephony.js"; cp "${AT[telephony.test.js]}" "${AT[telephonyHttp.test.js]}" "${AT[telephonySip.test.js]}" "${AT[telephonyB1.test.js]}" "${AT[telephonyHealth.test.js]}" "${AT[telephonyResilience.test.js]}" "${AT[telephonyState.test.js]}" "$TMP/test/"
+cp "${AT[telephony.js]}" "$TMP/telephony.js"; cp "${AT[telephony.test.js]}" "${AT[telephonyHttp.test.js]}" "${AT[telephonySip.test.js]}" "${AT[telephonyB1.test.js]}" "${AT[telephonyHealth.test.js]}" "${AT[telephonyResilience.test.js]}" "${AT[telephonyState.test.js]}" "${AT[telephonyMask.test.js]}" "$TMP/test/"
 "$NODE" --check "$TMP/telephony.js" || die "telephony.js fails node --check"
 DEL="$(diff "$APP/server.js" "$TMP/server.js" | grep -c '^<' || true)"; ADD="$(diff "$APP/server.js" "$TMP/server.js" | grep -c '^>' || true)"
 EXP=$(( $(wc -l < "${AT[server-block-constants.js.txt]}") + $(wc -l < "${AT[server-block-routes.js.txt]}") ))
 if [ "$UPG" = 1 ]; then EXP="$SVCHG"; EXPDEL="$SVCHG"; else EXPDEL=0; fi
 [ "$DEL" = "$EXPDEL" ] && [ "$ADD" = "$EXP" ] || die "unexpected server.js change ($DEL lines removed/changed, $ADD added, expected $EXPDEL and $EXP)"
 if [ "$SVCHG" = 1 ]; then SVDIFF="$(diff "$APP/server.js" "$TMP/server.js" || true)"; grep '^>' <<< "$SVDIFF" | grep -F "$RS_MARK" > /dev/null || die "the changed server.js line is not the readState fix"; ok "server.js: exactly one line changes (readState fix)"; fi
-if ! (cd "$TMP" && TMPDIR="$TMP" "$NODE" --test --test-timeout=60000 test/telephony.test.js test/telephonyHttp.test.js test/telephonySip.test.js test/telephonyB1.test.js test/telephonyHealth.test.js test/telephonyResilience.test.js test/telephonyState.test.js > "$TMP/unit.log" 2>&1); then { grep -E '^(not ok|✖)|error:|expected|actual' "$TMP/unit.log" | head -30; } || true; die "module tests failed on this server"; fi
+if ! (cd "$TMP" && TMPDIR="$TMP" "$NODE" --test --test-timeout=60000 test/telephony.test.js test/telephonyHttp.test.js test/telephonySip.test.js test/telephonyB1.test.js test/telephonyHealth.test.js test/telephonyResilience.test.js test/telephonyState.test.js test/telephonyMask.test.js > "$TMP/unit.log" 2>&1); then { grep -E '^(not ok|✖)|error:|expected|actual' "$TMP/unit.log" | head -30; } || true; die "module tests failed on this server"; fi
 PASS="$(sed -nE 's/^(# |ℹ )pass ([0-9]+).*/\2/p' "$TMP/unit.log" | tail -n 1)"; SKIP="$(sed -nE 's/^(# |ℹ )skipped ([0-9]+).*/\2/p' "$TMP/unit.log" | tail -n 1)"
 [ "${SKIP:-1}" = 0 ] || die "some tests were skipped ($SKIP): the wiring and HTTP tests must run on the real patched server.js here"
 ok "patched copy passes node --check, server.js lines added/changed: $ADD; $PASS tests passed here, 0 skipped (wiring + HTTP tests ran on the real patched server.js)"

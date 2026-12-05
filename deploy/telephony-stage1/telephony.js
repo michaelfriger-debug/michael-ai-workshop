@@ -44,6 +44,77 @@ const out = (status, body) => ({ status, body });
 const log = (d, ev) => { try { d.log && d.log(ev); } catch { /* never breaks a call */ } };
 const redact = (n) => (n ? String(n).slice(0, -4).replace(/\d/g, '•') + String(n).slice(-4) : '');
 
+// ---------- sensitive-data masking (applied before anything is stored or pushed) ----------
+// Targeted, not "every long number": phone numbers, prices, dates and order numbers stay readable.
+// Masked: payment cards (Luhn + issuer, 13-19 digits, anywhere), and - only next to a keyword in the same or the
+// previous few turns - Isracard/partial card numbers, CVV, expiry, Israeli ID, bank account/branch, IBAN (always),
+// passwords / one-time codes / PINs. Numbers spoken as Hebrew words are covered too. Israeli phone numbers are never masked.
+const MASK_V = 1;
+const MASK_CTX = {
+  card: /(כרטיס|אשראי|ויזה|visa|מאסטר|master|ישראכרט|isracard|אמריקן|amex|דיינרס|diners|\bcard\b)/i,
+  cvv: /(cvv|cvc|קוד\s*ה?אבטחה|(?:שלוש|3)\s*ה?ספרות|בגב\s*ה?כרטיס|תוקף|תפוגה|expir)/i,
+  id: /(ת["״'.]?ז|תעודת\s*ה?זהות|מספר\s*ה?זהות|\bid\b|דרכון|passport)/i,
+  bank: /(חשבון\s*ה?בנק|מספר\s*ה?חשבון|חשבון|סניף|\biban\b)/i,
+  secret: /(סיסמ[הא]|password|passcode|קוד\s*ה?אימות|קוד\s*חד[\s-]*פעמי|\botp\b|\bpin\b|קוד\s*סודי|קוד\s*כניסה)/i,
+};
+const HE_DIGIT = '(?:ו?(?:אפס|אחת|אחד|שתיים|שתים|שניים|שלוש|שלש|ארבע|חמש|שש|שבע|שמונה|תשע))';
+const HE_RUN = new RegExp(HE_DIGIT + '(?:[\\s,.-]+' + HE_DIGIT + ')+', 'g');
+const NUM_RUN = /\+?\d(?:[\s\-./]?\d)*/g;
+function luhn(dg) { let sum = 0; for (let i = 0; i < dg.length; i++) { let x = +dg[dg.length - 1 - i]; if (i % 2) { x *= 2; if (x > 9) x -= 9; } sum += x; } return sum % 10 === 0; }
+const cardIssuer = (dg) => /^(4|5[1-5]|2[2-7]|3[47]|3[068]|35|6011|65|62)/.test(dg);
+const phoneLike = (dg, raw) => /^(?:972|0)(?:5\d|7\d|[2-489])\d{7}$/.test(dg) || (/^\+/.test(raw) && dg.length <= 15 && !luhn(dg));
+function ctxOf(before) { const w = before.slice(-60); const k = {}; for (const [n, re] of Object.entries(MASK_CTX)) k[n] = re.test(w); return k; }
+function shouldMask(dg, raw, k, armed) {
+  if (dg.length >= 13 && dg.length <= 19 && luhn(dg) && (cardIssuer(dg) || k.card) && !/^\+/.test(raw)) return 'כרטיס';
+  if (phoneLike(dg, raw)) return '';
+  if (k.card && dg.length >= 8 && dg.length <= 19) return 'כרטיס';
+  if (k.cvv && /^(0[1-9]|1[0-2])[\s/.-]+(\d{2}|20\d{2})$/.test(raw.trim())) return 'תוקף';
+  if (k.cvv && dg.length >= 3 && dg.length <= 4) return 'קוד';
+  if (k.id && dg.length >= 5 && dg.length <= 9) return 'ת"ז';
+  if (k.bank && dg.length >= 3 && dg.length <= 13) return 'חשבון';
+  if (k.secret && dg.length >= 3 && dg.length <= 12) return 'קוד';
+  if (armed && dg.length >= 3) return 'פרט רגיש';
+  return '';
+}
+// prev: raw text of the previous turn (context only); armed: a sensitive keyword appeared in the last turns.
+function maskText(text, prev = '', armed = false) {
+  let t = String(text || ''); if (!t) return t;
+  t = t.replace(/\bIL\d{2}(?:[\s-]?\d){19}\b/gi, '[חשבון הוסתר]');
+  t = t.replace(new RegExp('(' + MASK_CTX.secret.source + ')(\\s*(?:שלי|שלו|שלה|היא|הוא|זה|זו|:|-|=)?\\s*)([^\\s,.;]{3,40})', 'gi'),
+    (all, kw, _k, sep, tok) => (/\d/.test(tok) || /סיסמ|password|passcode/i.test(kw) ? kw + sep + '[קוד הוסתר]' : all));
+  const base = String(prev).slice(-80) + '\n';
+  t = t.replace(NUM_RUN, (raw, off, whole) => {
+    const dg = raw.replace(/\D/g, ''); if (dg.length < 3) return raw;
+    const why = shouldMask(dg, raw, ctxOf(base + whole.slice(0, off)), armed);
+    return why ? '[' + why + ' הוסתר]' : raw;
+  });
+  t = t.replace(HE_RUN, (raw, off, whole) => {
+    const n = raw.split(/[\s,.-]+/).filter(Boolean).length, k = ctxOf(base + whole.slice(0, off));
+    const why = n >= 13 ? 'כרטיס' : k.card && n >= 8 ? 'כרטיס' : (k.id || k.bank) && n >= 5 ? 'פרט רגיש' : (k.cvv || k.secret) && n >= 3 && n <= 6 ? 'קוד' : armed && n >= 4 ? 'פרט רגיש' : '';
+    return why ? '[' + why + ' הוסתר]' : raw;
+  });
+  return t;
+}
+const anyCtx = (s) => Object.values(MASK_CTX).some((re) => re.test(String(s || '')));
+function maskTurns(turns) {
+  let prev = '', armedFor = 0;
+  return turns.map((tr) => {
+    const raw = tr.text, text = maskText(raw, prev, armedFor > 0 && tr.role === 'user');
+    if (anyCtx(raw)) armedFor = 3; else if (armedFor > 0) armedFor -= 1;
+    prev = raw; return { ...tr, text };
+  });
+}
+// One-time scrub of data stored by an earlier version (idempotent: masked text is never masked again).
+function scrubState(s) {
+  for (const c of Object.values(s.calls || {})) {
+    if (c.summary) c.summary = maskText(c.summary);
+    if (c.reason) c.reason = maskText(c.reason);
+    if (c.callerName) c.callerName = maskText(c.callerName);
+    if (Array.isArray(c.transcript)) c.transcript = maskTurns(c.transcript);
+  }
+  for (const m of s.messages || []) for (const f of ['name', 'subject', 'text']) if (m[f]) m[f] = maskText(m[f]);
+}
+
 function blank() { return { calls: {}, alias: {}, messages: [], contacts: [], settings: { ownerNumber: '', mayaNumber: '', forwardingNumbers: [], phoneAgentId: '', messageNotify: 'urgent' }, dials: {}, seen: {}, usage: { day: '', month: '', callsToday: 0, dialsToday: 0, costMonthUsd: 0 }, transfers: [], health: blankHealth() }; }
 // A state file that exists but cannot be read must NEVER be treated as empty: the next save would erase every call and
 // message. The server's readState returns null only when the file does not exist and throws on any other error; the
@@ -62,6 +133,7 @@ function load(d) {
   if (s.usage.day !== day) { s.usage.day = day; s.usage.callsToday = 0; s.usage.dialsToday = 0; }
   if (s.usage.month !== month) { s.usage.month = month; s.usage.costMonthUsd = 0; }
   purge(s, d.now);
+  if (s.maskV !== MASK_V) { scrubState(s); s.maskV = MASK_V; }
   return s;
 }
 function save(d, s) { d.writeState(s); }
@@ -218,8 +290,8 @@ async function screen(d, body) {
   if (isOff(d)) return out(503, { error: 'disabled' });
   const s = load(d), c = bodyCall(s, body);
   if (!c || c.state === 'ended' || c.state === 'rejected') return out(404, { error: 'no_call' });
-  c.callerName = String((body && body.name) || c.contactName || '').slice(0, 80);
-  c.reason = String((body && body.reason) || '').slice(0, 300);
+  c.callerName = maskText(String((body && body.name) || c.contactName || '').slice(0, 80));
+  c.reason = maskText(String((body && body.reason) || '').slice(0, 300));
   c.urgency = ['low', 'normal', 'high'].includes(body && body.urgency) ? body.urgency : 'normal';
   if (!c.decision) {
     c.decision = { id: crypto.randomUUID(), state: 'pending', createdAt: d.now, expiresAt: d.now + LIMITS.decisionTtlMs };
@@ -275,7 +347,7 @@ function takeMessage(d, body) {
   if (!c) { healthEvent(d, s, 'tool_unknown_call'); save(d, s); return out(404, { error: 'no_call' }); }
   if (c.messageId) return out(200, { ok: true, duplicate: true });
   markOk(d, s, 'tool');
-  const m = { id: crypto.randomUUID(), callId: c.id, at: d.now, source: 'tool', complete: true, from: c.from, name: String((body && body.name) || c.callerName || '').slice(0, 80), callback: e164(body && body.callback) || c.from || '', subject: String((body && body.subject) || c.reason || '').slice(0, 300), urgency: ['low', 'normal', 'high'].includes(body && body.urgency) ? body.urgency : 'normal', text: String((body && body.text) || '').slice(0, 2000), read: false };
+  const m = { id: crypto.randomUUID(), callId: c.id, at: d.now, source: 'tool', complete: true, from: c.from, name: maskText(String((body && body.name) || c.callerName || '').slice(0, 80)), callback: e164(body && body.callback) || c.from || '', subject: maskText(String((body && body.subject) || c.reason || '').slice(0, 300)), urgency: ['low', 'normal', 'high'].includes(body && body.urgency) ? body.urgency : 'normal', text: maskText(String((body && body.text) || '').slice(0, 2000)), read: false };
   s.messages.push(m); c.messageId = m.id; c.state = 'message_taken';
   save(d, s); log(d, { ev: 'tel_message' });
   // Spec: no routine notification per call. Push only urgent messages (or VIP callers) unless the owner chose "all".
@@ -349,13 +421,13 @@ function dcValue(data, key) {
 function recoverMessage(d, s, c, data) {
   const userSpoke = Array.isArray(data.transcript) && data.transcript.some((t) => t && t.role === 'user' && String(t.message || '').trim());
   if (!userSpoke) return null;
-  const subject = dcValue(data, DC_FIELDS.subject).slice(0, 300), summary = String((data.analysis && data.analysis.transcript_summary) || '').slice(0, 2000);
+  const subject = maskText(dcValue(data, DC_FIELDS.subject).slice(0, 300)), summary = maskText(String((data.analysis && data.analysis.transcript_summary) || '').slice(0, 2000));
   if (!subject && !summary) { c.messageLost = true; healthEvent(d, s, 'message_lost'); return null; }
   const urg = dcValue(data, DC_FIELDS.urgency).toLowerCase();
   const callback = e164(dcValue(data, DC_FIELDS.callback)) || c.from || '';
-  const m = { id: crypto.randomUUID(), callId: c.id, at: d.now, from: c.from || '', name: dcValue(data, DC_FIELDS.name).slice(0, 80),
+  const m = { id: crypto.randomUUID(), callId: c.id, at: d.now, from: c.from || '', name: maskText(dcValue(data, DC_FIELDS.name).slice(0, 80)),
     callback, subject, urgency: ['low', 'normal', 'high'].includes(urg) ? urg : 'normal',
-    text: (dcValue(data, DC_FIELDS.text) || summary).slice(0, 2000), read: false, source: 'post_call', complete: !!(subject && callback) };
+    text: maskText((dcValue(data, DC_FIELDS.text) || summary).slice(0, 2000)), read: false, source: 'post_call', complete: !!(subject && callback) };
   s.messages.push(m); c.messageId = m.id; c.recovered = true;
   log(d, { ev: 'tel_message_recovered', complete: m.complete });
   const notify = s.settings.messageNotify === 'all' || m.urgency === 'high' || c.kind === 'vip';
@@ -389,8 +461,8 @@ function postCall(d, raw, headers) {
   c.durationSec = Number(meta.call_duration_secs) || c.durationSec || 0;
   const cost = Number(meta.cost_fiat ?? meta.cost_usd); c.costUsd = Number.isFinite(cost) && cost >= 0 ? cost : (c.costUsd || 0);
   s.usage.costMonthUsd += c.costUsd || 0;
-  c.summary = String((data.analysis && data.analysis.transcript_summary) || '').slice(0, 2000);
-  c.transcript = Array.isArray(data.transcript) ? data.transcript.map((t) => ({ role: t.role === 'agent' ? 'agent' : 'user', text: String(t.message || '').slice(0, 1000) })).slice(0, 200) : [];
+  c.summary = maskText(String((data.analysis && data.analysis.transcript_summary) || '').slice(0, 2000));
+  c.transcript = Array.isArray(data.transcript) ? maskTurns(data.transcript.slice(0, 200).map((t) => ({ role: t.role === 'agent' ? 'agent' : 'user', text: String(t.message || '').slice(0, 1000) }))) : [];
   c.conversationId = data.conversation_id || '';
   markOk(d, s, 'post');
   if (!c.messageId) recoverMessage(d, s, c, data);
@@ -526,4 +598,4 @@ function sipAdapter({ placeOutbound } = {}) {
   return { name: 'sip', capabilities: () => ({ serverTransfer: false, serverHangup: false, outbound: typeof placeOutbound === 'function' }), transfer: async () => ({ ok: false }), dial: async ({ to }) => (placeOutbound ? placeOutbound(to) : { ok: false }), hangup: async () => ({ ok: false }) };
 }
 
-module.exports = { HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };
+module.exports = { maskText, maskTurns, HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };
