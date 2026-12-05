@@ -5,5 +5,5 @@
 - `server-block-constants.js.txt` — inserted before `function ttsClean(` in server.js.
 - `server-block-routes.js.txt` — inserted right before the voice route block (`// voice v2 route`), so the voice block keeps its place.
 
-Dev workspace result: full regression 190/190 with both blocks wired into server.js.
+Dev workspace result (2026-12-05): full regression 231/231 incl. backup messages + health monitoring.
 An installer (backup, rollback, health and free checks, service stays OFF) is written only after approval of the install step.

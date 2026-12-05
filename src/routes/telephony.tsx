@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Phone, PhoneCall, PhoneOff, Star, Ban, Trash2, Plus, ShieldCheck, Power } from "lucide-react";
 import { PageHeader } from "@/components/app/PageHeader";
 import { Btn } from "@/components/app/ui";
-import { getTelOverview, telDecide, telDelete, telDialConfirm, telDialRequest, telSaveConfig, telSetSwitch, ApiError, isMockMode, type TelCall, type TelContact, type TelContactKind, type TelOverview } from "@/lib/api";
+import { getTelOverview, telDecide, telDelete, telDialConfirm, telDialRequest, telSaveConfig, telSetSwitch, ApiError, isMockMode, type TelCall, type TelContact, type TelContactKind, type TelOverview, type TelHealth } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/telephony")({
@@ -73,6 +73,8 @@ export function TelephonyPage() {
               {!data.enabled && missing.length > 0 && <p className="w-full text-xs text-muted-foreground">אי אפשר להפעיל עדיין. חסר: {missing.join(", ")}.</p>}
             </section>
 
+            {data.health && <HealthCard health={data.health} enabled={data.enabled} />}
+
             {pending.map((c) => <DecisionCard key={c.id} call={c} busy={busy} canTransfer={canTransfer} onAct={(a) => void act(() => telDecide(c.id, c.decision!.id, a), a === "approve" ? "האישור נשלח. אם ההעברה לא תצליח, מאיה תיקח הודעה." : a === "decline" ? "השיחה נדחתה" : "מאיה תיקח הודעה")} />)}
 
             <nav role="tablist" aria-label="אזורי טלפוניה" className="flex gap-1 overflow-x-auto">
@@ -89,7 +91,7 @@ export function TelephonyPage() {
                   <li key={m.id} className="rounded-xl border border-border p-3">
                     <div className="flex items-start gap-2">
                       <div className="min-w-0 flex-1">
-                        <p className="font-medium">{m.name || "מתקשר"} <span className="text-xs text-muted-foreground" dir="ltr">{m.callback}</span>{m.urgency === "high" && <span className="ms-2 text-xs text-destructive">דחוף</span>}</p>
+                        <p className="font-medium">{m.name || "מתקשר"} <span className="text-xs text-muted-foreground" dir="ltr">{m.callback}</span>{m.urgency === "high" && <span className="ms-2 text-xs text-destructive">דחוף</span>}{m.source === "post_call" && <span className="ms-2 text-xs text-muted-foreground">{m.complete ? "שוחזרה מסיכום השיחה" : "לבדיקה: חסרים פרטים"}</span>}</p>
                         <p className="text-sm">{m.subject}</p>
                         {m.text && <p className="text-sm text-muted-foreground">{m.text}</p>}
                         <p className="text-xs text-muted-foreground">{fmtTime(m.at)}</p>
@@ -256,5 +258,24 @@ function Settings({ data, busy, onSave }: { data: TelOverview; busy: boolean; on
       </dl>
       <p className="text-xs text-muted-foreground">המגבלות קבועות בשרת. מחירי הספקים הם הערכה עד לאימות רשמי.</p>
     </div>
+  );
+}
+
+const HEALTH_LABEL: Record<string, string> = {
+  auth_failures: "בקשות עם טוקן או חתימה שגויים", message_lost: "שיחה בלי הודעה", tool_unknown_call: "הכלי לא זיהה שיחה",
+  post_call_missing: "לא התקבל דוח סיום שיחה", calls_while_off: "שיחות הגיעו כשהשירות כבוי", config_broken: "השירות פעיל אבל ההגדרות חסרות",
+};
+const READY_LABEL: Record<string, string> = { toolToken: "טוקן כלים בשרת", webhookSecret: "סוד חתימה בשרת", mayaNumber: "מספר מאיה", phoneAgentId: "מזהה סוכנת" };
+function HealthCard({ health, enabled }: { health: TelHealth; enabled: boolean }) {
+  const notReady = Object.entries(health.readiness).filter(([, ok]) => !ok).map(([k]) => READY_LABEL[k] ?? k);
+  const when = (t?: number) => (t ? new Date(t).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" }) : "עוד לא");
+  if (!enabled && notReady.length === 0 && health.issues.length === 0) return null;
+  return (
+    <section aria-label="תקינות" className={cn("space-y-1 rounded-xl border p-3 text-sm", health.issues.length || (enabled && notReady.length) ? "border-destructive/40" : "border-border")}>
+      <p className="font-medium">תקינות</p>
+      {notReady.length > 0 && <p className="text-xs text-muted-foreground">לא מוכן: {notReady.join(", ")}.</p>}
+      {health.issues.map((i) => <p key={i.kind} className="text-xs text-destructive">{HEALTH_LABEL[i.kind] ?? i.kind} · {i.count} פעמים · אחרון: {when(i.last)}</p>)}
+      <p className="text-xs text-muted-foreground">פתיחת שיחה: {when(health.lastOk.init)} · הודעה: {when(health.lastOk.tool)} · דוח סיום: {when(health.lastOk.post)}</p>
+    </section>
   );
 }

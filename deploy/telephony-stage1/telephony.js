@@ -44,10 +44,10 @@ const out = (status, body) => ({ status, body });
 const log = (d, ev) => { try { d.log && d.log(ev); } catch { /* never breaks a call */ } };
 const redact = (n) => (n ? String(n).slice(0, -4).replace(/\d/g, '•') + String(n).slice(-4) : '');
 
-function blank() { return { calls: {}, alias: {}, messages: [], contacts: [], settings: { ownerNumber: '', mayaNumber: '', forwardingNumbers: [], phoneAgentId: '', messageNotify: 'urgent' }, dials: {}, seen: {}, usage: { day: '', month: '', callsToday: 0, dialsToday: 0, costMonthUsd: 0 }, transfers: [] }; }
+function blank() { return { calls: {}, alias: {}, messages: [], contacts: [], settings: { ownerNumber: '', mayaNumber: '', forwardingNumbers: [], phoneAgentId: '', messageNotify: 'urgent' }, dials: {}, seen: {}, usage: { day: '', month: '', callsToday: 0, dialsToday: 0, costMonthUsd: 0 }, transfers: [], health: blankHealth() }; }
 function load(d) {
   let s = null; try { s = d.readState(); } catch { s = null; }
-  const b = blank(); s = s && typeof s === 'object' ? { ...b, ...s, settings: { ...b.settings, ...(s.settings || {}) }, usage: { ...b.usage, ...(s.usage || {}) } } : b;
+  const b = blank(); s = s && typeof s === 'object' ? { ...b, ...s, settings: { ...b.settings, ...(s.settings || {}) }, usage: { ...b.usage, ...(s.usage || {}) }, health: { ...blankHealth(), ...(s.health || {}) } } : b;
   const day = dayOf(d.now), month = day.slice(0, 7);
   if (s.usage.day !== day) { s.usage.day = day; s.usage.callsToday = 0; s.usage.dialsToday = 0; }
   if (s.usage.month !== month) { s.usage.month = month; s.usage.costMonthUsd = 0; }
@@ -65,6 +65,7 @@ function purge(s, now) {
   for (const [a, id] of Object.entries(s.alias || {})) if (!s.calls[id]) delete s.alias[a];
   s.messages = s.messages.filter((m) => (m.at || 0) >= cut);
   for (const [k, t] of Object.entries(s.seen)) if (t < now - 3600000) delete s.seen[k];
+  if (s.health && s.health.events) for (const [k, e] of Object.entries(s.health.events)) if ((e.last || 0) < cut) delete s.health.events[k];
   for (const [k, a] of Object.entries(s.dials)) if ((a.createdAt || 0) < now - 86400000) delete s.dials[k];
   s.transfers = s.transfers.filter((t) => t.at >= now - 86400000);
 }
@@ -85,7 +86,59 @@ function ownerOk(d, read = false) {
 }
 function toolOk(d) {
   let tok = ''; try { tok = String(d.readToolToken() || '').trim(); } catch { tok = ''; }
-  return tok.length >= 32 && safeEq((d.headers || {})['x-tel-tool-token'], tok) ? null : out(401, { error: 'auth' });
+  if (tok.length >= 32 && safeEq((d.headers || {})['x-tel-tool-token'], tok)) return null;
+  if (tok.length >= 32) noteAuthFail(d); // not configured yet = expected refusal, not an incident
+  return out(401, { error: 'auth' });
+}
+
+// ---------- health monitoring (no calls, no cost) ----------
+// Significant faults push ONE alert per kind per HEALTH.perKindMs and at most HEALTH.perDay alerts a day (no flood).
+// Unauthenticated failures (wrong token / bad signature) are counted in memory only, so a stranger hitting the public
+// webhook paths can never make the server write its state file; they alert only above a threshold.
+const HEALTH = Object.freeze({ perKindMs: 6 * 3600000, perDay: 4, authWindowMs: 600000, authThreshold: 5 });
+const ALERT_TEXT = {
+  auth_failures: ['⚠️ טלפוניה: ניסיונות גישה שנדחו', 'בקשות לטלפוניה עם טוקן או חתימה שגויים. בדוק את הסודות ב-ElevenLabs.'],
+  message_lost: ['⚠️ טלפוניה: שיחה בלי הודעה', 'מתקשר דיבר עם מאיה אבל ההודעה לא נשמרה ולא שוחזרה. בדוק את השיחה.'],
+  tool_unknown_call: ['⚠️ טלפוניה: הכלי לא מזהה את השיחה', 'take_message הגיע לשיחה לא מוכרת. ייתכן ש-webhook הפתיחה לא מוגדר.'],
+  post_call_missing: ['⚠️ טלפוניה: לא התקבל דוח סיום', 'שיחה הסתיימה בלי דוח סיום מ-ElevenLabs. בדוק את webhook סיום השיחה.'],
+  calls_while_off: ['⚠️ טלפוניה: שיחות כשהשירות כבוי', 'מתקשרים מגיעים למאיה בזמן שהשירות כבוי ושומעים סירוב.'],
+  config_broken: ['⚠️ טלפוניה: השירות פעיל אבל ההגדרות חסרות', 'סוד, מזהה סוכנת או מספר חסרים בשרת. כל השיחות ייכשלו.'],
+};
+const authFails = []; let authRecordedAt = 0; // in-memory (process lifetime)
+function noteAuthFail(d) {
+  const now = d.now; authFails.push(now);
+  while (authFails.length && authFails[0] < now - HEALTH.authWindowMs) authFails.shift();
+  if (authFails.length > 1000) authFails.splice(0, authFails.length - 1000);
+  // Above the threshold the state file is written at most once per window, however many requests arrive.
+  if (authFails.length >= HEALTH.authThreshold && now - authRecordedAt >= HEALTH.authWindowMs) {
+    authRecordedAt = now; const s = load(d); healthEvent(d, s, 'auth_failures', { count: authFails.length }); save(d, s);
+  }
+}
+const _resetHealthMemory = () => { authFails.length = 0; authRecordedAt = 0; }; // tests only
+// Records an event; returns true when state changed. Pushes only if the throttle allows.
+function healthEvent(d, s, kind, extra = {}) {
+  if (!s.health) s.health = blankHealth();
+  const h = s.health, e = h.events[kind] || (h.events[kind] = { count: 0, first: d.now, last: 0 });
+  e.count += 1; e.last = d.now; Object.assign(e, extra);
+  log(d, { ev: 'tel_health', kind });
+  const day = dayOf(d.now); if (h.alertDay !== day) { h.alertDay = day; h.alertsToday = 0; }
+  const lastAlert = h.alerts[kind] || 0;
+  if (d.now - lastAlert >= HEALTH.perKindMs && h.alertsToday < HEALTH.perDay) {
+    h.alerts[kind] = d.now; h.alertsToday += 1;
+    const [title, body] = ALERT_TEXT[kind] || ['⚠️ טלפוניה', kind];
+    Promise.resolve().then(() => d.push({ title, body, url: '/telephony', tag: 'telhealth-' + kind, source: 'telephony' })).catch(() => {});
+  }
+  return true;
+}
+const blankHealth = () => ({ events: {}, alerts: {}, alertDay: '', alertsToday: 0, lastOk: {} });
+const markOk = (d, s, what) => { if (!s.health) s.health = blankHealth(); s.health.lastOk[what] = d.now; };
+// Readiness without placing a call: are the secrets readable and the settings complete? Booleans only, never values.
+function readiness(d, s) {
+  let tool = false, hook = false;
+  try { tool = String(d.readToolToken() || '').trim().length >= 32; } catch { tool = false; }
+  try { hook = String(d.readWebhookSecret() || '').trim().length >= 16; } catch { hook = false; }
+  const sip = !(d.adapter && d.adapter.capabilities && d.adapter.capabilities().serverTransfer);
+  return { toolToken: tool, webhookSecret: hook, mayaNumber: !!e164(s.settings.mayaNumber), phoneAgentId: !!s.settings.phoneAgentId || !sip };
 }
 
 // ---------- webhook signatures ----------
@@ -121,8 +174,9 @@ function init(d, body) {
   const aliasesOf = () => [body.call_sid, body.call_id, body.conversation_id].map((x) => String(x || '')).filter((x) => x && x !== callId);
   const from = e164(body && body.caller_id), to = e164(body && body.called_number);
   const vars = (kind, extra = {}) => out(200, { type: 'conversation_initiation_client_data', dynamic_variables: { caller_kind: kind, caller_name: '', ...extra } });
-  if (isOff(d)) return vars('service_off');
+  if (isOff(d)) { healthEvent(d, s, 'calls_while_off'); save(d, s); return vars('service_off'); }
   if (!callId) return vars('service_off');
+  markOk(d, s, 'init');
   const dup = callOf(s, callId) || aliasesOf().map((a) => callOf(s, a)).find(Boolean);
   if (dup) return vars(dup.kind, { caller_name: dup.contactName || '' }); // duplicate webhook: same answer
   if (!s.alias) s.alias = {};
@@ -204,9 +258,10 @@ async function transfer(d, s, c) {
 function takeMessage(d, body) {
   const g = toolOk(d); if (g) return g;
   const s = load(d), c = bodyCall(s, body);
-  if (!c) return out(404, { error: 'no_call' });
+  if (!c) { healthEvent(d, s, 'tool_unknown_call'); save(d, s); return out(404, { error: 'no_call' }); }
   if (c.messageId) return out(200, { ok: true, duplicate: true });
-  const m = { id: crypto.randomUUID(), callId: c.id, at: d.now, from: c.from, name: String((body && body.name) || c.callerName || '').slice(0, 80), callback: e164(body && body.callback) || c.from || '', subject: String((body && body.subject) || c.reason || '').slice(0, 300), urgency: ['low', 'normal', 'high'].includes(body && body.urgency) ? body.urgency : 'normal', text: String((body && body.text) || '').slice(0, 2000), read: false };
+  markOk(d, s, 'tool');
+  const m = { id: crypto.randomUUID(), callId: c.id, at: d.now, source: 'tool', complete: true, from: c.from, name: String((body && body.name) || c.callerName || '').slice(0, 80), callback: e164(body && body.callback) || c.from || '', subject: String((body && body.subject) || c.reason || '').slice(0, 300), urgency: ['low', 'normal', 'high'].includes(body && body.urgency) ? body.urgency : 'normal', text: String((body && body.text) || '').slice(0, 2000), read: false };
   s.messages.push(m); c.messageId = m.id; c.state = 'message_taken';
   save(d, s); log(d, { ev: 'tel_message' });
   // Spec: no routine notification per call. Push only urgent messages (or VIP callers) unless the owner chose "all".
@@ -267,10 +322,37 @@ async function dialConfirm(d, body) {
   return out(200, { ok: true, call_id: r.callId });
 }
 
+// ---------- backup message (take_message failed or was never called) ----------
+// Source: the phone agent's post-call analysis (data collection fields). Nothing is guessed: missing fields stay empty,
+// urgency is "high" only if the analysis said so, and a message without a subject AND a callback number is stored as
+// incomplete ("לבדיקה"), never as a normal message. No speech from the caller = no message and no alert.
+const DC_FIELDS = { name: 'caller_name', subject: 'subject', callback: 'callback_number', urgency: 'urgency', text: 'details' };
+function dcValue(data, key) {
+  const r = data && data.analysis && data.analysis.data_collection_results && data.analysis.data_collection_results[key];
+  const v = r && typeof r === 'object' ? r.value : r;
+  return v === null || v === undefined ? '' : String(v).trim();
+}
+function recoverMessage(d, s, c, data) {
+  const userSpoke = Array.isArray(data.transcript) && data.transcript.some((t) => t && t.role === 'user' && String(t.message || '').trim());
+  if (!userSpoke) return null;
+  const subject = dcValue(data, DC_FIELDS.subject).slice(0, 300), summary = String((data.analysis && data.analysis.transcript_summary) || '').slice(0, 2000);
+  if (!subject && !summary) { c.messageLost = true; healthEvent(d, s, 'message_lost'); return null; }
+  const urg = dcValue(data, DC_FIELDS.urgency).toLowerCase();
+  const callback = e164(dcValue(data, DC_FIELDS.callback)) || c.from || '';
+  const m = { id: crypto.randomUUID(), callId: c.id, at: d.now, from: c.from || '', name: dcValue(data, DC_FIELDS.name).slice(0, 80),
+    callback, subject, urgency: ['low', 'normal', 'high'].includes(urg) ? urg : 'normal',
+    text: (dcValue(data, DC_FIELDS.text) || summary).slice(0, 2000), read: false, source: 'post_call', complete: !!(subject && callback) };
+  s.messages.push(m); c.messageId = m.id; c.recovered = true;
+  log(d, { ev: 'tel_message_recovered', complete: m.complete });
+  const notify = s.settings.messageNotify === 'all' || m.urgency === 'high' || c.kind === 'vip';
+  if (notify) Promise.resolve().then(() => d.push({ title: '✉️ הודעה' + (m.complete ? '' : ' (לבדיקה)') + ' מ' + (m.name || 'מתקשר'), body: m.subject || 'הודעה ששוחזרה מסיכום השיחה', url: '/telephony?msg=' + m.id, tag: 'telmsg-' + m.id, source: 'telephony' })).catch(() => {});
+  return m;
+}
+
 // ---------- webhooks ----------
 function postCall(d, raw, headers) {
   const v = verifyElevenLabs(d, raw, (headers || {})['elevenlabs-signature']);
-  if (!v.ok) return out(401, { error: v.why });
+  if (!v.ok) { if (v.why !== 'no_secret') noteAuthFail(d); return out(401, { error: v.why }); }
   const s = load(d);
   if (s.seen[v.replayKey]) return out(200, { ok: true, duplicate: true });
   s.seen[v.replayKey] = d.now;
@@ -292,6 +374,8 @@ function postCall(d, raw, headers) {
   c.summary = String((data.analysis && data.analysis.transcript_summary) || '').slice(0, 2000);
   c.transcript = Array.isArray(data.transcript) ? data.transcript.map((t) => ({ role: t.role === 'agent' ? 'agent' : 'user', text: String(t.message || '').slice(0, 1000) })).slice(0, 200) : [];
   c.conversationId = data.conversation_id || '';
+  markOk(d, s, 'post');
+  if (!c.messageId) recoverMessage(d, s, c, data);
   save(d, s); log(d, { ev: 'tel_post_call', sec: c.durationSec });
   return out(200, { ok: true });
 }
@@ -326,17 +410,25 @@ async function sweep(d) {
       if (!c.overrunAlerted) { c.overrunAlerted = true; try { await d.push({ title: '⚠️ שיחה חרגה ממגבלת הזמן', body: 'הניתוק האוטומטי נכשל. בדוק בספק הטלפוניה.', url: '/telephony', tag: 'tel-overrun-' + c.id, source: 'telephony' }); } catch { /* logged above */ } }
     } else if (age > LIMITS.maxCallSec * 1000 + HANGUP_GRACE_MS) {
       c.state = 'ended'; c.endedAt = d.now; c.endReason = 'agent_limit'; log(d, { ev: 'tel_overrun_agent_limit' });
+      healthEvent(d, s, 'post_call_missing'); // a working post-call webhook would have closed this call long ago
     }
   }
+  if (!isOff(d)) { const r = readiness(d, s); if (!(r.toolToken && r.webhookSecret && r.mayaNumber && r.phoneAgentId)) healthEvent(d, s, 'config_broken'); }
   save(d, s); return out(200, { ok: true });
 }
 
 // ---------- admin ----------
+// Health for the admin screen: readiness booleans, last successful webhook per kind, and recent issues (7 days).
+function healthView(d, s) {
+  const h = s.health || blankHealth(), since = d.now - 7 * 86400000;
+  const issues = Object.entries(h.events).filter(([, e]) => e.last >= since).map(([kind, e]) => ({ kind, count: e.count, last: e.last })).sort((a, b) => b.last - a.last);
+  return { readiness: readiness(d, s), lastOk: h.lastOk, issues, alertsToday: h.alertDay === dayOf(d.now) ? h.alertsToday : 0 };
+}
 function overview(d) {
   const g = ownerOk(d, true); if (g) return g;
   const s = load(d); save(d, s);
   const calls = Object.values(s.calls).sort((a, b) => b.startedAt - a.startedAt).map((c) => ({ id: c.id, from: c.from, to: c.to, kind: c.kind, name: c.callerName || c.contactName || '', reason: c.reason || '', state: c.state, startedAt: c.startedAt, durationSec: c.durationSec || 0, costUsd: c.costUsd || 0, summary: c.summary || '', decision: c.decision && c.decision.state === 'pending' && d.now <= c.decision.expiresAt ? { id: c.decision.id, expiresAt: c.decision.expiresAt } : null, transferBlocked: c.transferBlocked || '' }));
-  return out(200, { enabled: !isOff(d), provider: d.adapter && d.adapter.name ? d.adapter.name : 'none', capabilities: d.adapter && d.adapter.capabilities ? d.adapter.capabilities() : {}, limits: LIMITS, usage: s.usage, settings: s.settings, contacts: s.contacts, calls, messages: s.messages.slice().sort((a, b) => b.at - a.at) });
+  return out(200, { enabled: !isOff(d), provider: d.adapter && d.adapter.name ? d.adapter.name : 'none', capabilities: d.adapter && d.adapter.capabilities ? d.adapter.capabilities() : {}, limits: LIMITS, usage: s.usage, settings: s.settings, contacts: s.contacts, calls, messages: s.messages.slice().sort((a, b) => b.at - a.at), health: healthView(d, s) });
 }
 function setConfig(d, body) {
   const g = ownerOk(d); if (g) return g;
@@ -416,4 +508,4 @@ function sipAdapter({ placeOutbound } = {}) {
   return { name: 'sip', capabilities: () => ({ serverTransfer: false, serverHangup: false, outbound: typeof placeOutbound === 'function' }), transfer: async () => ({ ok: false }), dial: async ({ to }) => (placeOutbound ? placeOutbound(to) : { ok: false }), hangup: async () => ({ ok: false }) };
 }
 
-module.exports = { LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };
+module.exports = { HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };

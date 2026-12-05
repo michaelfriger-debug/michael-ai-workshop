@@ -124,6 +124,26 @@ describe("telephony admin screen", () => {
     const sent = JSON.stringify((api.telSaveConfig as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]);
     expect(sent).toContain("+972531234567"); expect(sent).toContain("agent_phone12345");
   });
+  it("health card: lists faults and missing server pieces by name, never values; hidden when off and nothing to show", async () => {
+    const health = { readiness: { toolToken: false, webhookSecret: true, mayaNumber: true, phoneAgentId: true }, lastOk: {}, issues: [{ kind: "message_lost", count: 2, last: Date.now() }], alertsToday: 1 };
+    api.getTelOverview.mockResolvedValue({ ...base(), health });
+    render(<TelephonyPage />); await screen.findByText("השירות פעיל");
+    expect(screen.getByText(/לא מוכן: טוקן כלים בשרת/)).toBeInTheDocument();
+    expect(screen.getByText(/שיחה בלי הודעה · 2 פעמים/)).toBeInTheDocument();
+    cleanup();
+    api.getTelOverview.mockResolvedValue({ ...base(), enabled: false, health: { ...health, readiness: { toolToken: true, webhookSecret: true, mayaNumber: true, phoneAgentId: true }, issues: [] } });
+    render(<TelephonyPage />); await screen.findByText("השירות כבוי");
+    expect(screen.queryByLabelText("תקינות")).not.toBeInTheDocument();
+  });
+  it("recovered messages are labelled; an incomplete one says it needs review", async () => {
+    const msg = (id: string, complete: boolean) => ({ id, callId: "c", at: Date.now(), from: "+972504444444", name: "דני", callback: "+972504444444", subject: complete ? "רכב" : "", urgency: "normal", text: "t", read: false, source: "post_call" as const, complete });
+    api.getTelOverview.mockResolvedValue({ ...base(), messages: [msg("m1", true), msg("m2", false)] as never[] });
+    render(<TelephonyPage />); await screen.findByText("השירות פעיל");
+    const tab = screen.getAllByRole("tab").find((t) => /הודעות/.test(t.textContent || "")) ?? screen.getAllByRole("button").find((t) => /הודעות/.test(t.textContent || ""));
+    fireEvent.click(tab!);
+    expect(await screen.findByText("שוחזרה מסיכום השיחה")).toBeInTheDocument();
+    expect(screen.getByText("לבדיקה: חסרים פרטים")).toBeInTheDocument();
+  });
   it("approving never claims the call was transferred", async () => {
     await ready(); fireEvent.click(screen.getByRole("button", { name: "העבר אליי" }));
     await waitFor(() => expect(toast.success).toHaveBeenCalled());

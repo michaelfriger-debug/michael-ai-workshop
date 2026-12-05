@@ -74,7 +74,8 @@ test('HTTP: telephony routes of the real server.js over HTTP (off by default, au
     // inbound flow with no provider configured: approval -> message (no transfer possible)
     assert.strictEqual((await req(port, 'POST', '/api/tel/el/init', { headers: TOOLH, body: J({ call_sid: 'CA1', caller_id: '0502222222', called_number: '033333333' }) })).body.dynamic_variables.caller_kind, 'vip');
     assert.strictEqual((await req(port, 'POST', '/api/tel/tool/screen', { headers: TOOLH, body: J({ call_id: 'CA1', name: 'אמא', reason: 'שאלה' }) })).body.status, 'pending');
-    assert.strictEqual(h.env.pushes.length, 1);
+    // 1st push: health alert for the call that arrived while the service was OFF (line above); 2nd: the screening request
+    assert.strictEqual(h.env.pushes.length, 2); assert.match(String(h.env.pushes[0].title), /כבוי/); assert.strictEqual(h.env.pushes[0].tag, 'telhealth-calls_while_off');
     const dec = (await req(port, 'GET', '/api/tel/overview', { headers: OWNER(port) })).body.calls[0].decision.id;
     assert.strictEqual((await req(port, 'POST', '/api/tel/decide', { headers: OWNER(port), body: J({ call_id: 'CA1', decision_id: dec, action: 'approve' }) })).status, 200);
     const cd = await req(port, 'POST', '/api/tel/tool/decision', { headers: TOOLH, body: J({ call_id: 'CA1' }) });
