@@ -1074,18 +1074,19 @@ export async function extendVoiceSession(): Promise<number> {
 export type TelContactKind = "vip" | "allowed" | "blocked";
 export interface TelContact { number: string; name: string; kind: TelContactKind }
 export interface TelCall { id: string; from: string; to: string; kind: string; name: string; reason: string; state: string; startedAt: number; durationSec: number; costUsd: number; summary: string; decision: { id: string; expiresAt: number } | null; transferBlocked: string }
-export interface TelMessage { id: string; callId: string; at: number; from: string; name: string; callback: string; subject: string; urgency: string; text: string; read: boolean }
+export interface TelMessage { id: string; callId: string; at: number; from: string; name: string; callback: string; subject: string; urgency: string; text: string; read: boolean; source?: "tool" | "post_call"; complete?: boolean }
+export interface TelHealth { readiness: { toolToken: boolean; webhookSecret: boolean; mayaNumber: boolean; phoneAgentId: boolean }; lastOk: { init?: number; tool?: number; post?: number }; issues: { kind: string; count: number; last: number }[]; alertsToday: number }
 export interface TelOverview {
   enabled: boolean; provider: string; capabilities: { serverTransfer?: boolean; outbound?: boolean };
   limits: { maxConcurrent: number; callsPerDay: number; maxCallSec: number; monthlyBudgetUsd: number; dialsPerDay: number; retentionDays: number };
   usage: { day: string; month: string; callsToday: number; dialsToday: number; costMonthUsd: number };
-  settings: { ownerNumber: string; mayaNumber: string; forwardingNumbers: string[] };
-  contacts: TelContact[]; calls: TelCall[]; messages: TelMessage[];
+  settings: { ownerNumber: string; mayaNumber: string; forwardingNumbers: string[]; phoneAgentId?: string; messageNotify?: "urgent" | "all" };
+  contacts: TelContact[]; calls: TelCall[]; messages: TelMessage[]; health?: TelHealth;
 }
 const TEL_ERRORS: Record<string, string> = {
-  disabled: "שירות הטלפוניה כבוי.", not_configured: "יש להגדיר את המספר שלך ואת המספר של מאיה לפני ההפעלה.",
+  disabled: "שירות הטלפוניה כבוי.", not_configured: "יש להגדיר את המספר של מאיה (ואת המספר שלך אם יש העברת שיחות) לפני ההפעלה.",
   expired: "פג תוקף הבקשה.", already_decided: "כבר התקבלה החלטה לשיחה הזו.", stale_decision: "הבקשה התעדכנה. רענן את המסך.",
-  number: "מספר טלפון לא תקין.", contact: "איש קשר לא תקין.", loop_owner_is_maya: "המספר שלך לא יכול להיות המספר של מאיה.",
+  number: "מספר טלפון לא תקין.", agent_id: "מזהה סוכנת לא תקין (agent_...).", messageNotify: "בחירת התראות לא תקינה.", contact: "איש קשר לא תקין.", loop_owner_is_maya: "המספר שלך לא יכול להיות המספר של מאיה.",
   loop_dial_self: "אי אפשר לחייג למספר של מאיה.", blocked_number: "המספר חסום.", dial_limit: "הגעת למגבלת החיוגים היומית.",
   budget: "הגעת לתקציב החודשי.", number_mismatch: "המספר לא תואם לאישור.", used: "האישור כבר נוצל.", busy: "יש שיחה פעילה.",
   provider: "ספק הטלפוניה לא הצליח לחייג.", active: "אי אפשר למחוק שיחה פעילה.", auth: "אין הרשאה.", origin: "הבקשה נדחתה.",

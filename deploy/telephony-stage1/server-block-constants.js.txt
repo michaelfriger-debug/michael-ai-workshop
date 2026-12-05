@@ -22,7 +22,7 @@ const telDeps = (req) => ({
   readGatewayToken: () => fs.readFileSync(process.env.MAI_API_WRITE_TOKEN_FILE || "/opt/michael-ai/api-write.token", "utf8"),
   readToolToken: () => TEL_SECRET("tool.token"), readWebhookSecret: () => TEL_SECRET("elevenlabs-webhook.secret"), readTwilioAuth: () => TEL_SECRET("twilio.auth"),
   killed: () => !fs.existsSync(TEL_ON_FILE),
-  readState: () => { try { return JSON.parse(fs.readFileSync(TEL_STATE_FILE, "utf8")); } catch { return null; } },
+  readState: () => { try { return JSON.parse(fs.readFileSync(TEL_STATE_FILE, "utf8")); } catch (e) { if (e && e.code === "ENOENT") return null; throw e; } }, // telephony v1.1: unreadable state is an error, never "empty"
   writeState: s => { const tmp = TEL_STATE_FILE + ".tmp"; fs.writeFileSync(tmp, JSON.stringify(s), { mode: 0o600 }); fs.renameSync(tmp, TEL_STATE_FILE); },
   push: p => sendPushToAll(p),
   setSwitch: on => { if (on) fs.writeFileSync(TEL_ON_FILE, ""); else fs.rmSync(TEL_ON_FILE, { force: true }); },

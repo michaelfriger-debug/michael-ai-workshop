@@ -47,8 +47,9 @@ test('auth: agent tools need the tool token; owner routes need the gateway secre
     const d = { ...e.d, headers: h };
     for (const f of [() => T.init(d, {}), () => T.screen(d, {}), () => T.checkDecision(d, {}), () => T.takeMessage(d, {})]) assert.strictEqual((await f()).status, 401);
   }
-  const bad = [{ 'x-mcp-token': GW }, { 'x-mcp-token': GW, origin: 'https://evil.example', host: 'michael1986.com' }, { 'x-forwarded-email': 'me@x', origin: 'https://michael1986.com', host: 'michael1986.com' }];
+  const bad = [{ 'x-mcp-token': GW, 'sec-fetch-site': 'cross-site' }, { 'x-mcp-token': GW, origin: 'https://evil.example', host: 'michael1986.com' }, { 'x-forwarded-email': 'me@x', origin: 'https://michael1986.com', host: 'michael1986.com' }];
   for (const h of bad) { const d = { ...e.d, headers: h }; for (const f of [T.decide, T.dialRequest, T.dialConfirm, T.overview, T.setConfig, T.remove]) assert.ok([401, 403].includes((await f(d, {})).status)); }
+  for (const f of [T.decide, T.dialRequest, T.dialConfirm, T.setConfig, T.remove]) assert.strictEqual((await f({ ...e.d, headers: { 'x-mcp-token': GW } }, {})).status, 403, 'changes need Origin');
   const e2 = env({ d: { readGatewayToken: () => 'short' } }); assert.strictEqual(T.overview(owner(e2.d)).status, 401, 'fail closed on a weak secret');
 });
 test('inbound: VIP recognised by number in any format, unknown caller, blocked caller rejected and logged', async () => {
@@ -119,9 +120,9 @@ test('provider without server-side transfer (SIP) = message only, even after app
   assert.strictEqual(f.st.v.calls.CA1.transfers, 1, 'a failed attempt still counts: no retry loop');
   const n = env(); configure(n, { ownerNumber: '' }); inbound(n, STRANGER); assert.strictEqual((await approveFlow(n)).body.status, 'take_message');
 });
-test('messages: stored once per call, owner notified, callback normalised, call ended or abandoned still keeps the message', async () => {
+test('messages: stored once per call, owner notified (urgent), callback normalised, call ended or abandoned still keeps the message', async () => {
   const e = env(); configure(e); inbound(e, STRANGER);
-  assert.strictEqual(T.takeMessage(e.d, { call_id: 'CA1', name: 'דני', callback: '050-4444444', subject: 'חוזה', text: 'תחזור אליי' }).status, 200);
+  assert.strictEqual(T.takeMessage(e.d, { call_id: 'CA1', name: 'דני', callback: '050-4444444', subject: 'חוזה', text: 'תחזור אליי', urgency: 'high' }).status, 200);
   assert.strictEqual(T.takeMessage(e.d, { call_id: 'CA1', name: 'דני' }).body.duplicate, true);
   await new Promise((r) => setTimeout(r, 5));
   assert.strictEqual(e.st.v.messages.length, 1); assert.strictEqual(e.st.v.messages[0].callback, STRANGER); assert.ok(e.st.pushes.some((p) => p.title.includes('הודעה')));
@@ -280,18 +281,18 @@ test('edge: provider unavailable (throws): transfer -> message, dial -> 502 and 
   assert.strictEqual(h.st.pushes.filter((p) => p.tag === 'tel-overrun-CA1').length, 1, 'alert once');
   assert.strictEqual(inbound(h, '+972506666666', 'CA2').body.dynamic_variables.caller_kind, 'service_busy', 'slot not freed');
 });
-test('edge: call longer than 10 minutes: the PROVIDER is asked to hang up and only its confirmation ends the call', async () => {
+test('edge: call longer than the limit (5 minutes): the PROVIDER is asked to hang up and only its confirmation ends the call', async () => {
   const e = env(); configure(e); inbound(e, STRANGER);
-  e.d.now += 599000; await T.sweep(e.d); assert.strictEqual(e.adapter.calls.length, 0, 'not before the limit');
+  e.d.now += T.LIMITS.maxCallSec * 1000 - 1000; await T.sweep(e.d); assert.strictEqual(e.adapter.calls.length, 0, 'not before the limit');
   e.d.now += 2000; await T.sweep(e.d);
   assert.deepStrictEqual(e.adapter.calls.map((c) => c[0]), ['hangup']); assert.strictEqual(e.st.v.calls.CA1.state, 'ended'); assert.strictEqual(e.st.v.calls.CA1.endReason, 'max_duration');
-  const f = env({ adapterOpts: { failHangup: true } }); configure(f); inbound(f, STRANGER); f.d.now += 601000; await T.sweep(f.d);
+  const f = env({ adapterOpts: { failHangup: true } }); configure(f); inbound(f, STRANGER); f.d.now += T.LIMITS.maxCallSec * 1000 + 1000; await T.sweep(f.d);
   assert.strictEqual(f.st.v.calls.CA1.state, 'overrun');
 });
 test('edge: provider without server hang-up relies on the agent limit; the slot frees only after limit + grace', async () => {
   const e = env({ adapter: T.sipAdapter() }); configure(e); inbound(e, STRANGER);
-  e.d.now += 601000; await T.sweep(e.d); assert.notStrictEqual(e.st.v.calls.CA1.state, 'ended');
-  e.d.now += 120000; await T.sweep(e.d); assert.strictEqual(e.st.v.calls.CA1.state, 'ended'); assert.strictEqual(e.st.v.calls.CA1.endReason, 'agent_limit');
+  e.d.now += T.LIMITS.maxCallSec * 1000 + 1000; await T.sweep(e.d); assert.notStrictEqual(e.st.v.calls.CA1.state, 'ended');
+  e.d.now += 90000; await T.sweep(e.d); assert.strictEqual(e.st.v.calls.CA1.state, 'ended'); assert.strictEqual(e.st.v.calls.CA1.endReason, 'agent_limit');
 });
 test('edge: forged and repeated webhooks: wrong secret, tampered body, old timestamp, future timestamp, replay, Twilio forged and replayed', () => {
   const e = env(); configure(e); inbound(e, STRANGER);
@@ -304,4 +305,16 @@ test('edge: forged and repeated webhooks: wrong secret, tampered body, old times
   const url = 'https://michael1986.com/api/tel/twilio/status', p = { CallSid: 'CA1', CallStatus: 'completed', SequenceNumber: '1' };
   assert.strictEqual(T.twilioStatus(e.d, url, p, { 'x-twilio-signature': T.twilioSignature('wrong_auth_token_123456', url, p) }).status, 401);
   const n = env({ d: { readTwilioAuth: () => '' } }); assert.strictEqual(T.twilioStatus(n.d, url, p, { 'x-twilio-signature': 'x' }).body.error, 'no_secret');
+});
+
+test('owner GET overview: same-origin browser GET without Origin is accepted; cross-site or wrong Origin refused; changes still need Origin', () => {
+  const e = env(); const tok = { 'x-mcp-token': GW, host: 'michael1986.com' };
+  assert.strictEqual(T.overview({ ...e.d, headers: { ...tok, 'sec-fetch-site': 'same-origin' } }).status, 200);
+  assert.strictEqual(T.overview({ ...e.d, headers: { ...tok } }).status, 200, 'non-browser client with the secret');
+  assert.strictEqual(T.overview({ ...e.d, headers: { ...tok, 'sec-fetch-site': 'cross-site' } }).status, 403);
+  assert.strictEqual(T.overview({ ...e.d, headers: { ...tok, 'sec-fetch-site': 'same-site' } }).status, 403);
+  assert.strictEqual(T.overview({ ...e.d, headers: { ...tok, origin: 'https://evil.example' } }).status, 403);
+  assert.strictEqual(T.overview({ ...e.d, headers: { 'sec-fetch-site': 'same-origin', host: 'michael1986.com' } }).status, 401);
+  assert.strictEqual(T.setSwitch({ ...e.d, headers: { ...tok, 'sec-fetch-site': 'same-origin' } }, { on: false }).status, 403, 'POST without Origin refused');
+  assert.strictEqual(T.decide({ ...e.d, headers: { ...tok } }, {}).status, 403);
 });

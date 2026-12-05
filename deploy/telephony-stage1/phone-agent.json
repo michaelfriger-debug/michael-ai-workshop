@@ -1,0 +1,65 @@
+{
+  "_note": "B1 phone agent CREATED in ElevenLabs as agent_8001m92cek3sea5shenwnwmmemcn (2026-12-05): prompt, he, voice, end_call, limits, privacy set. NOT LIVE: no phone number, no webhooks, no take_message tool yet. Browser agent agent_2501m8shh0jeetftx3jgemhscsbw unchanged.",
+  "name": "Maya - phone (B1, inbound only)",
+  "language": "he",
+  "voice": "same voice as the browser Maya agent",
+  "first_message": "שלום, כאן מאיה, העוזרת האישית של מיכאל, מערכת בינה מלאכותית. מיכאל לא זמין כרגע. איך אפשר לעזור?",
+  "prompt": "את מאיה, העוזרת האישית הדיגיטלית של מיכאל, ומדברת בעברית בלבד. את עונה לשיחות כשמיכאל לא זמין. תמיד אמרי בפתיחה שאת מערכת בינה מלאכותית. מטרתך: לברר בנימוס את שם המתקשר, סיבת הפנייה, מספר לחזרה אם שונה, והאם זה דחוף; ואז לקרוא לכלי take_message פעם אחת עם הפרטים. אסור לך: להבטיח שמיכאל יחזור בזמן מסוים, להתחייב בשמו לתשלום, הזמנה או הסכם, למסור מידע אישי עליו, להעביר שיחה או לחייג. אם {{caller_kind}} הוא service_off, service_busy או blocked - אמרי בנימוס שלא ניתן לקבל את השיחה כרגע וסיימי את השיחה. אם {{caller_name}} לא ריק - פני אליו בשמו. שמרי על שיחה קצרה, עד דקות ספורות.",
+  "dynamic_variables": {
+    "caller_kind": "unknown",
+    "caller_name": ""
+  },
+  "conversation": {
+    "max_duration_seconds": 300,
+    "silence_end_call_timeout": 30
+  },
+  "call_limits": {
+    "agent_concurrency_limit": 1,
+    "daily_limit": 20
+  },
+  "privacy": {
+    "record_voice": false,
+    "retention_days": 30
+  },
+  "security": {
+    "fetch_initiation_client_data_from_webhook": true,
+    "overrides": []
+  },
+  "workspace_initiation_webhook": {
+    "url": "https://michael1986.com/api/tel/el/init",
+    "headers": {
+      "x-tel-tool-token": "secret:tel_tool_token"
+    }
+  },
+  "workspace_post_call_webhook": {
+    "url": "https://michael1986.com/api/tel/el/post",
+    "auth": "hmac (secret shown by ElevenLabs once, typed into setup_tel_secrets on the server)"
+  },
+  "tools": [
+    {
+      "type": "webhook",
+      "name": "take_message",
+      "description": "שמירת הודעה למיכאל. לקרוא פעם אחת בסוף השיחה.",
+      "method": "POST",
+      "url": "https://michael1986.com/api/tel/tool/message",
+      "headers": {
+        "x-tel-tool-token": "secret:tel_tool_token",
+        "content-type": "application/json"
+      },
+      "body": {
+        "call_id": "{{system__call_sid}}",
+        "conversation_id": "{{system__conversation_id}}",
+        "name": "string - שם המתקשר",
+        "subject": "string - נושא קצר",
+        "callback": "string - מספר לחזרה אם שונה ממספר המתקשר",
+        "urgency": "enum low|normal|high",
+        "text": "string - פרטים נוספים"
+      }
+    }
+  ],
+  "system_tools": {
+    "end_call": true,
+    "transfer_to_number": false,
+    "language_detection": false
+  }
+}

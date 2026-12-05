@@ -54,7 +54,9 @@ test('HTTP: telephony routes of the real server.js over HTTP (off by default, au
     const J = (o) => JSON.stringify(o);
     // OFF by default, everything authenticated
     assert.strictEqual((await req(port, 'GET', '/api/tel/overview')).status, 401);
-    assert.strictEqual((await req(port, 'GET', '/api/tel/overview', { headers: { 'x-mcp-token': GW } })).status, 403, 'no origin');
+    assert.strictEqual((await req(port, 'GET', '/api/tel/overview', { headers: { 'x-mcp-token': GW, 'sec-fetch-site': 'same-origin' } })).status, 200, 'same-origin browser GET carries no Origin');
+    assert.strictEqual((await req(port, 'GET', '/api/tel/overview', { headers: { 'x-mcp-token': GW, 'sec-fetch-site': 'cross-site' } })).status, 403, 'cross-site read refused');
+    assert.strictEqual((await req(port, 'POST', '/api/tel/switch', { headers: { 'x-mcp-token': GW, 'content-type': 'application/json' }, body: '{"on":false}' })).status, 403, 'change without Origin refused');
     const ov = await req(port, 'GET', '/api/tel/overview', { headers: OWNER(port) });
     assert.strictEqual(ov.status, 200); assert.strictEqual(ov.body.enabled, false); assert.strictEqual(ov.body.provider, 'sip'); assert.strictEqual(ov.body.capabilities.serverTransfer, false); assert.strictEqual(ov.headers['cache-control'], 'no-store');
     assert.strictEqual((await req(port, 'POST', '/api/tel/el/init', { headers: { 'content-type': 'application/json' }, body: J({ call_sid: 'X' }) })).status, 401);
@@ -72,7 +74,8 @@ test('HTTP: telephony routes of the real server.js over HTTP (off by default, au
     // inbound flow with no provider configured: approval -> message (no transfer possible)
     assert.strictEqual((await req(port, 'POST', '/api/tel/el/init', { headers: TOOLH, body: J({ call_sid: 'CA1', caller_id: '0502222222', called_number: '033333333' }) })).body.dynamic_variables.caller_kind, 'vip');
     assert.strictEqual((await req(port, 'POST', '/api/tel/tool/screen', { headers: TOOLH, body: J({ call_id: 'CA1', name: 'אמא', reason: 'שאלה' }) })).body.status, 'pending');
-    assert.strictEqual(h.env.pushes.length, 1);
+    // 1st push: health alert for the call that arrived while the service was OFF (line above); 2nd: the screening request
+    assert.strictEqual(h.env.pushes.length, 2); assert.match(String(h.env.pushes[0].title), /כבוי/); assert.strictEqual(h.env.pushes[0].tag, 'telhealth-calls_while_off');
     const dec = (await req(port, 'GET', '/api/tel/overview', { headers: OWNER(port) })).body.calls[0].decision.id;
     assert.strictEqual((await req(port, 'POST', '/api/tel/decide', { headers: OWNER(port), body: J({ call_id: 'CA1', decision_id: dec, action: 'approve' }) })).status, 200);
     const cd = await req(port, 'POST', '/api/tel/tool/decision', { headers: TOOLH, body: J({ call_id: 'CA1' }) });
@@ -113,4 +116,20 @@ test('HTTP: telephony routes of the real server.js over HTTP (off by default, au
     assert.strictEqual((await req(port, 'POST', '/api/tel/switch', { headers: OWNER(port), body: J({ on: false }) })).status, 200); assert.ok(!fs.existsSync(path.join(h.data, 'tel-on')));
     assert.strictEqual((await req(port, 'POST', '/api/tel/delete', { headers: OWNER(port), body: J({ kind: 'all_history' }) })).status, 200);
   } finally { h.stop(); await new Promise((r) => h.server.close(r)); global.fetch = realFetch; fs.rmSync(h.dir, { recursive: true, force: true }); }
+});
+
+test('HTTP: an unreadable state file (corrupt JSON) is never replaced by an empty state; a missing file starts fresh', { skip: !have && 'server.js not present' }, async () => {
+  const h = harness(); await new Promise((r) => h.server.listen(0, '127.0.0.1', r)); const port = h.server.address().port;
+  try {
+    const f = path.join(h.data, 'telephony.json'), bad = '{"calls":{"keep":{"id":"keep"}},"messages":[{"id":"m"}] TRUNCATED';
+    fs.writeFileSync(f, bad);
+    assert.strictEqual((await req(port, 'GET', '/api/tel/overview', { headers: OWNER(port) })).status, 502);
+    assert.strictEqual((await req(port, 'POST', '/api/tel/el/init', { headers: TOOLH, body: JSON.stringify({ call_sid: 'X1', caller_id: '0504444444' }) })).status, 502);
+    assert.strictEqual((await req(port, 'POST', '/api/tel/config', { headers: OWNER(port), body: JSON.stringify({ settings: { mayaNumber: '03-3333333' } }) })).status, 502);
+    assert.strictEqual(fs.readFileSync(f, 'utf8'), bad, 'the unreadable file is left exactly as it was');
+    assert.ok(h.env.pushes.some((p) => p.tag === 'telhealth-state'), 'owner alerted');
+    fs.unlinkSync(f);
+    const ov = await req(port, 'GET', '/api/tel/overview', { headers: OWNER(port) });
+    assert.strictEqual(ov.status, 200); assert.deepStrictEqual(ov.body.calls, []);
+  } finally { h.stop(); h.server.close(); }
 });

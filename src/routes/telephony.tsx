@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Phone, PhoneCall, PhoneOff, Star, Ban, Trash2, Plus, ShieldCheck, Power } from "lucide-react";
 import { PageHeader } from "@/components/app/PageHeader";
 import { Btn } from "@/components/app/ui";
-import { getTelOverview, telDecide, telDelete, telDialConfirm, telDialRequest, telSaveConfig, telSetSwitch, ApiError, isMockMode, type TelCall, type TelContact, type TelContactKind, type TelOverview } from "@/lib/api";
+import { getTelOverview, telDecide, telDelete, telDialConfirm, telDialRequest, telSaveConfig, telSetSwitch, ApiError, isMockMode, type TelCall, type TelContact, type TelContactKind, type TelOverview, type TelHealth } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/telephony")({
@@ -45,8 +45,10 @@ export function TelephonyPage() {
   // Turning ON needs a configured provider and both numbers. The server also refuses without numbers, and without its secrets
   // (tool token, webhook secret) every webhook is refused anyway; the screen does not offer what cannot work.
   const missing = data ? [
-    ...(data.provider === "twilio" || data.provider === "mock" ? [] : ["ספק טלפוניה (מספר, חשבון וסודות בשרת)"]),
-    ...(data.settings.ownerNumber ? [] : ["המספר שלך"]),
+    // SIP (e.g. Telnyx -> ElevenLabs) needs no provider account on the server: it is "configured" once the phone agent id is set.
+    ...(data.provider === "twilio" || data.provider === "mock" || (data.provider === "sip" && data.settings.phoneAgentId) ? [] : [data.provider === "sip" ? "מזהה סוכנת הטלפון" : "ספק טלפוניה (מספר, חשבון וסודות בשרת)"]),
+    // Your own number is only the transfer target; without transfer (SIP) Maya answers her number alone.
+    ...(data.settings.ownerNumber || !data.capabilities.serverTransfer ? [] : ["המספר שלך"]),
     ...(data.settings.mayaNumber ? [] : ["המספר של מאיה"]),
   ] : [];
   const canTransfer = !!data?.capabilities.serverTransfer;
@@ -71,6 +73,8 @@ export function TelephonyPage() {
               {!data.enabled && missing.length > 0 && <p className="w-full text-xs text-muted-foreground">אי אפשר להפעיל עדיין. חסר: {missing.join(", ")}.</p>}
             </section>
 
+            {data.health && <HealthCard health={data.health} enabled={data.enabled} />}
+
             {pending.map((c) => <DecisionCard key={c.id} call={c} busy={busy} canTransfer={canTransfer} onAct={(a) => void act(() => telDecide(c.id, c.decision!.id, a), a === "approve" ? "האישור נשלח. אם ההעברה לא תצליח, מאיה תיקח הודעה." : a === "decline" ? "השיחה נדחתה" : "מאיה תיקח הודעה")} />)}
 
             <nav role="tablist" aria-label="אזורי טלפוניה" className="flex gap-1 overflow-x-auto">
@@ -87,7 +91,7 @@ export function TelephonyPage() {
                   <li key={m.id} className="rounded-xl border border-border p-3">
                     <div className="flex items-start gap-2">
                       <div className="min-w-0 flex-1">
-                        <p className="font-medium">{m.name || "מתקשר"} <span className="text-xs text-muted-foreground" dir="ltr">{m.callback}</span>{m.urgency === "high" && <span className="ms-2 text-xs text-destructive">דחוף</span>}</p>
+                        <p className="font-medium">{m.name || "מתקשר"} <span className="text-xs text-muted-foreground" dir="ltr">{m.callback}</span>{m.urgency === "high" && <span className="ms-2 text-xs text-destructive">דחוף</span>}{m.source === "post_call" && <span className="ms-2 text-xs text-muted-foreground">{m.complete ? "שוחזרה מסיכום השיחה" : "לבדיקה: חסרים פרטים"}</span>}</p>
                         <p className="text-sm">{m.subject}</p>
                         {m.text && <p className="text-sm text-muted-foreground">{m.text}</p>}
                         <p className="text-xs text-muted-foreground">{fmtTime(m.at)}</p>
@@ -238,6 +242,9 @@ function Settings({ data, busy, onSave }: { data: TelOverview; busy: boolean; on
     <div className="space-y-3">
       <label className="block text-sm">המספר שלי (לשם מועברות שיחות שאישרת)<input dir="ltr" inputMode="tel" value={s.ownerNumber} onChange={(e) => setS({ ...s, ownerNumber: e.target.value })} className={field} /></label>
       <label className="block text-sm">המספר של מאיה (מספר הטלפוניה)<input dir="ltr" inputMode="tel" value={s.mayaNumber} onChange={(e) => setS({ ...s, mayaNumber: e.target.value })} className={field} /></label>
+      <label className="block text-sm">מזהה סוכנת הטלפון ב-ElevenLabs (agent_...)<input dir="ltr" value={s.phoneAgentId ?? ""} onChange={(e) => setS({ ...s, phoneAgentId: e.target.value.trim() })} className={field} /></label>
+      <label className="block text-sm">התראות על הודעות<select value={s.messageNotify ?? "urgent"} onChange={(e) => setS({ ...s, messageNotify: e.target.value as "urgent" | "all" })} className={field}><option value="urgent">רק דחופות (ואנשי קשר VIP)</option><option value="all">כל הודעה</option></select></label>
+      <p className="text-xs text-muted-foreground">החלפת מספר: משנים כאן את המספר של מאיה, ובספק משייכים את המספר החדש לאותו חיבור ולאותה סוכנת. אין צורך בשינוי קוד.</p>
       <label className="block text-sm">קווים שמפנים אל מאיה (למשל Partner), מופרדים בפסיק<input dir="ltr" value={s.forwardingNumbers.join(", ")} onChange={(e) => setS({ ...s, forwardingNumbers: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} className={field} /></label>
       <p className="text-xs text-muted-foreground">שיחה שהופנתה מאחד הקווים האלה, או מהמספר שלך, לא תועבר אליך בחזרה. כך נמנעת לולאה.</p>
       <Btn variant="primary" disabled={busy} onClick={() => onSave(s)}>שמור הגדרות</Btn>
@@ -251,5 +258,24 @@ function Settings({ data, busy, onSave }: { data: TelOverview; busy: boolean; on
       </dl>
       <p className="text-xs text-muted-foreground">המגבלות קבועות בשרת. מחירי הספקים הם הערכה עד לאימות רשמי.</p>
     </div>
+  );
+}
+
+const HEALTH_LABEL: Record<string, string> = {
+  auth_failures: "בקשות עם טוקן או חתימה שגויים", message_lost: "שיחה בלי הודעה", tool_unknown_call: "הכלי לא זיהה שיחה",
+  post_call_missing: "לא התקבל דוח סיום שיחה", calls_while_off: "שיחות הגיעו כשהשירות כבוי", config_broken: "השירות פעיל אבל ההגדרות חסרות",
+};
+const READY_LABEL: Record<string, string> = { toolToken: "טוקן כלים בשרת", webhookSecret: "סוד חתימה בשרת", mayaNumber: "מספר מאיה", phoneAgentId: "מזהה סוכנת" };
+function HealthCard({ health, enabled }: { health: TelHealth; enabled: boolean }) {
+  const notReady = Object.entries(health.readiness).filter(([, ok]) => !ok).map(([k]) => READY_LABEL[k] ?? k);
+  const when = (t?: number) => (t ? new Date(t).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" }) : "עוד לא");
+  if (!enabled && notReady.length === 0 && health.issues.length === 0) return null;
+  return (
+    <section aria-label="תקינות" className={cn("space-y-1 rounded-xl border p-3 text-sm", health.issues.length || (enabled && notReady.length) ? "border-destructive/40" : "border-border")}>
+      <p className="font-medium">תקינות</p>
+      {notReady.length > 0 && <p className="text-xs text-muted-foreground">לא מוכן: {notReady.join(", ")}.</p>}
+      {health.issues.map((i) => <p key={i.kind} className="text-xs text-destructive">{HEALTH_LABEL[i.kind] ?? i.kind} · {i.count} פעמים · אחרון: {when(i.last)}</p>)}
+      <p className="text-xs text-muted-foreground">פתיחת שיחה: {when(health.lastOk.init)} · הודעה: {when(health.lastOk.tool)} · דוח סיום: {when(health.lastOk.post)}</p>
+    </section>
   );
 }
