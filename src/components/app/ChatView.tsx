@@ -25,6 +25,7 @@ import { ThinkingMessage } from "./ThinkingMessage";
 import { useBrowserTakeover } from "./BrowserTakeover";
 import { liveAgentForModel } from "@/lib/liveBrowser";
 import { VoiceCallButton } from "./VoiceCallButton";
+import { VoiceAvatar } from "./VoiceAvatar";
 
 /** Shrinks big screenshots/photos before upload (max 1800px, JPEG) so they upload fast and fit model limits. */
 async function shrinkImage(file: File): Promise<File> {
@@ -1082,6 +1083,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
               ))}
             </div>
           )}
+          {voiceMode && <VoiceAvatar phase={thinking ? "thinking" : voiceSpeaking ? "speaking" : listening ? "listening" : "ready"} />}
           <div className="relative flex flex-col rounded-[22px] border border-input bg-background p-1.5">
             {slashList.length > 0 && (
               <ul role="listbox" aria-label="תבניות פרומפט" className="absolute bottom-full right-0 z-20 mb-2 max-h-64 w-72 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-lg">
