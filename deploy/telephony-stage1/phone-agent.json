@@ -1,5 +1,5 @@
 {
-  "_note": "B1 phone agent CREATED in ElevenLabs as agent_8001m92cek3sea5shenwnwmmemcn (2026-12-05): prompt, he, voice, end_call, limits, privacy set. NOT LIVE: no phone number, no webhooks, no take_message tool yet. Browser agent agent_2501m8shh0jeetftx3jgemhscsbw unchanged.",
+  "_note": "B1 phone agent CREATED in ElevenLabs as agent_8001m92cek3sea5shenwnwmmemcn (2026-12-05): prompt, he, voice, end_call, limits, privacy set. NOT LIVE: no phone number, no webhooks, no take_message tool yet. Browser agent agent_2501m8shh0jeetftx3jgemhscsbw unchanged. | 2026-12-05: take_message attached; flow step 3-6 rewritten (callback only if a different number is requested; call take_message right after the caller confirms; never twice; no retry on failure). Tests: test_3801m935tk6ff90sv2qcpab4ts9m, test_9601m935tkqkedes1mjf8ag5qrwr, test_3201m935tmbaee8a9fkwasz1mmxy, test_5301m935tmweesavvg7ter2ej2g5, test_9501m935tneye49sk65tjhp9t8d2 + 5 earlier.",
   "name": "Maya - phone (B1, inbound only)",
   "language": "he",
   "voice": "same voice as the browser Maya agent",
