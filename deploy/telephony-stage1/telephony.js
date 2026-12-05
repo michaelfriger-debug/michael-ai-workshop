@@ -93,9 +93,12 @@ function toolOk(d) {
 
 // ---------- health monitoring (no calls, no cost) ----------
 // Significant faults push ONE alert per kind per HEALTH.perKindMs and at most HEALTH.perDay alerts a day (no flood).
+// CRITICAL kinds (a caller's message is lost, or the service is on but cannot work) are never silenced by the daily cap
+// and repeat after HEALTH.criticalPerKindMs. Nothing disappears: suppressed occurrences are counted and the next alert
+// says how many happened since the previous one; the admin screen always shows every kind with its full count.
 // Unauthenticated failures (wrong token / bad signature) are counted in memory only, so a stranger hitting the public
 // webhook paths can never make the server write its state file; they alert only above a threshold.
-const HEALTH = Object.freeze({ perKindMs: 6 * 3600000, perDay: 4, authWindowMs: 600000, authThreshold: 5 });
+const HEALTH = Object.freeze({ perKindMs: 6 * 3600000, criticalPerKindMs: 3600000, perDay: 4, authWindowMs: 600000, authThreshold: 5, critical: Object.freeze(['message_lost', 'config_broken']) });
 const ALERT_TEXT = {
   auth_failures: ['⚠️ טלפוניה: ניסיונות גישה שנדחו', 'בקשות לטלפוניה עם טוקן או חתימה שגויים. בדוק את הסודות ב-ElevenLabs.'],
   message_lost: ['⚠️ טלפוניה: שיחה בלי הודעה', 'מתקשר דיבר עם מאיה אבל ההודעה לא נשמרה ולא שוחזרה. בדוק את השיחה.'],
@@ -122,12 +125,13 @@ function healthEvent(d, s, kind, extra = {}) {
   e.count += 1; e.last = d.now; Object.assign(e, extra);
   log(d, { ev: 'tel_health', kind });
   const day = dayOf(d.now); if (h.alertDay !== day) { h.alertDay = day; h.alertsToday = 0; }
-  const lastAlert = h.alerts[kind] || 0;
-  if (d.now - lastAlert >= HEALTH.perKindMs && h.alertsToday < HEALTH.perDay) {
-    h.alerts[kind] = d.now; h.alertsToday += 1;
-    const [title, body] = ALERT_TEXT[kind] || ['⚠️ טלפוניה', kind];
-    Promise.resolve().then(() => d.push({ title, body, url: '/telephony', tag: 'telhealth-' + kind, source: 'telephony' })).catch(() => {});
-  }
+  const lastAlert = h.alerts[kind] || 0, critical = HEALTH.critical.includes(kind);
+  const due = d.now - lastAlert >= (critical ? HEALTH.criticalPerKindMs : HEALTH.perKindMs) && (critical || h.alertsToday < HEALTH.perDay);
+  if (!due) { e.suppressed = (e.suppressed || 0) + 1; return true; }
+  h.alerts[kind] = d.now; if (!critical) h.alertsToday += 1;
+  const [title, body] = ALERT_TEXT[kind] || ['⚠️ טלפוניה', kind];
+  const more = e.suppressed ? ` (ועוד ${e.suppressed} מאז ההתראה הקודמת)` : ''; e.suppressed = 0;
+  Promise.resolve().then(() => d.push({ title, body: body + more, url: '/telephony', tag: 'telhealth-' + kind, source: 'telephony' })).catch(() => {});
   return true;
 }
 const blankHealth = () => ({ events: {}, alerts: {}, alertDay: '', alertsToday: 0, lastOk: {} });
@@ -367,6 +371,10 @@ function postCall(d, raw, headers) {
   if (!known && (!meta.phone_call || (phoneAgent && String(data.agent_id || '') !== phoneAgent))) { save(d, s); return out(200, { ok: true, ignored: 'not_a_phone_call' }); }
   const c = known || (id ? (s.calls[id] = { id, from: e164(phone.external_number), kind: 'unknown', startedAt: d.now, transfers: 0 }) : null);
   if (!c) { save(d, s); return out(200, { ok: true, ignored: true }); }
+  // A retried delivery is re-signed with a new timestamp, so the replay key differs: dedupe per call as well,
+  // otherwise the cost would be counted twice.
+  if (c.postCallAt) { save(d, s); return out(200, { ok: true, duplicate: true }); }
+  c.postCallAt = d.now;
   c.state = 'ended'; c.endedAt = d.now;
   c.durationSec = Number(meta.call_duration_secs) || c.durationSec || 0;
   const cost = Number(meta.cost_fiat ?? meta.cost_usd); c.costUsd = Number.isFinite(cost) && cost >= 0 ? cost : (c.costUsd || 0);

@@ -10,8 +10,10 @@
 #   Hermes Voice, AgentCore, push or any other route. (The module tests listen on 127.0.0.1 on a random port for about a second.)
 # Order: read-only checks -> patch and test on temporary copies -> verified backup -> typed confirmation -> install
 #        -> restart -> health + free API checks -> automatic rollback on any failure.
-# Upgrade: if the first version is installed (server.js blocks present, telephony.js = that version), ONLY telephony.js is replaced
-#   (server.js is not touched) and rollback.sh restores the previous telephony.js.
+# Upgrade: if an earlier version is installed (server.js blocks present, telephony.js = a version listed in TELPREV), ONLY
+#   telephony.js is replaced (server.js is not touched) and rollback.sh restores the previous telephony.js. The state file
+#   data/telephony.json is kept as it is (calls and messages are counted before and after; any difference rolls back).
+# v3 (2026-12-05): SIP switch needs Maya's number only, backup message from the post-call analysis, health monitoring + alerts.
 # Usage: bash install_telephony.txt            (full install, asks to type INSTALL before changing anything)
 #        bash install_telephony.txt --check    (read-only checks and tests only; changes nothing, no restart)
 set -euo pipefail
@@ -32,14 +34,17 @@ SETTLE="${MAI_SETTLE:-15}"
 TOKF="${MAI_API_WRITE_TOKEN_FILE:-$APP/api-write.token}"
 TELSEC="${MAI_TEL_SECRETS_DIR:-$APP/telephony}"
 VOICE3=f3c741755ac7912d75c05cd9f235ad102f27d0df4514d4033fdc18a18828850b   # installed voice v3 voice-session.js
-TELPREV="95b8f3409b90b2f44800b4bfc12f6717c55485615c8bd15d867eedf59fec510f 40cc2190b52af7dbf9ef4b947c68e7bc080566722198648943bdf4a37e3c0413"   # installed telephony.js versions that are upgraded in place
+TELPREV="95b8f3409b90b2f44800b4bfc12f6717c55485615c8bd15d867eedf59fec510f 40cc2190b52af7dbf9ef4b947c68e7bc080566722198648943bdf4a37e3c0413 9c6093b6e7b1a8c541c090661b984d43fa4e26639ed32bb89677ac8c510206e9"   # installed telephony.js versions that are upgraded in place
 
 # staged files (sha256)
 declare -A WANT=(
-  [telephony.js]=9c6093b6e7b1a8c541c090661b984d43fa4e26639ed32bb89677ac8c510206e9
+  [telephony.js]=86dde9358ebe316c3ff517196fd2e38abd3681d4278972031ac86303f747d7c1
   [telephony.test.js]=80e0fad786efb5cd317f76757ee31180b6bf23c8e801010014b728c59f1d1a92
   [telephonySip.test.js]=42b7b4eac501d15ac22eec65de37ee2e8f9728d6c6d5fd682d8838fdbdb946a5
-  [telephonyHttp.test.js]=a62081af7580490ae5ac8498f81408df25f1a5dfc6b456e03477f66c59578f77
+  [telephonyHttp.test.js]=e8a615e6e38969290873c154dbe11bdc813d6bb0d3f67cbab3d58ad6d7902569
+  [telephonyB1.test.js]=8788f71789d6464fb4226b536fc59e786fc38b43a4e7dd6a19794a4f2a255366
+  [telephonyHealth.test.js]=d64767244468b4c9e7a643a9b87a5af70f5598c2817f579e83e070964838f782
+  [telephonyResilience.test.js]=532076dde0875e631707e3224d9c0ce78140fba26c89ed306236bfa4022ef482
   [patch_server_tel.js]=a042d16a9bb7438f8c420308cdc96a478a51d7e58459dc5fee778d7111810978
   [server-block-constants.js.txt]=8b6ff7889a80d4b604f52fb4c237c4c46c54b2f18f8f325affc37af2f5ea06f7
   [server-block-routes.js.txt]=70d4183c144f8ae0d1add9be731f45750533ac5900f0f0ba119a978a94f31334
@@ -57,6 +62,8 @@ nrs() { "$SYSTEMCTL" show "$SVC" -p NRestarts --value 2>/dev/null || true; }
 up() { [ "$("$SYSTEMCTL" is-active "$SVC" 2>/dev/null || true)" = active ] && [ "$(hc)" = 200 ]; }
 wait_up() { local i; for i in $(seq 1 45); do up && return 0; sleep 2; done; return 1; }
 find_staged() { local f="$1" p; for p in "$SRC/$f" "$SRC/test/$f"; do [ -f "$p" ] && { printf '%s' "$p"; return 0; }; done; return 1; }
+# calls/messages in the telephony state file ("none" if there is no state yet); used to prove the upgrade keeps them
+tcount() { "$NODE" -e 'try{const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(Object.keys(s.calls||{}).length+"/"+(s.messages||[]).length)}catch{console.log("none")}' "$DATA/telephony.json"; }
 vstate() { local t; t="$(tr -d '[:space:]' < "$TOKF")"; code /api/voice/status "$1" -H "X-MCP-Token: $t" >/dev/null; grep -o '"enabled":[a-z]*' "$1" | head -n 1; }
 
 [ "$MODE" = install ] || [ "$MODE" = --check ] || die "unknown option $MODE (use --check or nothing)"
@@ -116,13 +123,13 @@ cp "${AT[patch_server_tel.js]}" "$TMP/patch_server_tel.js"   # run from the temp
 if [ "$UPG" = 1 ]; then cp "$APP/server.js" "$TMP/server.js"; else
 "$NODE" "$TMP/patch_server_tel.js" "$APP/server.js" "$TMP/server.js" "${AT[server-block-constants.js.txt]}" "${AT[server-block-routes.js.txt]}" || die "server.js could not be patched safely"; fi
 "$NODE" --check "$TMP/server.js" || die "patched copy fails node --check"
-cp "${AT[telephony.js]}" "$TMP/telephony.js"; cp "${AT[telephony.test.js]}" "${AT[telephonyHttp.test.js]}" "${AT[telephonySip.test.js]}" "$TMP/test/"
+cp "${AT[telephony.js]}" "$TMP/telephony.js"; cp "${AT[telephony.test.js]}" "${AT[telephonyHttp.test.js]}" "${AT[telephonySip.test.js]}" "${AT[telephonyB1.test.js]}" "${AT[telephonyHealth.test.js]}" "${AT[telephonyResilience.test.js]}" "$TMP/test/"
 "$NODE" --check "$TMP/telephony.js" || die "telephony.js fails node --check"
 DEL="$(diff "$APP/server.js" "$TMP/server.js" | grep -c '^<' || true)"; ADD="$(diff "$APP/server.js" "$TMP/server.js" | grep -c '^>' || true)"
 EXP=$(( $(wc -l < "${AT[server-block-constants.js.txt]}") + $(wc -l < "${AT[server-block-routes.js.txt]}") ))
 [ "$UPG" = 1 ] && EXP=0
 [ "$DEL" = 0 ] && [ "$ADD" = "$EXP" ] || die "the patch is not a pure insertion ($DEL lines removed/changed, $ADD added, expected 0 and $EXP)"
-if ! (cd "$TMP" && TMPDIR="$TMP" "$NODE" --test --test-timeout=60000 test/telephony.test.js test/telephonyHttp.test.js test/telephonySip.test.js > "$TMP/unit.log" 2>&1); then { grep -E '^(not ok|✖)|error:|expected|actual' "$TMP/unit.log" | head -30; } || true; die "module tests failed on this server"; fi
+if ! (cd "$TMP" && TMPDIR="$TMP" "$NODE" --test --test-timeout=60000 test/telephony.test.js test/telephonyHttp.test.js test/telephonySip.test.js test/telephonyB1.test.js test/telephonyHealth.test.js test/telephonyResilience.test.js > "$TMP/unit.log" 2>&1); then { grep -E '^(not ok|✖)|error:|expected|actual' "$TMP/unit.log" | head -30; } || true; die "module tests failed on this server"; fi
 PASS="$(sed -nE 's/^(# |ℹ )pass ([0-9]+).*/\2/p' "$TMP/unit.log" | tail -n 1)"; SKIP="$(sed -nE 's/^(# |ℹ )skipped ([0-9]+).*/\2/p' "$TMP/unit.log" | tail -n 1)"
 [ "${SKIP:-1}" = 0 ] || die "some tests were skipped ($SKIP): the wiring and HTTP tests must run on the real patched server.js here"
 ok "patched copy passes node --check, pure insertion of $ADD lines; $PASS tests passed here, 0 skipped (wiring + HTTP tests ran on the real patched server.js)"
@@ -134,10 +141,15 @@ fi
 
 say "== 4. backup"
 BK="$BK_ROOT/telephony-stage1-$(date -u +%Y%m%dT%H%M%SZ)"
-mkdir -p "$BK_ROOT"; chmod 700 "$BK_ROOT"; mkdir "$BK"
+mkdir -p "$BK_ROOT"; chmod 700 "$BK_ROOT"; mkdir -m 700 "$BK"
 cp -p "$APP/server.js" "$BK/server.js"
 SV_OLD="$(sha "$APP/server.js")"
 [ "$(sha "$BK/server.js")" = "$SV_OLD" ] || die "backup verification failed"
+# State snapshot (calls, messages, settings; may contain personal data: root-only, deleted with the backup folder).
+# rollback.sh does NOT restore it automatically: the previous version reads the newer state file as it is, and restoring an
+# old snapshot would drop messages received after the install. Manual restore only if ever needed.
+if [ -f "$DATA/telephony.json" ]; then cp -p "$DATA/telephony.json" "$BK/telephony.json.state"; chmod 600 "$BK/telephony.json.state"; cmp -s "$DATA/telephony.json" "$BK/telephony.json.state" || die "backup verification failed (state)"; fi
+CNT0="$(tcount)"
 if [ "$UPG" = 1 ]; then
   cp -p "$APP/telephony.js" "$BK/telephony.js"; [ "$(sha "$BK/telephony.js")" = "$TELOLD" ] || die "backup verification failed (telephony.js)"
   (cd "$BK" && sha256sum server.js telephony.js > SHA256SUMS)
@@ -219,6 +231,9 @@ C2C="$(code /api/tel/switch /dev/null -X POST -H "X-MCP-Token: $TOK" -H 'Content
 C3="$(code /api/tel/overview "$TMP/ov.json" -H "X-MCP-Token: $TOK" -H "Origin: $URL")"
 unset TOK
 [ "$C3" = 200 ] && grep -q '"enabled":false' "$TMP/ov.json" && grep -q '"serverTransfer":false' "$TMP/ov.json" || { FAILWHY="overview returned HTTP $C3, or telephony is not OFF, or transfer is not marked unavailable"; rollback; }
+grep -q '"health":{"readiness":{' "$TMP/ov.json" || { FAILWHY="overview has no health block (new version not active?)"; rollback; }
+CNT1="$(tcount)"; [ "$CNT0" = "$CNT1" ] || [ "$CNT0" = none ] || { FAILWHY="calls/messages changed during the upgrade ($CNT0 -> $CNT1)"; rollback; }
+! grep -qE '"(toolToken|webhookSecret)":"' "$TMP/ov.json" || { FAILWHY="overview exposes a secret value"; rollback; }
 C4="$(code /api/tel/el/init /dev/null -X POST -H 'Content-Type: application/json' --data '{"call_sid":"install-check"}')"
 [ "$C4" = 401 ] || { FAILWHY="conversation-init webhook without the tool token returned HTTP $C4 (expected 401)"; rollback; }
 C5="$(code /api/tel/el/post /dev/null -X POST -H 'Content-Type: application/json' --data '{}')"
@@ -231,5 +246,7 @@ N_TEAM="$(code /api/team)"; N_PUSH="$(code /api/push/key)"; N_VOICE="$(vstate "$
 ok "overview: no secret 401, cross-site 403, same-origin read 200, switch without Origin 403, with both 200 enabled=false serverTransfer=false; webhooks and switch refuse without credentials (401); team/push/voice unchanged (team=$N_TEAM push=$N_PUSH voice $N_VOICE)"
 trap - ERR INT TERM
 
-say "RESULT: INSTALLED. The telephony routes are live but telephony is OFF (no data/tel-on, no secrets folder). No number, no call, no transfer."
+say "        state kept: calls/messages $CNT0 -> $CNT1; health monitoring active (alerts only while telephony is ON or a webhook is hit)"
+if [ -e "$TELSEC" ]; then SECNOTE="secrets folder present, not read or changed"; else SECNOTE="no secrets folder"; fi
+say "RESULT: INSTALLED. The telephony routes are live but telephony is OFF (no data/tel-on, $SECNOTE). No number, no call, no transfer."
 say "        Turning anything on later is a separate approval. Rollback if ever needed: bash $BK/rollback.sh"
