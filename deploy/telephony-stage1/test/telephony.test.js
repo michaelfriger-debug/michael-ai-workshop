@@ -281,18 +281,18 @@ test('edge: provider unavailable (throws): transfer -> message, dial -> 502 and 
   assert.strictEqual(h.st.pushes.filter((p) => p.tag === 'tel-overrun-CA1').length, 1, 'alert once');
   assert.strictEqual(inbound(h, '+972506666666', 'CA2').body.dynamic_variables.caller_kind, 'service_busy', 'slot not freed');
 });
-test('edge: call longer than 10 minutes: the PROVIDER is asked to hang up and only its confirmation ends the call', async () => {
+test('edge: call longer than the limit (5 minutes): the PROVIDER is asked to hang up and only its confirmation ends the call', async () => {
   const e = env(); configure(e); inbound(e, STRANGER);
-  e.d.now += 599000; await T.sweep(e.d); assert.strictEqual(e.adapter.calls.length, 0, 'not before the limit');
+  e.d.now += T.LIMITS.maxCallSec * 1000 - 1000; await T.sweep(e.d); assert.strictEqual(e.adapter.calls.length, 0, 'not before the limit');
   e.d.now += 2000; await T.sweep(e.d);
   assert.deepStrictEqual(e.adapter.calls.map((c) => c[0]), ['hangup']); assert.strictEqual(e.st.v.calls.CA1.state, 'ended'); assert.strictEqual(e.st.v.calls.CA1.endReason, 'max_duration');
-  const f = env({ adapterOpts: { failHangup: true } }); configure(f); inbound(f, STRANGER); f.d.now += 601000; await T.sweep(f.d);
+  const f = env({ adapterOpts: { failHangup: true } }); configure(f); inbound(f, STRANGER); f.d.now += T.LIMITS.maxCallSec * 1000 + 1000; await T.sweep(f.d);
   assert.strictEqual(f.st.v.calls.CA1.state, 'overrun');
 });
 test('edge: provider without server hang-up relies on the agent limit; the slot frees only after limit + grace', async () => {
   const e = env({ adapter: T.sipAdapter() }); configure(e); inbound(e, STRANGER);
-  e.d.now += 601000; await T.sweep(e.d); assert.notStrictEqual(e.st.v.calls.CA1.state, 'ended');
-  e.d.now += 120000; await T.sweep(e.d); assert.strictEqual(e.st.v.calls.CA1.state, 'ended'); assert.strictEqual(e.st.v.calls.CA1.endReason, 'agent_limit');
+  e.d.now += T.LIMITS.maxCallSec * 1000 + 1000; await T.sweep(e.d); assert.notStrictEqual(e.st.v.calls.CA1.state, 'ended');
+  e.d.now += 90000; await T.sweep(e.d); assert.strictEqual(e.st.v.calls.CA1.state, 'ended'); assert.strictEqual(e.st.v.calls.CA1.endReason, 'agent_limit');
 });
 test('edge: forged and repeated webhooks: wrong secret, tampered body, old timestamp, future timestamp, replay, Twilio forged and replayed', () => {
   const e = env(); configure(e); inbound(e, STRANGER);

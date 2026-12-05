@@ -117,3 +117,19 @@ test('HTTP: telephony routes of the real server.js over HTTP (off by default, au
     assert.strictEqual((await req(port, 'POST', '/api/tel/delete', { headers: OWNER(port), body: J({ kind: 'all_history' }) })).status, 200);
   } finally { h.stop(); await new Promise((r) => h.server.close(r)); global.fetch = realFetch; fs.rmSync(h.dir, { recursive: true, force: true }); }
 });
+
+test('HTTP: an unreadable state file (corrupt JSON) is never replaced by an empty state; a missing file starts fresh', { skip: !have && 'server.js not present' }, async () => {
+  const h = harness(); await new Promise((r) => h.server.listen(0, '127.0.0.1', r)); const port = h.server.address().port;
+  try {
+    const f = path.join(h.data, 'telephony.json'), bad = '{"calls":{"keep":{"id":"keep"}},"messages":[{"id":"m"}] TRUNCATED';
+    fs.writeFileSync(f, bad);
+    assert.strictEqual((await req(port, 'GET', '/api/tel/overview', { headers: OWNER(port) })).status, 502);
+    assert.strictEqual((await req(port, 'POST', '/api/tel/el/init', { headers: TOOLH, body: JSON.stringify({ call_sid: 'X1', caller_id: '0504444444' }) })).status, 502);
+    assert.strictEqual((await req(port, 'POST', '/api/tel/config', { headers: OWNER(port), body: JSON.stringify({ settings: { mayaNumber: '03-3333333' } }) })).status, 502);
+    assert.strictEqual(fs.readFileSync(f, 'utf8'), bad, 'the unreadable file is left exactly as it was');
+    assert.ok(h.env.pushes.some((p) => p.tag === 'telhealth-state'), 'owner alerted');
+    fs.unlinkSync(f);
+    const ov = await req(port, 'GET', '/api/tel/overview', { headers: OWNER(port) });
+    assert.strictEqual(ov.status, 200); assert.deepStrictEqual(ov.body.calls, []);
+  } finally { h.stop(); h.server.close(); }
+});

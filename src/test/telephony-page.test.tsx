@@ -14,7 +14,7 @@ import { toast } from "sonner";
 
 const base = () => ({
   enabled: true, provider: "mock", capabilities: { serverTransfer: true, outbound: true },
-  limits: { maxConcurrent: 1, callsPerDay: 20, maxCallSec: 600, monthlyBudgetUsd: 20, dialsPerDay: 5, retentionDays: 30 },
+  limits: { maxConcurrent: 1, callsPerDay: 20, maxCallSec: 300, monthlyBudgetUsd: 20, dialsPerDay: 5, retentionDays: 30 },
   usage: { day: "", month: "", callsToday: 1, dialsToday: 0, costMonthUsd: 0.1 },
   settings: { ownerNumber: "+972501111111", mayaNumber: "+97233333333", forwardingNumbers: [] as string[] },
   contacts: [{ number: "+972502222222", name: "אמא", kind: "vip" as const }],

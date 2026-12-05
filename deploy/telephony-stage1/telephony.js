@@ -15,7 +15,7 @@ const crypto = require('crypto');
 const LIMITS = Object.freeze({
   maxConcurrent: 1,
   callsPerDay: 20,
-  maxCallSec: 600,
+  maxCallSec: 300,          // = the phone agent's max_duration_seconds (ElevenLabs ends the call there)
   monthlyBudgetUsd: 20,
   dialsPerDay: 5,
   decisionTtlMs: 120000,     // an owner decision request is valid this long
@@ -45,8 +45,18 @@ const log = (d, ev) => { try { d.log && d.log(ev); } catch { /* never breaks a c
 const redact = (n) => (n ? String(n).slice(0, -4).replace(/\d/g, '•') + String(n).slice(-4) : '');
 
 function blank() { return { calls: {}, alias: {}, messages: [], contacts: [], settings: { ownerNumber: '', mayaNumber: '', forwardingNumbers: [], phoneAgentId: '', messageNotify: 'urgent' }, dials: {}, seen: {}, usage: { day: '', month: '', callsToday: 0, dialsToday: 0, costMonthUsd: 0 }, transfers: [], health: blankHealth() }; }
+// A state file that exists but cannot be read must NEVER be treated as empty: the next save would erase every call and
+// message. The server's readState returns null only when the file does not exist and throws on any other error; the
+// error is passed on (the request fails, nothing is written) and the owner gets one alert per hour.
+let stateAlertAt = 0;
 function load(d) {
-  let s = null; try { s = d.readState(); } catch { s = null; }
+  let s = null;
+  try { s = d.readState(); } catch (e) {
+    log(d, { ev: 'tel_state_unreadable', code: (e && e.code) || (e instanceof SyntaxError ? 'bad_json' : 'error') }); // never the word SyntaxError: the installer reads it as a code error
+    if (d.now - stateAlertAt >= 3600000) { stateAlertAt = d.now; Promise.resolve().then(() => d.push({ title: '⚠️ טלפוניה: קובץ הנתונים לא נקרא', body: 'הטלפוניה עצרה כדי לא למחוק נתונים. בדוק את data/telephony.json בשרת.', url: '/telephony', tag: 'telhealth-state', source: 'telephony' })).catch(() => {}); }
+    throw e;
+  }
+  if (s !== null && (typeof s !== 'object' || Array.isArray(s))) { const e = new Error('state_not_object'); log(d, { ev: 'tel_state_unreadable', code: 'not_object' }); throw e; }
   const b = blank(); s = s && typeof s === 'object' ? { ...b, ...s, settings: { ...b.settings, ...(s.settings || {}) }, usage: { ...b.usage, ...(s.usage || {}) }, health: { ...blankHealth(), ...(s.health || {}) } } : b;
   const day = dayOf(d.now), month = day.slice(0, 7);
   if (s.usage.day !== day) { s.usage.day = day; s.usage.callsToday = 0; s.usage.dialsToday = 0; }
@@ -117,7 +127,7 @@ function noteAuthFail(d) {
     authRecordedAt = now; const s = load(d); healthEvent(d, s, 'auth_failures', { count: authFails.length }); save(d, s);
   }
 }
-const _resetHealthMemory = () => { authFails.length = 0; authRecordedAt = 0; }; // tests only
+const _resetHealthMemory = () => { authFails.length = 0; authRecordedAt = 0; stateAlertAt = 0; }; // tests only
 // Records an event; returns true when state changed. Pushes only if the throttle allows.
 function healthEvent(d, s, kind, extra = {}) {
   if (!s.health) s.health = blankHealth();
@@ -404,7 +414,7 @@ function twilioStatus(d, url, params, headers) {
 //  confirms; a failed hang-up keeps the call active (so the slot is not freed while it may still be running), retries every sweep,
 //  and alerts the owner once. Providers without a server-side hang-up rely on the agent limit; the slot is freed only after that
 //  limit plus a grace period has certainly passed.
-const HANGUP_GRACE_MS = 120000;
+const HANGUP_GRACE_MS = 90000; // slot freed at most 6.5 min after a start whose post-call never came; a later report is still processed
 async function sweep(d) {
   const s = load(d);
   const cap = d.adapter && d.adapter.capabilities ? d.adapter.capabilities() : {};

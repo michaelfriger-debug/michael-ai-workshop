@@ -6,7 +6,7 @@ export const mockTelOverview: TelOverview = {
   enabled: false,
   provider: "mock",
   capabilities: { serverTransfer: false, outbound: true },
-  limits: { maxConcurrent: 1, callsPerDay: 20, maxCallSec: 600, monthlyBudgetUsd: 20, dialsPerDay: 5, retentionDays: 30 },
+  limits: { maxConcurrent: 1, callsPerDay: 20, maxCallSec: 300, monthlyBudgetUsd: 20, dialsPerDay: 5, retentionDays: 30 },
   usage: { day: "", month: "", callsToday: 2, dialsToday: 0, costMonthUsd: 0.31 },
   settings: { ownerNumber: "+972500000001", mayaNumber: "+97230000002", forwardingNumbers: [], phoneAgentId: "", messageNotify: "urgent" },
   health: { readiness: { toolToken: true, webhookSecret: true, mayaNumber: true, phoneAgentId: true }, lastOk: { init: now - 3_600_000, tool: now - 3_590_000, post: now - 3_500_000 }, issues: [], alertsToday: 0 },

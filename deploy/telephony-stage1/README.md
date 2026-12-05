@@ -9,7 +9,7 @@ Dev workspace result (2026-12-05): full regression 231/231 incl. backup messages
 An installer (backup, rollback, health and free checks, service stays OFF) is written only after approval of the install step.
 
 ## v3 upgrade package (2026-12-05) — test record
-Package: `install_telephony.txt` (upgrade path: replaces only telephony.js; server.js untouched). telephony.js sha256 `86dde935…`.
+Package: `install_telephony.txt` v3.1 (upgrade path: replaces telephony.js + ONE server.js line, readState). telephony.js sha256 `39bc5baa…`.
 Production today: telephony.js `9c6093b6…` (listed in TELPREV, so it upgrades in place).
 
 Dev workspace, real server.js: full regression **241/241** (telephony, B1, health, resilience, HTTP wiring, voice, AgentCore, video, auth).
@@ -29,3 +29,9 @@ Fake environment (copy of the production layout, fake systemctl, stand-in server
 | secrets | not in the overview, the server log or the install log |
 | backup | folder 700, state snapshot 600, rollback script 700 |
 Not testable here: the real production server.js restart (covered by the real-server regression above), ElevenLabs/Telnyx behaviour (no calls).
+
+### v3.1 additions (2026-12-05)
+- Unreadable state file is never treated as empty (server.js readState: ENOENT = fresh, anything else = error; telephony.js refuses to write, alerts hourly). Before the fix the real-server HTTP test proved the bug (200 instead of 502).
+- Line release: maxCallSec 300 (= agent max) + 90 s grace = 6.5 min worst case; late report still processed.
+- Backup also holds `telephony.json.state` + `restore_state.sh` (typed RESTORE).
+- Dev regression with the fixed real server.js: **246/246**. Fake env: --check, crash-loop rollback (server.js restored), SIGTERM rollback, SIGHUP completes, rerun = already installed, corrupt state = 502 and file untouched after a sweeper minute, restore_state.sh, rollback.sh, reinstall 8/8 kept, unexpected readState code = STOP.

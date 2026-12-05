@@ -13,7 +13,10 @@
 # Upgrade: if an earlier version is installed (server.js blocks present, telephony.js = a version listed in TELPREV), ONLY
 #   telephony.js is replaced (server.js is not touched) and rollback.sh restores the previous telephony.js. The state file
 #   data/telephony.json is kept as it is (calls and messages are counted before and after; any difference rolls back).
-# v3 (2026-12-05): SIP switch needs Maya's number only, backup message from the post-call analysis, health monitoring + alerts.
+# v3 (2026-12-05): SIP switch needs Maya's number only, backup message from the post-call analysis, health monitoring + alerts,
+#   line released 6.5 min after a call without a report. server.js: ONE line changes (readState: an unreadable state file is an
+#   error, never "empty"; see server-readstate-fix.json), verified as an exact one-line replacement; rollback.sh restores it.
+#   The backup also holds the state file and restore_state.sh (manual, typed confirmation) to put it back.
 # Usage: bash install_telephony.txt            (full install, asks to type INSTALL before changing anything)
 #        bash install_telephony.txt --check    (read-only checks and tests only; changes nothing, no restart)
 set -euo pipefail
@@ -38,15 +41,17 @@ TELPREV="95b8f3409b90b2f44800b4bfc12f6717c55485615c8bd15d867eedf59fec510f 40cc21
 
 # staged files (sha256)
 declare -A WANT=(
-  [telephony.js]=86dde9358ebe316c3ff517196fd2e38abd3681d4278972031ac86303f747d7c1
-  [telephony.test.js]=80e0fad786efb5cd317f76757ee31180b6bf23c8e801010014b728c59f1d1a92
-  [telephonySip.test.js]=42b7b4eac501d15ac22eec65de37ee2e8f9728d6c6d5fd682d8838fdbdb946a5
-  [telephonyHttp.test.js]=e8a615e6e38969290873c154dbe11bdc813d6bb0d3f67cbab3d58ad6d7902569
+  [telephony.js]=39bc5baa84827f3b2715421985d8dbc2b043eb114a32a93838f440502476d741
+  [telephony.test.js]=26e24463c66f7b51fced508e845fc7f8e27c6fc2542b8cfa3e3acbed9528d895
+  [telephonySip.test.js]=2413e6dce9ecda0226996d86a79f79f609fbe32878a79fc0c606c729f3c60276
+  [telephonyHttp.test.js]=2c2a9dbdd4fdab89a0f2f180a44f3ff74be99b8bc1f9846ab4c6690f133c28cb
   [telephonyB1.test.js]=8788f71789d6464fb4226b536fc59e786fc38b43a4e7dd6a19794a4f2a255366
   [telephonyHealth.test.js]=d64767244468b4c9e7a643a9b87a5af70f5598c2817f579e83e070964838f782
+  [telephonyState.test.js]=9d7f3d2f115d1915e157d0b67ff920cce4b991a6de58792551c02a19af2f29ef
   [telephonyResilience.test.js]=532076dde0875e631707e3224d9c0ce78140fba26c89ed306236bfa4022ef482
+  [server-readstate-fix.json]=dfe6237357d67ba8dae7fdb0bb3c51995bd36d2f1495b3e70bb1a7cf154d5a70
   [patch_server_tel.js]=a042d16a9bb7438f8c420308cdc96a478a51d7e58459dc5fee778d7111810978
-  [server-block-constants.js.txt]=8b6ff7889a80d4b604f52fb4c237c4c46c54b2f18f8f325affc37af2f5ea06f7
+  [server-block-constants.js.txt]=6bdeaf1c1259785691c66b294b92fcd7cd31e885c08ec2135671551d1c81bc15
   [server-block-routes.js.txt]=70d4183c144f8ae0d1add9be731f45750533ac5900f0f0ba119a978a94f31334
 )
 
@@ -86,13 +91,14 @@ say "== 2. current state (read-only)"
 [ -f "$APP/server.js" ] && [ ! -L "$APP/server.js" ] || die "$APP/server.js not found or is a symlink"
 for f in "$APP/server.js.tel-new" "$APP/telephony.js.tel-new"; do [ ! -e "$f" ] || die "leftover file $f from an earlier attempt; remove it or run the rollback of that attempt"; done
 HT=0; grep -q 'telephony v1' "$APP/server.js" && HT=1
-if [ "$HT" = 1 ] && [ -f "$APP/telephony.js" ] && [ "$(sha "$APP/telephony.js")" = "${WANT[telephony.js]}" ]; then
+RS_MARK="telephony v1.1: unreadable state"
+if [ "$HT" = 1 ] && [ -f "$APP/telephony.js" ] && [ "$(sha "$APP/telephony.js")" = "${WANT[telephony.js]}" ] && grep -qF "$RS_MARK" "$APP/server.js"; then
   say "ALREADY INSTALLED: telephony stage 1 is in place. Nothing was changed, no restart."
   exit 0
 fi
 UPG=0
-if [ "$HT" = 1 ] && [ -f "$APP/telephony.js" ] && [ ! -L "$APP/telephony.js" ] && TELOLD="$(sha "$APP/telephony.js")" && [[ " $TELPREV " == *" $TELOLD "* ]] && [ "$(grep -c 'telephony v1 route$' "$APP/server.js")" = 1 ] && [ "$(grep -c '// telephony v1$' "$APP/server.js")" = 1 ]; then
-  UPG=1; ok "earlier telephony.js (${TELOLD:0:12}) found: UPGRADE, only telephony.js is replaced, server.js stays exactly as it is"
+if [ "$HT" = 1 ] && [ -f "$APP/telephony.js" ] && [ ! -L "$APP/telephony.js" ] && TELOLD="$(sha "$APP/telephony.js")" && [[ " $TELPREV ${WANT[telephony.js]} " == *" $TELOLD "* ]] && [ "$(grep -c 'telephony v1 route$' "$APP/server.js")" = 1 ] && [ "$(grep -c '// telephony v1$' "$APP/server.js")" = 1 ]; then
+  UPG=1; ok "earlier telephony.js (${TELOLD:0:12}) found: UPGRADE, telephony.js is replaced; server.js gets at most the one-line readState fix"
 else
   [ "$HT" = 0 ] || die "server.js already contains telephony code from a different version; run that version's rollback first"
   [ ! -e "$APP/telephony.js" ] || die "$APP/telephony.js exists but server.js has no telephony blocks (partial earlier attempt?); remove it or run that rollback first"
@@ -120,19 +126,26 @@ ok "$SVC active and healthy, no active team runs (before: /api/team=$OLD_TEAM /a
 say "== 3. patch a copy of server.js and test on this server (fake provider, no network, no call)"
 mkdir "$TMP/test"
 cp "${AT[patch_server_tel.js]}" "$TMP/patch_server_tel.js"   # run from the temp folder: a package.json with "type":"module" next to the staged files must not matter
-if [ "$UPG" = 1 ]; then cp "$APP/server.js" "$TMP/server.js"; else
+SVCHG=0
+if [ "$UPG" = 1 ]; then cp "$APP/server.js" "$TMP/server.js"
+  # exact one-line replacement (fails unless the old line occurs exactly once); already fixed = no server.js change
+  if grep -qF "$RS_MARK" "$TMP/server.js"; then ok "server.js already has the readState fix"
+  else "$NODE" -e 'const fs=require("fs"),f=JSON.parse(fs.readFileSync(process.argv[1],"utf8")),p=process.argv[2],s=fs.readFileSync(p,"utf8");if(s.split(f.old).length!==2)process.exit(3);fs.writeFileSync(p,s.replace(f.old,()=>f.new))' "${AT[server-readstate-fix.json]}" "$TMP/server.js" || die "server.js readState line not found exactly once (unexpected server.js); nothing changed"
+    SVCHG=1; fi
+else
 "$NODE" "$TMP/patch_server_tel.js" "$APP/server.js" "$TMP/server.js" "${AT[server-block-constants.js.txt]}" "${AT[server-block-routes.js.txt]}" || die "server.js could not be patched safely"; fi
 "$NODE" --check "$TMP/server.js" || die "patched copy fails node --check"
-cp "${AT[telephony.js]}" "$TMP/telephony.js"; cp "${AT[telephony.test.js]}" "${AT[telephonyHttp.test.js]}" "${AT[telephonySip.test.js]}" "${AT[telephonyB1.test.js]}" "${AT[telephonyHealth.test.js]}" "${AT[telephonyResilience.test.js]}" "$TMP/test/"
+cp "${AT[telephony.js]}" "$TMP/telephony.js"; cp "${AT[telephony.test.js]}" "${AT[telephonyHttp.test.js]}" "${AT[telephonySip.test.js]}" "${AT[telephonyB1.test.js]}" "${AT[telephonyHealth.test.js]}" "${AT[telephonyResilience.test.js]}" "${AT[telephonyState.test.js]}" "$TMP/test/"
 "$NODE" --check "$TMP/telephony.js" || die "telephony.js fails node --check"
 DEL="$(diff "$APP/server.js" "$TMP/server.js" | grep -c '^<' || true)"; ADD="$(diff "$APP/server.js" "$TMP/server.js" | grep -c '^>' || true)"
 EXP=$(( $(wc -l < "${AT[server-block-constants.js.txt]}") + $(wc -l < "${AT[server-block-routes.js.txt]}") ))
-[ "$UPG" = 1 ] && EXP=0
-[ "$DEL" = 0 ] && [ "$ADD" = "$EXP" ] || die "the patch is not a pure insertion ($DEL lines removed/changed, $ADD added, expected 0 and $EXP)"
-if ! (cd "$TMP" && TMPDIR="$TMP" "$NODE" --test --test-timeout=60000 test/telephony.test.js test/telephonyHttp.test.js test/telephonySip.test.js test/telephonyB1.test.js test/telephonyHealth.test.js test/telephonyResilience.test.js > "$TMP/unit.log" 2>&1); then { grep -E '^(not ok|✖)|error:|expected|actual' "$TMP/unit.log" | head -30; } || true; die "module tests failed on this server"; fi
+if [ "$UPG" = 1 ]; then EXP="$SVCHG"; EXPDEL="$SVCHG"; else EXPDEL=0; fi
+[ "$DEL" = "$EXPDEL" ] && [ "$ADD" = "$EXP" ] || die "unexpected server.js change ($DEL lines removed/changed, $ADD added, expected $EXPDEL and $EXP)"
+if [ "$SVCHG" = 1 ]; then SVDIFF="$(diff "$APP/server.js" "$TMP/server.js" || true)"; grep '^>' <<< "$SVDIFF" | grep -F "$RS_MARK" > /dev/null || die "the changed server.js line is not the readState fix"; ok "server.js: exactly one line changes (readState fix)"; fi
+if ! (cd "$TMP" && TMPDIR="$TMP" "$NODE" --test --test-timeout=60000 test/telephony.test.js test/telephonyHttp.test.js test/telephonySip.test.js test/telephonyB1.test.js test/telephonyHealth.test.js test/telephonyResilience.test.js test/telephonyState.test.js > "$TMP/unit.log" 2>&1); then { grep -E '^(not ok|✖)|error:|expected|actual' "$TMP/unit.log" | head -30; } || true; die "module tests failed on this server"; fi
 PASS="$(sed -nE 's/^(# |ℹ )pass ([0-9]+).*/\2/p' "$TMP/unit.log" | tail -n 1)"; SKIP="$(sed -nE 's/^(# |ℹ )skipped ([0-9]+).*/\2/p' "$TMP/unit.log" | tail -n 1)"
 [ "${SKIP:-1}" = 0 ] || die "some tests were skipped ($SKIP): the wiring and HTTP tests must run on the real patched server.js here"
-ok "patched copy passes node --check, pure insertion of $ADD lines; $PASS tests passed here, 0 skipped (wiring + HTTP tests ran on the real patched server.js)"
+ok "patched copy passes node --check, server.js lines added/changed: $ADD; $PASS tests passed here, 0 skipped (wiring + HTTP tests ran on the real patched server.js)"
 
 if [ "$MODE" = --check ]; then
   say "RESULT: CHECK PASSED. All checks and tests passed. Nothing was changed and $SVC was not restarted."
@@ -175,7 +188,24 @@ for i in \$(seq 1 45); do [ "\$(curl --noproxy '*' -s -m 5 -o /dev/null -w '%{ht
 echo "ROLLED BACK FILES, BUT $SVC IS NOT HEALTHY: journalctl -u $SVC -n 50"; exit 1
 RB
 chmod 700 "$BK/rollback.sh"
-ok "backup verified in $BK (rollback script: $BK/rollback.sh)"
+if [ -f "$BK/telephony.json.state" ]; then
+cat > "$BK/restore_state.sh" <<RS
+#!/usr/bin/env bash
+# Puts the telephony state file (calls, messages, contacts, settings) back to the copy taken before this install.
+# Manual only. Anything received after the install is lost; the current file is kept next to it first.
+set -euo pipefail
+cd "\$(dirname "\${BASH_SOURCE[0]}")"
+[ -f telephony.json.state ] || { echo "STOP no state copy in this backup"; exit 1; }
+"$NODE" -e 'JSON.parse(require("fs").readFileSync("telephony.json.state","utf8"))' || { echo "STOP the copy is not valid JSON"; exit 1; }
+if [ "\${1:-}" != --yes ]; then read -r -p 'Type RESTORE to replace data/telephony.json with the backup copy: ' A < $TTY; [ "\$A" = RESTORE ] || { echo "STOP not confirmed, nothing changed"; exit 1; }; fi
+KEEP="$DATA/telephony.json.before-restore-\$(date -u +%Y%m%dT%H%M%SZ)"
+[ ! -f "$DATA/telephony.json" ] || cp -p "$DATA/telephony.json" "\$KEEP"
+cp -p telephony.json.state "$DATA/telephony.json.rs" && chmod 600 "$DATA/telephony.json.rs" && mv -f "$DATA/telephony.json.rs" "$DATA/telephony.json"
+cmp -s telephony.json.state "$DATA/telephony.json" || { echo "STOP restored file does not match"; exit 1; }
+echo "RESTORED: data/telephony.json = backup copy (previous file kept as \$KEEP). No restart needed."
+RS
+chmod 700 "$BK/restore_state.sh"; fi
+ok "backup verified in $BK (rollback.sh restores the code; restore_state.sh, if present, restores the data file)"
 
 say "== 5. confirmation"
 say "   The install restarts $SVC once (about 10-20 s). No team run is active now. Telephony stays OFF. Nothing has been changed yet."
@@ -200,9 +230,9 @@ say "   (progress is also written to $LOGF)"
 
 say "== 6. install"
 OWNER="$(stat -c %u "$APP/server.js")"; GROUP="$(stat -c %g "$APP/server.js")"
-[ "$UPG" = 1 ] || { cp -p "$APP/server.js" "$APP/server.js.tel-new"; cat "$TMP/server.js" > "$APP/server.js.tel-new"; }
+{ [ "$UPG" = 0 ] || [ "$SVCHG" = 1 ]; } && { cp -p "$APP/server.js" "$APP/server.js.tel-new"; cat "$TMP/server.js" > "$APP/server.js.tel-new"; }
 install -o "$OWNER" -g "$GROUP" -m "$(stat -c %a "$APP/voice-session.js")" "${AT[telephony.js]}" "$APP/telephony.js.tel-new"
-mv -f "$APP/telephony.js.tel-new" "$APP/telephony.js"; [ "$UPG" = 1 ] || mv -f "$APP/server.js.tel-new" "$APP/server.js"
+mv -f "$APP/telephony.js.tel-new" "$APP/telephony.js"; if [ "$UPG" = 0 ] || [ "$SVCHG" = 1 ]; then mv -f "$APP/server.js.tel-new" "$APP/server.js"; fi
 [ "$(sha "$APP/telephony.js")" = "${WANT[telephony.js]}" ] && cmp -s "$APP/server.js" "$TMP/server.js" || { FAILWHY="installed files do not match"; rollback; }
 ok "files installed and verified"
 

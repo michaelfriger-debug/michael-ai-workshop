@@ -108,8 +108,8 @@ test('SIP loop guard: a call arriving FROM Maya\'s own number (e.g. bounced back
 });
 test('SIP length limit: no server hang-up exists, so the agent max duration is relied on and the slot frees only after limit + grace', async () => {
   const e = env(); configure(e); sipInit(e, STRANGER);
-  e.d.now += 601000; await T.sweep(e.d); assert.notStrictEqual(e.st.v.calls['sip-1'].state, 'ended');
-  e.d.now += 120000; await T.sweep(e.d); assert.strictEqual(e.st.v.calls['sip-1'].endReason, 'agent_limit');
+  e.d.now += T.LIMITS.maxCallSec * 1000 + 1000; await T.sweep(e.d); assert.notStrictEqual(e.st.v.calls['sip-1'].state, 'ended');
+  e.d.now += 90000; await T.sweep(e.d); assert.strictEqual(e.st.v.calls['sip-1'].endReason, 'agent_limit');
 });
 test('SIP: transfer stays blocked no matter what the owner clicks; dialing out is not offered (no outbound configured)', () => {
   const cap = T.sipAdapter().capabilities();
