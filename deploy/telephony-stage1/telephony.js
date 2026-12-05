@@ -50,47 +50,61 @@ const redact = (n) => (n ? String(n).slice(0, -4).replace(/\d/g, '•') + String
 // previous few turns - Isracard/partial card numbers, CVV, expiry, Israeli ID, bank account/branch, IBAN (always),
 // passwords / one-time codes / PINs. Numbers spoken as Hebrew words are covered too. Israeli phone numbers are never masked.
 const MASK_V = 1;
+// Hebrew has no \b: a keyword must not be glued to other Hebrew letters (so "מתזמן" is not "ת"ז", "חשבונית" is not "חשבון").
+const HEB = 'א-ת';
+const hw = (w) => '(?<![' + HEB + '])(?:ו|ה|ב|ל|מ|ש|וה|וב|ול|ומ|שה|שב|של)?(?:' + w + ')(?![' + HEB + '])';
 const MASK_CTX = {
-  card: /(כרטיס|אשראי|ויזה|visa|מאסטר|master|ישראכרט|isracard|אמריקן|amex|דיינרס|diners|\bcard\b)/i,
-  cvv: /(cvv|cvc|קוד\s*ה?אבטחה|(?:שלוש|3)\s*ה?ספרות|בגב\s*ה?כרטיס|תוקף|תפוגה|expir)/i,
-  id: /(ת["״'.]?ז|תעודת\s*ה?זהות|מספר\s*ה?זהות|\bid\b|דרכון|passport)/i,
-  bank: /(חשבון\s*ה?בנק|מספר\s*ה?חשבון|חשבון|סניף|\biban\b)/i,
-  secret: /(סיסמ[הא]|password|passcode|קוד\s*ה?אימות|קוד\s*חד[\s-]*פעמי|\botp\b|\bpin\b|קוד\s*סודי|קוד\s*כניסה)/i,
+  card: new RegExp(hw('כרטיס|כרטיסי|אשראי|ויזה|מאסטרקארד|מאסטר|ישראכרט|אמריקן|אמקס|דיינרס') + '|\\b(?:visa|mastercard|isracard|amex|diners|credit|card)\\b', 'i'),
+  cvv: new RegExp(hw('קוד\\s*ה?אבטחה|(?:שלוש|3)\\s*ה?ספרות|בגב\\s*ה?כרטיס') + '|\\b(?:cvv|cvc)\\b', 'i'),
+  exp: new RegExp(hw('תוקף|תפוגה') + '|\\bexpir', 'i'),
+  id: new RegExp(hw('ת["״\'.]?ז|תעודת\\s*ה?זהות|מספר\\s*ה?זהות|דרכון') + '|\\b(?:id|passport)\\b', 'i'),
+  bank: new RegExp(hw('חשבון\\s*ה?בנק|מספר\\s*ה?חשבון|חשבון|בנק|סניף') + '|\\biban\\b', 'i'),
+  secret: new RegExp(hw('סיסמה|סיסמא|קוד\\s*ה?אימות|קוד\\s*חד[\\s-]*פעמי|קוד\\s*סודי|קוד\\s*כניסה') + '|\\b(?:password|passcode|otp|pin)\\b', 'i'),
 };
+// Words that make a number an ordinary reference: order/invoice/tracking numbers are never masked unless they are a full card.
+const ORDER_CTX = new RegExp(hw('הזמנה|הזמנות|אסמכתא|אסמכתה|מעקב|משלוח|חשבונית|קבלה|תעודת\\s*משלוח|פנייה|תיק|כרטיס\\s*עבודה|לקוח') + '|\\b(?:order|ref|tracking|invoice|ticket)\\b', 'i');
+const CURRENCY_AFTER = /^\s*(?:₪|ש["״]?ח|שקל|שקלים|nis|ils|\$|דולר|יורו|אגורות)/i;
 const HE_DIGIT = '(?:ו?(?:אפס|אחת|אחד|שתיים|שתים|שניים|שלוש|שלש|ארבע|חמש|שש|שבע|שמונה|תשע))';
-const HE_RUN = new RegExp(HE_DIGIT + '(?:[\\s,.-]+' + HE_DIGIT + ')+', 'g');
+const HE_ONE = '(?<![' + HEB + '])' + HE_DIGIT + '(?![' + HEB + '])';
+const HE_RUN = new RegExp(HE_ONE + '(?:[\\s,.-]+' + HE_ONE + ')+', 'g');
 const NUM_RUN = /\+?\d(?:[\s\-./]?\d)*/g;
 function luhn(dg) { let sum = 0; for (let i = 0; i < dg.length; i++) { let x = +dg[dg.length - 1 - i]; if (i % 2) { x *= 2; if (x > 9) x -= 9; } sum += x; } return sum % 10 === 0; }
 const cardIssuer = (dg) => /^(4|5[1-5]|2[2-7]|3[47]|3[068]|35|6011|65|62)/.test(dg);
 const phoneLike = (dg, raw) => /^(?:972|0)(?:5\d|7\d|[2-489])\d{7}$/.test(dg) || (/^\+/.test(raw) && dg.length <= 15 && !luhn(dg));
-function ctxOf(before) { const w = before.slice(-60); const k = {}; for (const [n, re] of Object.entries(MASK_CTX)) k[n] = re.test(w); return k; }
-function shouldMask(dg, raw, k, armed) {
+function ctxOf(before) {
+  const w = before.slice(-60), near = before.slice(-25), k = {};
+  for (const [n, re] of Object.entries(MASK_CTX)) k[n] = re.test(w);
+  k.branch = /סניף/.test(near); k.order = ORDER_CTX.test(near);
+  return k;
+}
+function shouldMask(dg, raw, k, armed, after) {
   if (dg.length >= 13 && dg.length <= 19 && luhn(dg) && (cardIssuer(dg) || k.card) && !/^\+/.test(raw)) return 'כרטיס';
-  if (phoneLike(dg, raw)) return '';
+  if (phoneLike(dg, raw) || k.order || CURRENCY_AFTER.test(after)) return '';
   if (k.card && dg.length >= 8 && dg.length <= 19) return 'כרטיס';
-  if (k.cvv && /^(0[1-9]|1[0-2])[\s/.-]+(\d{2}|20\d{2})$/.test(raw.trim())) return 'תוקף';
+  if ((k.exp || k.cvv) && (k.card || k.cvv || armed) && /^(0[1-9]|1[0-2])[\s/.-]+(\d{2}|20\d{2})$/.test(raw.trim())) return 'תוקף';
   if (k.cvv && dg.length >= 3 && dg.length <= 4) return 'קוד';
   if (k.id && dg.length >= 5 && dg.length <= 9) return 'ת"ז';
-  if (k.bank && dg.length >= 3 && dg.length <= 13) return 'חשבון';
+  if (k.bank && (dg.length >= 5 || (k.branch && dg.length >= 3)) && dg.length <= 13) return 'חשבון';
   if (k.secret && dg.length >= 3 && dg.length <= 12) return 'קוד';
-  if (armed && dg.length >= 3) return 'פרט רגיש';
+  if (armed && dg.length >= 4) return 'פרט רגיש';
   return '';
 }
 // prev: raw text of the previous turn (context only); armed: a sensitive keyword appeared in the last turns.
 function maskText(text, prev = '', armed = false) {
   let t = String(text || ''); if (!t) return t;
   t = t.replace(/\bIL\d{2}(?:[\s-]?\d){19}\b/gi, '[חשבון הוסתר]');
-  t = t.replace(new RegExp('(' + MASK_CTX.secret.source + ')(\\s*(?:שלי|שלו|שלה|היא|הוא|זה|זו|:|-|=)?\\s*)([^\\s,.;]{3,40})', 'gi'),
+  t = t.replace(new RegExp('(' + MASK_CTX.secret.source + ')((?:\\s*(?:שלי|שלו|שלה|היא|הוא|זה|זו|:|-|=))*\\s*)([^\\s,.;]{3,40})', 'gi'),
     (all, kw, _k, sep, tok) => (/\d/.test(tok) || /סיסמ|password|passcode/i.test(kw) ? kw + sep + '[קוד הוסתר]' : all));
   const base = String(prev).slice(-80) + '\n';
   t = t.replace(NUM_RUN, (raw, off, whole) => {
     const dg = raw.replace(/\D/g, ''); if (dg.length < 3) return raw;
-    const why = shouldMask(dg, raw, ctxOf(base + whole.slice(0, off)), armed);
+    const why = shouldMask(dg, raw, ctxOf(base + whole.slice(0, off)), armed, whole.slice(off + raw.length, off + raw.length + 12));
     return why ? '[' + why + ' הוסתר]' : raw;
   });
   t = t.replace(HE_RUN, (raw, off, whole) => {
     const n = raw.split(/[\s,.-]+/).filter(Boolean).length, k = ctxOf(base + whole.slice(0, off));
-    const why = n >= 13 ? 'כרטיס' : k.card && n >= 8 ? 'כרטיס' : (k.id || k.bank) && n >= 5 ? 'פרט רגיש' : (k.cvv || k.secret) && n >= 3 && n <= 6 ? 'קוד' : armed && n >= 4 ? 'פרט רגיש' : '';
+    if (k.order && n < 13) return raw;
+    const why = n >= 13 ? 'כרטיס' : k.card && n >= 8 ? 'כרטיס' : (k.id || k.bank) && n >= 5 ? 'פרט רגיש' : (k.cvv || k.secret) && n >= 3 && n <= 6 ? 'קוד' : armed && n >= 4 && n !== 9 && n !== 10 ? 'פרט רגיש' : '';
     return why ? '[' + why + ' הוסתר]' : raw;
   });
   return t;
@@ -113,6 +127,7 @@ function scrubState(s) {
     if (Array.isArray(c.transcript)) c.transcript = maskTurns(c.transcript);
   }
   for (const m of s.messages || []) for (const f of ['name', 'subject', 'text']) if (m[f]) m[f] = maskText(m[f]);
+  for (const a of Object.values(s.dials || {})) if (a.purpose) a.purpose = maskText(a.purpose);
 }
 
 function blank() { return { calls: {}, alias: {}, messages: [], contacts: [], settings: { ownerNumber: '', mayaNumber: '', forwardingNumbers: [], phoneAgentId: '', messageNotify: 'urgent' }, dials: {}, seen: {}, usage: { day: '', month: '', callsToday: 0, dialsToday: 0, costMonthUsd: 0 }, transfers: [], health: blankHealth() }; }
@@ -125,7 +140,8 @@ function load(d) {
   try { s = d.readState(); } catch (e) {
     log(d, { ev: 'tel_state_unreadable', code: (e && e.code) || (e instanceof SyntaxError ? 'bad_json' : 'error') }); // never the word SyntaxError: the installer reads it as a code error
     if (d.now - stateAlertAt >= 3600000) { stateAlertAt = d.now; Promise.resolve().then(() => d.push({ title: '⚠️ טלפוניה: קובץ הנתונים לא נקרא', body: 'הטלפוניה עצרה כדי לא למחוק נתונים. בדוק את data/telephony.json בשרת.', url: '/telephony', tag: 'telhealth-state', source: 'telephony' })).catch(() => {}); }
-    throw e;
+    // never rethrow the parser's message: it can quote part of the file (personal data) into the service log
+    const safe = new Error('tel_state_unreadable'); safe.code = (e && e.code) || 'bad_json'; throw safe;
   }
   if (s !== null && (typeof s !== 'object' || Array.isArray(s))) { const e = new Error('state_not_object'); log(d, { ev: 'tel_state_unreadable', code: 'not_object' }); throw e; }
   const b = blank(); s = s && typeof s === 'object' ? { ...b, ...s, settings: { ...b.settings, ...(s.settings || {}) }, usage: { ...b.usage, ...(s.usage || {}) }, health: { ...blankHealth(), ...(s.health || {}) } } : b;
@@ -385,7 +401,7 @@ function dialRequest(d, body) {
   if (s.usage.dialsToday >= LIMITS.dialsPerDay) return out(429, { error: 'dial_limit' });
   if (s.usage.costMonthUsd >= LIMITS.monthlyBudgetUsd) return out(429, { error: 'budget' });
   const id = crypto.randomUUID();
-  s.dials[id] = { id, toHash: sha(to), to, purpose: String((body && body.purpose) || '').slice(0, 300), createdAt: d.now, expiresAt: d.now + LIMITS.dialApprovalTtlMs, state: 'awaiting_confirm' };
+  s.dials[id] = { id, toHash: sha(to), to, purpose: maskText(String((body && body.purpose) || '').slice(0, 300)), createdAt: d.now, expiresAt: d.now + LIMITS.dialApprovalTtlMs, state: 'awaiting_confirm' };
   save(d, s);
   return out(200, { approval_id: id, to, expires_in: LIMITS.dialApprovalTtlMs / 1000 });
 }
@@ -598,4 +614,4 @@ function sipAdapter({ placeOutbound } = {}) {
   return { name: 'sip', capabilities: () => ({ serverTransfer: false, serverHangup: false, outbound: typeof placeOutbound === 'function' }), transfer: async () => ({ ok: false }), dial: async ({ to }) => (placeOutbound ? placeOutbound(to) : { ok: false }), hangup: async () => ({ ok: false }) };
 }
 
-module.exports = { maskText, maskTurns, HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };
+module.exports = { maskText, maskTurns, scrubState, HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };

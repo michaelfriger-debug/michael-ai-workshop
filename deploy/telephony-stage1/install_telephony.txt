@@ -18,7 +18,8 @@
 #   error, never "empty"; see server-readstate-fix.json), verified as an exact one-line replacement; rollback.sh restores it.
 #   The backup also holds the state file and restore_state.sh (manual, typed confirmation) to put it back.
 # v3.2 (2026-12-05): sensitive-data masking before storage (cards, CVV/expiry, ID, bank/IBAN, passwords/codes; phone numbers
-#   kept) in transcripts, summaries, messages and pushes; data stored by v3.1 is masked on first load. telephony.js only.
+#   kept) in transcripts, summaries, messages, pushes and dial purposes; data stored by v3.1 is masked on first load;
+#   the backup copy of the state file is written masked; errors never quote the state file. telephony.js only.
 # Usage: bash install_telephony.txt            (full install, asks to type INSTALL before changing anything)
 #        bash install_telephony.txt --check    (read-only checks and tests only; changes nothing, no restart)
 set -euo pipefail
@@ -39,12 +40,12 @@ SETTLE="${MAI_SETTLE:-15}"
 TOKF="${MAI_API_WRITE_TOKEN_FILE:-$APP/api-write.token}"
 TELSEC="${MAI_TEL_SECRETS_DIR:-$APP/telephony}"
 VOICE3=f3c741755ac7912d75c05cd9f235ad102f27d0df4514d4033fdc18a18828850b   # installed voice v3 voice-session.js
-TELPREV="95b8f3409b90b2f44800b4bfc12f6717c55485615c8bd15d867eedf59fec510f 40cc2190b52af7dbf9ef4b947c68e7bc080566722198648943bdf4a37e3c0413 9c6093b6e7b1a8c541c090661b984d43fa4e26639ed32bb89677ac8c510206e9 39bc5baa84827f3b2715421985d8dbc2b043eb114a32a93838f440502476d741"   # installed telephony.js versions that are upgraded in place
+TELPREV="95b8f3409b90b2f44800b4bfc12f6717c55485615c8bd15d867eedf59fec510f 40cc2190b52af7dbf9ef4b947c68e7bc080566722198648943bdf4a37e3c0413 9c6093b6e7b1a8c541c090661b984d43fa4e26639ed32bb89677ac8c510206e9 39bc5baa84827f3b2715421985d8dbc2b043eb114a32a93838f440502476d741 4522e79203328646669e1a9f045c9377ffe02ad68e012bd1cb0f590e1bebd426"   # installed telephony.js versions that are upgraded in place
 
 # staged files (sha256)
 declare -A WANT=(
-  [telephony.js]=4522e79203328646669e1a9f045c9377ffe02ad68e012bd1cb0f590e1bebd426
-  [telephonyMask.test.js]=eeb59806c08e29018cc98871baeaa11ad5a9326fd7702c88159b2b620166ef69
+  [telephony.js]=4db119d2157a221b07e1bb39eefabca667c72f62f2719796ee849ec3f1d61127
+  [telephonyMask.test.js]=1a5f76da34be6c967076656ff0e0eb1903144869e97faab40d8a166925381889
   [telephony.test.js]=26e24463c66f7b51fced508e845fc7f8e27c6fc2542b8cfa3e3acbed9528d895
   [telephonySip.test.js]=2413e6dce9ecda0226996d86a79f79f609fbe32878a79fc0c606c729f3c60276
   [telephonyHttp.test.js]=2c2a9dbdd4fdab89a0f2f180a44f3ff74be99b8bc1f9846ab4c6690f133c28cb
@@ -71,7 +72,7 @@ up() { [ "$("$SYSTEMCTL" is-active "$SVC" 2>/dev/null || true)" = active ] && [ 
 wait_up() { local i; for i in $(seq 1 45); do up && return 0; sleep 2; done; return 1; }
 find_staged() { local f="$1" p; for p in "$SRC/$f" "$SRC/test/$f"; do [ -f "$p" ] && { printf '%s' "$p"; return 0; }; done; return 1; }
 # calls/messages in the telephony state file ("none" if there is no state yet); used to prove the upgrade keeps them
-tcount() { "$NODE" -e 'try{const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(Object.keys(s.calls||{}).length+"/"+(s.messages||[]).length)}catch{console.log("none")}' "$DATA/telephony.json"; }
+tcount() { "$NODE" -e 'try{const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(Object.keys(s.calls||{}).length+"/"+(s.messages||[]).length)}catch{console.log("none")}' "${STATEF:-$DATA/telephony.json}"; }
 vstate() { local t; t="$(tr -d '[:space:]' < "$TOKF")"; code /api/voice/status "$1" -H "X-MCP-Token: $t" >/dev/null; grep -o '"enabled":[a-z]*' "$1" | head -n 1; }
 
 [ "$MODE" = install ] || [ "$MODE" = --check ] || die "unknown option $MODE (use --check or nothing)"
@@ -150,6 +151,14 @@ PASS="$(sed -nE 's/^(# |ℹ )pass ([0-9]+).*/\2/p' "$TMP/unit.log" | tail -n 1)"
 [ "${SKIP:-1}" = 0 ] || die "some tests were skipped ($SKIP): the wiring and HTTP tests must run on the real patched server.js here"
 ok "patched copy passes node --check, server.js lines added/changed: $ADD; $PASS tests passed here, 0 skipped (wiring + HTTP tests ran on the real patched server.js)"
 
+# Read-only scan: older state copies (earlier backups, before-restore files) that still hold data the masking would hide.
+# Only counts are printed, never content. Nothing is changed here.
+OLDN=0; OLDS=0
+while IFS= read -r -d '' f; do OLDN=$((OLDN+1))
+  if ! "$NODE" -e 'const fs=require("fs"),T=require(process.argv[1]);const a=fs.readFileSync(process.argv[2],"utf8"),s=JSON.parse(a);T.scrubState(s);delete s.maskV;const b=JSON.parse(a);delete b.maskV;process.exit(JSON.stringify(s)===JSON.stringify(b)?0:3)' "$TMP/telephony.js" "$f" 2>/dev/null; then OLDS=$((OLDS+1)); fi
+done < <(find "$BK_ROOT" "$DATA" -maxdepth 2 \( -name 'telephony.json.state' -o -name 'telephony.json.before-restore-*' \) -type f -print0 2>/dev/null)
+ok "older state copies: $OLDN found, $OLDS contain data the masking would hide (read-only scan, content not shown)"
+
 if [ "$MODE" = --check ]; then
   say "RESULT: CHECK PASSED. All checks and tests passed. Nothing was changed and $SVC was not restarted."
   exit 0
@@ -164,8 +173,14 @@ SV_OLD="$(sha "$APP/server.js")"
 # State snapshot (calls, messages, settings; may contain personal data: root-only, deleted with the backup folder).
 # rollback.sh does NOT restore it automatically: the previous version reads the newer state file as it is, and restoring an
 # old snapshot would drop messages received after the install. Manual restore only if ever needed.
-if [ -f "$DATA/telephony.json" ]; then cp -p "$DATA/telephony.json" "$BK/telephony.json.state"; chmod 600 "$BK/telephony.json.state"; cmp -s "$DATA/telephony.json" "$BK/telephony.json.state" || die "backup verification failed (state)"; fi
+# v3.2: the copy is written MASKED (same masking as the new telephony.js: cards, codes, ID, bank details; phone numbers and
+# everything else unchanged), so no backup ever keeps unfiltered sensitive data. Counts must match the live file exactly.
 CNT0="$(tcount)"
+if [ -f "$DATA/telephony.json" ]; then
+  ( umask 077; "$NODE" -e 'const fs=require("fs"),T=require(process.argv[1]);const s=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));T.scrubState(s);s.maskV=1;fs.writeFileSync(process.argv[3],JSON.stringify(s))' "$TMP/telephony.js" "$DATA/telephony.json" "$BK/telephony.json.state" ) 2>/dev/null || die "backup failed (state copy could not be written; no detail logged)"
+  chmod 600 "$BK/telephony.json.state"
+  [ "$(STATEF="$BK/telephony.json.state" tcount)" = "$CNT0" ] || die "backup verification failed (state copy counts differ)"
+fi
 if [ "$UPG" = 1 ]; then
   cp -p "$APP/telephony.js" "$BK/telephony.js"; [ "$(sha "$BK/telephony.js")" = "$TELOLD" ] || die "backup verification failed (telephony.js)"
   (cd "$BK" && sha256sum server.js telephony.js > SHA256SUMS)
@@ -202,7 +217,7 @@ cd "\$(dirname "\${BASH_SOURCE[0]}")"
 "$NODE" -e 'JSON.parse(require("fs").readFileSync("telephony.json.state","utf8"))' || { echo "STOP the copy is not valid JSON"; exit 1; }
 if [ "\${1:-}" != --yes ]; then read -r -p 'Type RESTORE to replace data/telephony.json with the backup copy: ' A < $TTY; [ "\$A" = RESTORE ] || { echo "STOP not confirmed, nothing changed"; exit 1; }; fi
 KEEP="$DATA/telephony.json.before-restore-\$(date -u +%Y%m%dT%H%M%SZ)"
-[ ! -f "$DATA/telephony.json" ] || cp -p "$DATA/telephony.json" "\$KEEP"
+[ ! -f "$DATA/telephony.json" ] || ( umask 077; "$NODE" -e 'const fs=require("fs"),T=require(process.argv[1]);const s=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));if(T.scrubState)T.scrubState(s);fs.writeFileSync(process.argv[3],JSON.stringify(s))' "$APP/telephony.js" "$DATA/telephony.json" "\$KEEP" 2>/dev/null || cp -p "$DATA/telephony.json" "\$KEEP" ); [ ! -f "\$KEEP" ] || chmod 600 "\$KEEP"
 cp -p telephony.json.state "$DATA/telephony.json.rs" && chmod 600 "$DATA/telephony.json.rs" && mv -f "$DATA/telephony.json.rs" "$DATA/telephony.json"
 cmp -s telephony.json.state "$DATA/telephony.json" || { echo "STOP restored file does not match"; exit 1; }
 echo "RESTORED: data/telephony.json = backup copy (previous file kept as \$KEEP). No restart needed."

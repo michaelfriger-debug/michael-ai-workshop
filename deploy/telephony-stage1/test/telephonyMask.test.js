@@ -36,7 +36,7 @@ test('mask: payment cards are masked anywhere (Luhn + issuer), with spaces or da
 
 test('mask: keyword-scoped details - Isracard, CVV, expiry, ID, bank, IBAN, password, one-time code, PIN', () => {
   const cases = [
-    ['הישראכרט שלי 12345678', 'כרטיס'], ['קוד האבטחה 123', 'קוד'], ['3 הספרות בגב: 987', 'קוד'], ['תוקף 08/27', 'תוקף'],
+    ['הישראכרט שלי 12345678', 'כרטיס'], ['קוד האבטחה 123', 'קוד'], ['3 הספרות בגב: 987', 'קוד'], ['תוקף הכרטיס 08/27', 'תוקף'],
     ['תעודת זהות 123456782', 'ת"ז'], ['ת"ז 12345678', 'ת"ז'], ['מספר חשבון 123456 סניף 789', 'חשבון'],
     ['IBAN IL620108000000099999999', 'חשבון'], ['הסיסמה שלי היא Abc123!', 'קוד'], ['קוד אימות 482913', 'קוד'], ['ה-PIN הוא 9876', 'קוד'],
   ];
@@ -124,4 +124,49 @@ test('migration: data stored by the previous version is masked on first load and
   noSecretIn('overview after upgrade', T.overview(e.owner).body);
   T.setConfig(e.owner, { settings: { messageNotify: 'urgent' } });
   noSecretIn('state after first write', e.st.v); assert.strictEqual(e.st.v.maskV, 1);
+});
+
+test('no false positives: phone numbers, orders, prices, dates and ordinary messages stay exactly as said', () => {
+  const keep = [
+    'תחזרו אליי ל-052-555-1234 אחרי חמש', 'המספר שלי 0525551234, ואם לא עונה אז 03-6123456', 'הטלפון של אשתי +972 54 765 4321',
+    'מספר הזמנה 12345678, הגיע רק חלק', 'ההזמנה 987654321 עדיין לא הגיעה', 'מספר מעקב 4567891234567', 'חשבונית 20261205 על סך 1,250 ש"ח',
+    'הזמנתי כרטיס טיסה, מספר הזמנה 87654321', 'כרטיס עבודה 55512345 במוסך', 'מספר לקוח 300123456',
+    'החשבון יצא 350 שקל', 'חשבון החשמל הוא 12500 ₪', 'ההצעה בתוקף עד 31/12', 'בתוקף עד 12/26 לפי האתר', 'אני מתזמן פגישה ליום 15, חדר 204',
+    'הדירה ברחוב הרצל 112 קומה 3', 'נפגשים ב-14:30 ב-5.12.2026', 'שילמתי 2,400 דולר', 'הקוד לקופון הוא SALE20',
+    'אני בן 35 ויש לי 2 ילדים', 'שבעים ושבע', 'תשעים ושמונה אלף', 'אחת עשרה ושלוש דקות',
+    'בבקשה שמיכאל יחזור אליי, זה דחוף לגבי הפרויקט', 'הסניף ברחוב ויצמן 12',
+  ];
+  for (const k of keep) assert.strictEqual(T.maskText(k), k, k);
+});
+
+test('no false positives across turns: after the agent refuses card details, order numbers, prices and phones stay', () => {
+  const m = T.maskTurns([
+    { role: 'user', text: 'אפשר לשלם בכרטיס אשראי?' }, { role: 'agent', text: 'אני לא מקבלת פרטי אשראי בטלפון.' },
+    { role: 'user', text: 'בסדר, ההזמנה שלי 48213567' }, { role: 'user', text: 'זה עלה 1200 שקל' }, { role: 'user', text: 'תחזרו ל-0541234567' },
+  ]);
+  assert.deepStrictEqual(m.slice(2).map((x) => x.text), ['בסדר, ההזמנה שלי 48213567', 'זה עלה 1200 שקל', 'תחזרו ל-0541234567']);
+});
+
+test('other write paths: outbound dial purpose is masked; old dials are scrubbed', () => {
+  const e = env(); const s = e.st.v; s.dials = { x: { id: 'x', purpose: 'כרטיס 4111111111111111', createdAt: T0 } }; delete s.maskV;
+  const f = env(s); T.overview(f.owner); T.setConfig(f.owner, { settings: { messageNotify: 'urgent' } });
+  noSecretIn('dials', f.st.v.dials);
+  const r = T.dialRequest(f.owner, { to: '+972501234567', purpose: 'לבטל כרטיס 5555 5555 5555 4444' });
+  noSecretIn('dial purpose', f.st.v.dials); noSecretIn('dial response', r);
+});
+
+test('an unreadable state file never quotes its content into errors or logs', () => {
+  const e = env(); const st = e.st;
+  const d = { ...e.owner, readState: () => JSON.parse('{"messages":[{"text":"4111111111111111 ת\\"ז 123456782"}] BROKEN') };
+  let err = null; try { T.overview(d); } catch (x) { err = x; }
+  assert.ok(err); assert.strictEqual(err.message, 'tel_state_unreadable'); noSecretIn('error', String(err.message) + JSON.stringify(err)); noSecretIn('logs', st.logs);
+});
+
+test('backups: scrubState masks a full old state without changing counts (safe masked backup / restore)', () => {
+  const e = env(); T.init(e.d, { caller_id: CALLER, called_number: MAYA, agent_id: AGENT, call_sid: 'sip-9', conversation_id: 'c9' });
+  const s = JSON.parse(JSON.stringify(e.st.v));
+  s.calls['sip-9'].summary = 'כרטיס 4111 1111 1111 1111, תחזרו ל-0501234567'; s.messages.push({ id: 'q', at: T0, text: 'ת"ז 123456782', subject: 'הזמנה 48213', callback: CALLER });
+  const before = [Object.keys(s.calls).length, s.messages.length]; T.scrubState(s);
+  assert.deepStrictEqual([Object.keys(s.calls).length, s.messages.length], before); noSecretIn('scrubbed', s);
+  assert.ok(s.calls['sip-9'].summary.includes('0501234567')); assert.strictEqual(s.messages[0].subject, 'הזמנה 48213');
 });
