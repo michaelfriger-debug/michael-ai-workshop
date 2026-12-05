@@ -101,13 +101,18 @@ describe("telephony admin screen", () => {
     render(<TelephonyPage />); await screen.findByText("השירות כבוי");
     const on = screen.getByRole("button", { name: "הפעל" }); expect(on).toBeDisabled();
     fireEvent.click(on); expect(api.telSetSwitch).not.toHaveBeenCalled();
-    expect(screen.getByText(/חסר: מזהה סוכנת הטלפון, המספר שלך, המספר של מאיה/)).toBeInTheDocument();
+    expect(screen.getByText(/חסר: מזהה סוכנת הטלפון, המספר של מאיה/)).toBeInTheDocument();
   });
   it("SIP (Telnyx -> ElevenLabs): can be turned on once the phone agent id and both numbers are set", async () => {
     api.getTelOverview.mockResolvedValue({ ...base(), enabled: false, provider: "sip", capabilities: { serverTransfer: false }, settings: { ...base().settings, phoneAgentId: "agent_phone12345", messageNotify: "urgent" }, calls: [] });
     render(<TelephonyPage />); await screen.findByText("השירות כבוי");
     expect(screen.getByRole("button", { name: "הפעל" })).not.toBeDisabled();
     expect(screen.queryByText(/חסר:/)).not.toBeInTheDocument();
+  });
+  it("SIP without a personal number can be turned on (Maya answers only her own number)", async () => {
+    api.getTelOverview.mockResolvedValue({ ...base(), enabled: false, provider: "sip", capabilities: { serverTransfer: false }, settings: { ...base().settings, ownerNumber: "", phoneAgentId: "agent_phone12345", messageNotify: "urgent" }, calls: [] });
+    render(<TelephonyPage />); await screen.findByText("השירות כבוי");
+    expect(screen.getByRole("button", { name: "הפעל" })).not.toBeDisabled();
   });
   it("switching Maya's number is a settings change only: the new number is saved with the same agent id", async () => {
     api.getTelOverview.mockResolvedValue({ ...base(), enabled: false, provider: "sip", capabilities: { serverTransfer: false }, settings: { ...base().settings, phoneAgentId: "agent_phone12345", messageNotify: "urgent" }, calls: [] });

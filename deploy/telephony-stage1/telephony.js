@@ -369,12 +369,16 @@ function remove(d, body) {
   save(d, s); return out(200, { ok: true });
 }
 
-// Service on/off from the admin screen. OFF always works; ON needs the owner and Maya numbers set (a misconfigured
-// service would otherwise answer calls it cannot route). The switch is a file on the server (d.setSwitch).
+// Service on/off from the admin screen. OFF always works; ON needs Maya's number, and the owner's number only when the
+// provider can transfer calls (it is the transfer target). SIP (no transfer) runs with Maya's number alone.
+// The switch is a file on the server (d.setSwitch).
 function setSwitch(d, body) {
   const g = ownerOk(d); if (g) return g;
   const on = body && body.on === true;
-  if (on) { const s = load(d); if (!e164(s.settings.ownerNumber) || !e164(s.settings.mayaNumber)) return out(409, { error: 'not_configured' }); }
+  if (on) {
+    const s = load(d), caps = (d.adapter && d.adapter.capabilities && d.adapter.capabilities()) || {};
+    if (!e164(s.settings.mayaNumber) || (caps.serverTransfer && !e164(s.settings.ownerNumber))) return out(409, { error: 'not_configured' });
+  }
   try { d.setSwitch(on); } catch { return out(500, { error: 'switch' }); }
   log(d, { ev: 'tel_switch', on }); return out(200, { ok: true, enabled: on });
 }

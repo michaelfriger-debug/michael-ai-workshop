@@ -85,3 +85,26 @@ test('B1 number switch: change only the setting; calls to the new number work, a
   assert.strictEqual(T.setConfig(owner, { settings: { mayaNumber: OWNER } }).status, 400, 'owner number can never become Maya');
   assert.strictEqual(T.setConfig(owner, { settings: { mayaNumber: 'abc' } }).status, 400);
 });
+
+test('B1 switch ON: SIP needs only Maya\'s number (no personal number); a transfer-capable provider still needs the owner number', () => {
+  const owner = (d) => ({ ...d, headers: { 'x-mcp-token': GW, origin: 'https://michael1986.com', host: 'michael1986.com' } });
+  const e = env(); let sw = null; e.d.setSwitch = (on) => { sw = on; };
+  assert.strictEqual(T.setConfig(owner(e.d), { settings: { ownerNumber: '' } }).status, 200);
+  assert.strictEqual(T.setSwitch(owner(e.d), { on: true }).status, 200); assert.strictEqual(sw, true);
+  assert.strictEqual(T.setConfig(owner(e.d), { settings: { mayaNumber: '' } }).status, 200);
+  sw = null; assert.strictEqual(T.setSwitch(owner(e.d), { on: true }).body.error, 'not_configured'); assert.strictEqual(sw, null);
+  const m = env(); m.d.adapter = T.mockAdapter({}); m.d.setSwitch = () => {};
+  assert.strictEqual(T.setConfig(owner(m.d), { settings: { ownerNumber: '' } }).status, 200);
+  assert.strictEqual(T.setSwitch(owner(m.d), { on: true }).body.error, 'not_configured', 'transfer target required when transfer exists');
+});
+
+test('B1 number switch keeps everything else: calls, messages, contacts, agent, notify setting; webhook handlers are number-free', () => {
+  const owner = (d) => ({ ...d, headers: { 'x-mcp-token': GW, origin: 'https://michael1986.com', host: 'michael1986.com' } });
+  const e = env(); T.init(e.d, initBody()); T.takeMessage(e.d, { call_id: 'sipcall-abc', name: 'x' });
+  assert.strictEqual(T.setConfig(owner(e.d), { contacts: [{ number: '+972502222222', name: 'אמא', kind: 'vip' }] }).status, 200);
+  const before = JSON.stringify({ c: e.st.v.calls, m: e.st.v.messages, k: e.st.v.contacts, a: e.st.v.settings.phoneAgentId, n: e.st.v.settings.messageNotify });
+  assert.strictEqual(T.setConfig(owner(e.d), { settings: { mayaNumber: '+972531234567' } }).status, 200);
+  assert.strictEqual(JSON.stringify({ c: e.st.v.calls, m: e.st.v.messages, k: e.st.v.contacts, a: e.st.v.settings.phoneAgentId, n: e.st.v.settings.messageNotify }), before);
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'telephony.js'), 'utf8');
+  assert.ok(!/\+?972\d{8,9}/.test(src.replace(/\/\/.*$/gm, '')), 'no phone number literal in module code');
+});

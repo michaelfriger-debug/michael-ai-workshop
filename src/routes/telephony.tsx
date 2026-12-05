@@ -47,7 +47,8 @@ export function TelephonyPage() {
   const missing = data ? [
     // SIP (e.g. Telnyx -> ElevenLabs) needs no provider account on the server: it is "configured" once the phone agent id is set.
     ...(data.provider === "twilio" || data.provider === "mock" || (data.provider === "sip" && data.settings.phoneAgentId) ? [] : [data.provider === "sip" ? "מזהה סוכנת הטלפון" : "ספק טלפוניה (מספר, חשבון וסודות בשרת)"]),
-    ...(data.settings.ownerNumber ? [] : ["המספר שלך"]),
+    // Your own number is only the transfer target; without transfer (SIP) Maya answers her number alone.
+    ...(data.settings.ownerNumber || !data.capabilities.serverTransfer ? [] : ["המספר שלך"]),
     ...(data.settings.mayaNumber ? [] : ["המספר של מאיה"]),
   ] : [];
   const canTransfer = !!data?.capabilities.serverTransfer;

@@ -1083,7 +1083,7 @@ export interface TelOverview {
   contacts: TelContact[]; calls: TelCall[]; messages: TelMessage[];
 }
 const TEL_ERRORS: Record<string, string> = {
-  disabled: "שירות הטלפוניה כבוי.", not_configured: "יש להגדיר את המספר שלך ואת המספר של מאיה לפני ההפעלה.",
+  disabled: "שירות הטלפוניה כבוי.", not_configured: "יש להגדיר את המספר של מאיה (ואת המספר שלך אם יש העברת שיחות) לפני ההפעלה.",
   expired: "פג תוקף הבקשה.", already_decided: "כבר התקבלה החלטה לשיחה הזו.", stale_decision: "הבקשה התעדכנה. רענן את המסך.",
   number: "מספר טלפון לא תקין.", agent_id: "מזהה סוכנת לא תקין (agent_...).", messageNotify: "בחירת התראות לא תקינה.", contact: "איש קשר לא תקין.", loop_owner_is_maya: "המספר שלך לא יכול להיות המספר של מאיה.",
   loop_dial_self: "אי אפשר לחייג למספר של מאיה.", blocked_number: "המספר חסום.", dial_limit: "הגעת למגבלת החיוגים היומית.",
