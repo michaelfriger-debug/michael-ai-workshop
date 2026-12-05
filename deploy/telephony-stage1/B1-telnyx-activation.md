@@ -1,6 +1,6 @@
 # B1 — Telnyx → ElevenLabs → Maya (inbound only)
 
-Number: +972555171616 (Telnyx, Pending until numbering approves).
+Number: `<MAYA_NUMBER>` — whichever number is approved. The current candidate is kept only in the admin settings (`/telephony` → "המספר של מאיה"), never in code, webhooks or the agent.
 Phone agent: `agent_8001m92cek3sea5shenwnwmmemcn` (separate from the browser agent; no number, no webhooks, no tools yet). Tests: 5/5 passed (text only).
 
 ## Path
@@ -12,11 +12,11 @@ Server (michael1986.com) is reached only by ElevenLabs webhooks (init, post-call
 2. Authentication & Routing: Add FQDN `sip.rtc.elevenlabs.io` (port 5060, TCP).
    Outbound credentials: leave empty (B1 is inbound only).
 3. Inbound tab: Destination Number Format **+E.164**; SIP Transport **TCP**; codecs G.711 (PCMU/PCMA).
-4. Numbers tab: assign +972555171616 to this connection — **only after the number is Active and the go-ahead is given**.
+4. Numbers tab: assign `<MAYA_NUMBER>` to this connection — **only after the number is Active and the go-ahead is given**.
 5. Do NOT create an Outbound Voice Profile (no outbound in B1).
 
 ## Step B — ElevenLabs (Claude via API after approval; free)
-1. Import phone number: provider SIP trunk, number `+972555171616`, label `Maya Telnyx`, inbound transport TCP, media encryption off/allowed, no outbound address.
+1. Import phone number: provider SIP trunk, number `<MAYA_NUMBER>`, label `Maya Telnyx`, inbound transport TCP, media encryption off/allowed, no outbound address.
 2. Assign it to `agent_8001m92cek3sea5shenwnwmmemcn`.
 
 ## Step C — Server secrets + webhooks (separate approval)
@@ -28,14 +28,22 @@ Server (michael1986.com) is reached only by ElevenLabs webhooks (init, post-call
 6. `/telephony`: provider sip, phoneAgentId = the agent id, messageNotify = urgent. Switch stays OFF until the test call.
 
 ## Step D — First test call (approval; paid, ~1-2 min)
-From the second Partner line, call +972555171616 directly (no forwarding yet). Expect Hebrew greeting, message flow, end_call.
+From the second Partner line, call `<MAYA_NUMBER>` directly (no forwarding yet). Expect Hebrew greeting, message flow, end_call.
 Check: conversation in ElevenLabs, message in /telephony, push for urgent only, Telnyx CDR.
 
 ## Step E — Forwarding from main line (later, separate approval)
-Partner conditional forwarding to +972555171616 (*61*/*67*/*62*). Cancel all: ##002#.
+Partner conditional forwarding to `<MAYA_NUMBER>` (*61*/*67*/*62*). Cancel all: ##002#.
 
 ## Rollback (each step independent)
 - Telnyx: unassign the number from the connection (calls stop reaching ElevenLabs).
 - ElevenLabs: unassign/delete the imported number; delete the phone agent if needed. Browser agent untouched.
 - Server: telephony switch OFF; webhooks reject without secrets; Caddy exception rollback script exists.
 - Partner: ##002#.
+
+## Switching the number (no code change)
+Layers are independent: Telnyx connection (number-agnostic) · Telnyx number assignment · ElevenLabs imported number · phone agent (number-agnostic) · server webhooks (number-agnostic) · `/telephony` settings.
+1. Telnyx: assign the new number to the same `maya-elevenlabs` connection; unassign/release the old one.
+2. ElevenLabs: import the new number (SIP trunk), assign it to the same phone agent; delete the old imported number.
+3. `/telephony`: change "המספר של מאיה" and save.
+4. Partner: re-point conditional forwarding to the new number.
+Nothing else changes: agent, tool, webhooks, secrets and Caddy stay as they are.

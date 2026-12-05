@@ -8,7 +8,7 @@ export const mockTelOverview: TelOverview = {
   capabilities: { serverTransfer: false, outbound: true },
   limits: { maxConcurrent: 1, callsPerDay: 20, maxCallSec: 600, monthlyBudgetUsd: 20, dialsPerDay: 5, retentionDays: 30 },
   usage: { day: "", month: "", callsToday: 2, dialsToday: 0, costMonthUsd: 0.31 },
-  settings: { ownerNumber: "+972500000001", mayaNumber: "+97230000002", forwardingNumbers: [] },
+  settings: { ownerNumber: "+972500000001", mayaNumber: "+97230000002", forwardingNumbers: [], phoneAgentId: "", messageNotify: "urgent" },
   contacts: [
     { number: "+972500000011", name: "אמא", kind: "vip" },
     { number: "+972500000012", name: "רואה חשבון", kind: "allowed" },

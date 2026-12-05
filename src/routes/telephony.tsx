@@ -45,7 +45,8 @@ export function TelephonyPage() {
   // Turning ON needs a configured provider and both numbers. The server also refuses without numbers, and without its secrets
   // (tool token, webhook secret) every webhook is refused anyway; the screen does not offer what cannot work.
   const missing = data ? [
-    ...(data.provider === "twilio" || data.provider === "mock" ? [] : ["ספק טלפוניה (מספר, חשבון וסודות בשרת)"]),
+    // SIP (e.g. Telnyx -> ElevenLabs) needs no provider account on the server: it is "configured" once the phone agent id is set.
+    ...(data.provider === "twilio" || data.provider === "mock" || (data.provider === "sip" && data.settings.phoneAgentId) ? [] : [data.provider === "sip" ? "מזהה סוכנת הטלפון" : "ספק טלפוניה (מספר, חשבון וסודות בשרת)"]),
     ...(data.settings.ownerNumber ? [] : ["המספר שלך"]),
     ...(data.settings.mayaNumber ? [] : ["המספר של מאיה"]),
   ] : [];
@@ -238,6 +239,9 @@ function Settings({ data, busy, onSave }: { data: TelOverview; busy: boolean; on
     <div className="space-y-3">
       <label className="block text-sm">המספר שלי (לשם מועברות שיחות שאישרת)<input dir="ltr" inputMode="tel" value={s.ownerNumber} onChange={(e) => setS({ ...s, ownerNumber: e.target.value })} className={field} /></label>
       <label className="block text-sm">המספר של מאיה (מספר הטלפוניה)<input dir="ltr" inputMode="tel" value={s.mayaNumber} onChange={(e) => setS({ ...s, mayaNumber: e.target.value })} className={field} /></label>
+      <label className="block text-sm">מזהה סוכנת הטלפון ב-ElevenLabs (agent_...)<input dir="ltr" value={s.phoneAgentId ?? ""} onChange={(e) => setS({ ...s, phoneAgentId: e.target.value.trim() })} className={field} /></label>
+      <label className="block text-sm">התראות על הודעות<select value={s.messageNotify ?? "urgent"} onChange={(e) => setS({ ...s, messageNotify: e.target.value as "urgent" | "all" })} className={field}><option value="urgent">רק דחופות (ואנשי קשר VIP)</option><option value="all">כל הודעה</option></select></label>
+      <p className="text-xs text-muted-foreground">החלפת מספר: משנים כאן את המספר של מאיה, ובספק משייכים את המספר החדש לאותו חיבור ולאותה סוכנת. אין צורך בשינוי קוד.</p>
       <label className="block text-sm">קווים שמפנים אל מאיה (למשל Partner), מופרדים בפסיק<input dir="ltr" value={s.forwardingNumbers.join(", ")} onChange={(e) => setS({ ...s, forwardingNumbers: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} className={field} /></label>
       <p className="text-xs text-muted-foreground">שיחה שהופנתה מאחד הקווים האלה, או מהמספר שלך, לא תועבר אליך בחזרה. כך נמנעת לולאה.</p>
       <Btn variant="primary" disabled={busy} onClick={() => onSave(s)}>שמור הגדרות</Btn>

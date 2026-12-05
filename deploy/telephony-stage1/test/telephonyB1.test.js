@@ -6,7 +6,7 @@
 const test = require('node:test'), assert = require('node:assert'), crypto = require('crypto');
 const T = require('../telephony.js');
 const GW = 'g'.repeat(40), TOOL = 't'.repeat(40), WH = 'whsec_' + 'w'.repeat(30);
-const OWNER = '+972501111111', MAYA = '+972555171616', CALLER = '+972504444444';
+const OWNER = '+972501111111', MAYA = '+97233000001', CALLER = '+972504444444';
 const AGENT = 'agent_8001m92cek3sea5shenwnwmmemcn', BROWSER = 'agent_2501m8shh0jeetftx3jgemhscsbw';
 const T0 = Date.UTC(2026, 11, 7, 9, 0, 0);
 function env() {
@@ -72,4 +72,16 @@ test('B1 privacy: browser Maya post-call never recorded; phone data purged after
   const later = { ...e.d, now: T0 + 31 * 86400000 };
   T.sweep(later);
   assert.deepStrictEqual(Object.keys(e.st.v.calls), []); assert.strictEqual(e.st.v.messages.length, 0);
+});
+
+test('B1 number switch: change only the setting; calls to the new number work, agent id and history unchanged, no code involved', () => {
+  const e = env(); T.init(e.d, initBody()); T.takeMessage(e.d, { call_id: 'sipcall-abc', name: 'x' });
+  const owner = { ...e.d, headers: { 'x-mcp-token': GW, origin: 'https://michael1986.com', host: 'michael1986.com' } };
+  assert.strictEqual(T.setConfig(owner, { settings: { mayaNumber: '053-1234567' } }).status, 200);
+  assert.strictEqual(e.st.v.settings.mayaNumber, '+972531234567'); assert.strictEqual(e.st.v.settings.phoneAgentId, AGENT);
+  e.st.v.calls['sipcall-abc'].state = 'ended';
+  const r = T.init({ ...e.d, now: T0 + 60000 }, initBody({ called_number: '+972531234567', call_sid: 'sip-2', conversation_id: 'conv_2' }));
+  assert.strictEqual(r.body.dynamic_variables.caller_kind, 'unknown'); assert.strictEqual(e.st.v.messages.length, 1);
+  assert.strictEqual(T.setConfig(owner, { settings: { mayaNumber: OWNER } }).status, 400, 'owner number can never become Maya');
+  assert.strictEqual(T.setConfig(owner, { settings: { mayaNumber: 'abc' } }).status, 400);
 });
