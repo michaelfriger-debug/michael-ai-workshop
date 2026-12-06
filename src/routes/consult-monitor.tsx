@@ -54,7 +54,7 @@ function ConsultMonitorPage() {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 p-4 md:p-6">
           <div className="flex items-center gap-2">
-            <Link to="/war-room" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowRight className="size-4" /> לחדר ההתייעצות</Link>
+            <Link to="/war-room" className="flex min-h-11 items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowRight className="size-4" /> לחדר ההתייעצות</Link>
             <div className="mr-auto flex gap-1" role="radiogroup" aria-label="תקופה">
               {PERIODS.map((p) => (
                 <button key={p} type="button" role="radio" aria-checked={days === p} onClick={() => setDays(p)}
