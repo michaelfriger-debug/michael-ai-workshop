@@ -44,3 +44,29 @@ describe("distinct personas and follow-up questions", () => {
     expect(ROUND_LABELS[4]).toBe("שאלות המשך");
   });
 });
+
+import { firstSentence, positionsTable, verdictBottomLine } from "@/lib/warRoom";
+describe("positions comparison without a model call", () => {
+  const lines = [
+    { persona: "maverick" as const, round: 1, text: "**לעבור עכשיו.** כי הזמן קריטי." },
+    { persona: "skeptic" as const, round: 1, text: "אין לנו נתונים. צריך פיילוט." },
+    { persona: "strategist" as const, round: 1, text: "יש כאן שני צדדים לגיטימיים." },
+    { persona: "ceo" as const, round: 2, text: "תקציב 500 ש״ח" },
+    { persona: "maverick" as const, round: 2, text: "בסדר, פיילוט של שבוע ואז מעבר מלא." },
+    { persona: "skeptic" as const, round: 2, text: "אין לנו נתונים. צריך פיילוט." },
+    { persona: "strategist" as const, round: 3, text: "## השורה התחתונה\nפיילוט שבוע עם CapCut ואז החלטה.\n\n## הזדמנויות מול סיכונים\n| א | ב |\n|---|---|\n| 1 | 2 |" },
+  ];
+  it("opening vs. latest per persona, verdict bottom line for Ronit, nothing when unchanged", () => {
+    const t = positionsTable(lines);
+    expect(t.map((r) => r.persona)).toEqual(["maverick", "skeptic", "strategist"]);
+    expect(t[0]).toEqual({ persona: "maverick", opening: "לעבור עכשיו.", latest: "בסדר, פיילוט של שבוע ואז מעבר מלא." });
+    expect(t[1]!.latest).toBeNull();
+    expect(t[2]!.latest).toBe("פיילוט שבוע עם CapCut ואז החלטה.");
+  });
+  it("helpers strip markdown and tables and cut long text", () => {
+    expect(firstSentence("| a | b |\n# כותרת\nשורה ראשונה. שנייה.")).toBe("שורה ראשונה.");
+    expect(firstSentence("א".repeat(300)).length).toBe(160);
+    expect(verdictBottomLine("בלי כותרות בכלל. עוד.")).toBe("בלי כותרות בכלל.");
+    expect(positionsTable([])).toEqual([]);
+  });
+});

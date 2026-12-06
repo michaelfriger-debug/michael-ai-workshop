@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/app/PageHeader";
 import { ApiError, debateTurn, getModels } from "@/lib/api";
 import { useServerSpeech } from "@/hooks/use-server-speech";
 import {
-  EXTRA_ROUND_FROM, PERSONAS, ROUND_LABELS, SCHEDULE, briefToText, followUpPrompt, personaById, speechForLine, systemPrompt, transcriptPrompt,
+  EXTRA_ROUND_FROM, PERSONAS, ROUND_LABELS, SCHEDULE, briefToText, followUpPrompt, personaById, positionsTable, speechForLine, systemPrompt, transcriptPrompt,
   type DebateLine, type Intensity, type PersonaId,
 } from "@/lib/warRoom";
 import { cn } from "@/lib/utils";
@@ -64,6 +64,8 @@ function WarRoomPage() {
     if (voice) skipReading(); else unlock();
     setVoice((v) => !v);
   };
+  // One model job at a time (debate run, extra round or follow-up). Checked synchronously, so double taps in the same frame are ignored.
+  const busyRef = useRef(false);
   const [askTo, setAskTo] = useState<PersonaId | null>(null);
   const [question, setQuestion] = useState("");
 
@@ -80,6 +82,8 @@ function WarRoomPage() {
 
   const runFrom = async (from: number, base: DebateLine[], text: string) => {
     if (!model) { toast.error("לא נמצא מודל זמין בשרת"); return; }
+    if (busyRef.current) return;
+    busyRef.current = true;
     const ctrl = new AbortController(); abortRef.current = ctrl;
     setRunning(true);
     let acc = base;
@@ -108,6 +112,7 @@ function WarRoomPage() {
     } catch (e) {
       if (!ctrl.signal.aborted) toast.error(e instanceof ApiError ? e.message : "הדיון נעצר בגלל שגיאה");
     } finally {
+      busyRef.current = false;
       setLive(null); setRunning(false); setReading(null); setReadingIdx(null);
     }
   };
@@ -121,25 +126,32 @@ function WarRoomPage() {
   // One question to one persona: a single model call with the whole debate as context.
   const ask = async () => {
     const q = question.trim(); const who = askTo;
-    if (!q || !who || !model || running) return;
+    if (!q || !who || !model || busyRef.current) return;
+    busyRef.current = true;
     const ctrl = new AbortController(); abortRef.current = ctrl;
     if (voiceRef.current) unlock();
     const p = personaById(who);
-    const withQ = [...linesRef.current, { persona: "ceo" as const, round: 4, text: `שאלה ל${p.name}: ${q}` }];
+    const before = linesRef.current;
+    const withQ = [...before, { persona: "ceo" as const, round: 4, text: `שאלה ל${p.name}: ${q}` }];
+    let answered = false;
     commit(withQ); setQuestion(""); setRunning(true); setLive({ persona: who, text: "" });
     try {
       const out = await debateTurn({ system: followUpPrompt(p, intensity), user: transcriptPrompt(dilemma.trim(), withQ), model, personaId: who, turnIndex: 9 },
         (t) => setLive({ persona: who, text: t }), ctrl.signal);
       if (ctrl.signal.aborted) return;
       const next = [...withQ, { persona: who, round: 4, text: out }];
-      commit(next); setLive(null);
+      commit(next); setLive(null); answered = true;
       if (voiceRef.current) {
         const aborted = new Promise<void>((r) => ctrl.signal.addEventListener("abort", () => r(), { once: true }));
         await Promise.race([read(next[next.length - 1]!, next.length - 1), aborted]);
       }
     } catch (e) {
       if (!ctrl.signal.aborted) toast.error(e instanceof ApiError ? e.message : "השאלה לא נענתה בגלל שגיאה");
-    } finally { setLive(null); setRunning(false); }
+    } finally {
+      // No answer (error or stop): take the question back out of the debate and return it to the box, so a retry never duplicates it.
+      if (!answered) { commit(before); setQuestion(q); }
+      busyRef.current = false; setLive(null); setRunning(false);
+    }
   };
   const halt = () => { abortRef.current?.abort(); stop(); setRunning(false); setLive(null); setReading(null); setReadingIdx(null); };
   const intervene = () => {
@@ -223,6 +235,20 @@ function WarRoomPage() {
             <section className="flex flex-col gap-3 rounded-2xl border-2 border-sky-500 bg-card p-4">
               <h2 className="text-lg font-bold">פרוטוקול החלטה</h2>
               <div className="prose prose-sm max-w-none dark:prose-invert"><ReactMarkdown remarkPlugins={[remarkGfm]}>{verdict.text}</ReactMarkdown></div>
+              <div className="flex flex-col gap-2 border-t border-border pt-3">
+                <h3 className="text-sm font-bold">השוואת עמדות</h3>
+                {positionsTable(lines).map((r) => {
+                  const p = personaById(r.persona); const c = COLORS[p.color]!;
+                  return (
+                    <div key={r.persona} className={cn("rounded-xl p-3 text-sm", c.bg)}>
+                      <div className={cn("mb-1 text-xs font-bold", c.text)}>{p.name} · {p.role}</div>
+                      <p><span className="text-muted-foreground">פתח: </span>{r.opening}</p>
+                      {r.latest && <p className="mt-1"><span className="text-muted-foreground">{r.persona === "strategist" ? "הכריעה: " : "בסוף: "}</span>{r.latest}</p>}
+                    </div>
+                  );
+                })}
+                <p className="text-xs text-muted-foreground">מתוך דברי הדמויות עצמן, בלי סיכום נוסף של מודל.</p>
+              </div>
               <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={() => navigator.clipboard.writeText(briefToText(dilemma, lines)).then(() => toast.success("הפרוטוקול הועתק"))}
                   className="flex min-h-11 items-center gap-2 rounded-xl border border-border px-4 text-sm"><Copy className="size-4" /> העתק פרוטוקול</button>

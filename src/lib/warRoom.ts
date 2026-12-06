@@ -60,3 +60,32 @@ export const FOLLOW_UP_TASK = "המנכ״ל שואל אותך שאלת המשך 
 export function followUpPrompt(p: Persona, intensity: Intensity): string {
   return systemPrompt(p, intensity, 4, FOLLOW_UP_TASK);
 }
+
+/** First sentence of a reply as plain text (no headings, tables or markdown), shortened to `max` chars. */
+export function firstSentence(md: string, max = 160): string {
+  const plain = md.split("\n").filter((l) => !/^\s*(\||#)/.test(l)).join(" ")
+    .replace(/[*_`>]/g, "").replace(/^\s*\d+\.\s*/gm, "").replace(/\s+/g, " ").trim();
+  const m = plain.match(/^.*?[.!?…](?=\s|$)/);
+  const s = (m ? m[0] : plain).trim();
+  return s.length > max ? s.slice(0, max - 1).trimEnd() + "…" : s;
+}
+
+/** The bottom line of a verdict ("## השורה התחתונה" section), or its first sentence. */
+export function verdictBottomLine(md: string): string {
+  const m = md.match(/##\s*השורה התחתונה\s*\n+([\s\S]*?)(\n##|$)/);
+  return firstSentence(m ? m[1]! : md);
+}
+
+export interface PositionRow { persona: PersonaId; opening: string; latest: string | null }
+/** Positions compared straight from the debate text (no model call): opening line vs. the latest thing each persona said. */
+export function positionsTable(lines: DebateLine[]): PositionRow[] {
+  return PERSONAS.map((p) => {
+    const own = lines.filter((l) => l.persona === p.id);
+    const first = own[0];
+    if (!first) return null;
+    const last = own[own.length - 1]!;
+    const latestText = p.id === "strategist" && last.round === 3 ? verdictBottomLine(last.text) : firstSentence(last.text);
+    const opening = firstSentence(first.text);
+    return { persona: p.id, opening, latest: last === first || latestText === opening ? null : latestText };
+  }).filter((r): r is PositionRow => r !== null);
+}
