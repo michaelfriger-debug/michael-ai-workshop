@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AnimateRouteImport } from './routes/animate'
 import { Route as BotsRouteImport } from './routes/bots'
 import { Route as ComputerRouteImport } from './routes/computer'
+import { Route as ConsultHistoryRouteImport } from './routes/consult-history'
 import { Route as ConsultMonitorRouteImport } from './routes/consult-monitor'
 import { Route as GroupsRouteImport } from './routes/groups'
 import { Route as ManagerRouteImport } from './routes/manager'
@@ -50,6 +51,11 @@ const BotsRoute = BotsRouteImport.update({
 const ComputerRoute = ComputerRouteImport.update({
   id: '/computer',
   path: '/computer',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ConsultHistoryRoute = ConsultHistoryRouteImport.update({
+  id: '/consult-history',
+  path: '/consult-history',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ConsultMonitorRoute = ConsultMonitorRouteImport.update({
@@ -149,6 +155,7 @@ export interface FileRoutesByFullPath {
   '/animate': typeof AnimateRoute
   '/bots': typeof BotsRoute
   '/computer': typeof ComputerRoute
+  '/consult-history': typeof ConsultHistoryRoute
   '/consult-monitor': typeof ConsultMonitorRoute
   '/groups': typeof GroupsRoute
   '/manager': typeof ManagerRoute
@@ -173,6 +180,7 @@ export interface FileRoutesByTo {
   '/animate': typeof AnimateRoute
   '/bots': typeof BotsRoute
   '/computer': typeof ComputerRoute
+  '/consult-history': typeof ConsultHistoryRoute
   '/consult-monitor': typeof ConsultMonitorRoute
   '/groups': typeof GroupsRoute
   '/manager': typeof ManagerRoute
@@ -198,6 +206,7 @@ export interface FileRoutesById {
   '/animate': typeof AnimateRoute
   '/bots': typeof BotsRoute
   '/computer': typeof ComputerRoute
+  '/consult-history': typeof ConsultHistoryRoute
   '/consult-monitor': typeof ConsultMonitorRoute
   '/groups': typeof GroupsRoute
   '/manager': typeof ManagerRoute
@@ -224,6 +233,7 @@ export interface FileRouteTypes {
     | '/animate'
     | '/bots'
     | '/computer'
+    | '/consult-history'
     | '/consult-monitor'
     | '/groups'
     | '/manager'
@@ -248,6 +258,7 @@ export interface FileRouteTypes {
     | '/animate'
     | '/bots'
     | '/computer'
+    | '/consult-history'
     | '/consult-monitor'
     | '/groups'
     | '/manager'
@@ -272,6 +283,7 @@ export interface FileRouteTypes {
     | '/animate'
     | '/bots'
     | '/computer'
+    | '/consult-history'
     | '/consult-monitor'
     | '/groups'
     | '/manager'
@@ -297,6 +309,7 @@ export interface RootRouteChildren {
   AnimateRoute: typeof AnimateRoute
   BotsRoute: typeof BotsRoute
   ComputerRoute: typeof ComputerRoute
+  ConsultHistoryRoute: typeof ConsultHistoryRoute
   ConsultMonitorRoute: typeof ConsultMonitorRoute
   GroupsRoute: typeof GroupsRoute
   ManagerRoute: typeof ManagerRoute
@@ -345,6 +358,13 @@ declare module '@tanstack/react-router' {
       path: '/computer'
       fullPath: '/computer'
       preLoaderRoute: typeof ComputerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/consult-history': {
+      id: '/consult-history'
+      path: '/consult-history'
+      fullPath: '/consult-history'
+      preLoaderRoute: typeof ConsultHistoryRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/consult-monitor': {
@@ -481,6 +501,7 @@ const rootRouteChildren: RootRouteChildren = {
   AnimateRoute: AnimateRoute,
   BotsRoute: BotsRoute,
   ComputerRoute: ComputerRoute,
+  ConsultHistoryRoute: ConsultHistoryRoute,
   ConsultMonitorRoute: ConsultMonitorRoute,
   GroupsRoute: GroupsRoute,
   ManagerRoute: ManagerRoute,

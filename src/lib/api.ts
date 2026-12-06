@@ -1174,6 +1174,11 @@ function consultMessage(status: number, info: ConsultErrorInfo): string {
     case "models_failed": return "שני מודלים נכשלו ברצף. נסה שוב.";
     case "router_disabled": case "router_unavailable": return "מנהל המודלים כבוי בשרת.";
     case "auth": return "אין הרשאה: הנתונים זמינים רק למנהל המחובר.";
+    case "version_conflict": return "הדיון עודכן במקום אחר (חלון או מכשיר נוסף).";
+    case "would_remove_lines": return "השמירה נעצרה כדי לא למחוק תשובות שכבר נשמרו.";
+    case "not_found": return "הדיון השמור לא נמצא (ייתכן שנמחק).";
+    case "confirm_required": return "הפעולה דורשת אישור מפורש.";
+    case "too_large": case "too_many_lines": case "line_too_long": return "הדיון גדול מדי לשמירה.";
     case "origin": return "הבקשה נחסמה: מקור לא מורשה.";
     default: return hebrewError(status, info.error);
   }
@@ -1266,3 +1271,38 @@ export async function consultMonitor(days: number): Promise<ConsultMonitor> {
   return (await (await consultFetch(`/api/consult/monitor?days=${enc(String(days))}`, { cache: "no-store" })).json()) as ConsultMonitor;
 }
 export const consultAckAlert = (key: string) => consultJson<{ ok: boolean }>("/api/consult/monitor/ack", { key });
+
+// ---------- Saved consultation-room debates: /api/consult/saved (owner only on the server) ----------
+// The server keeps the debate text; the browser only sends the latest state with a version number (stale or duplicate
+// saves are refused there). Continuing a saved debate with a NEW budget is a separate, explicitly confirmed call.
+export interface SavedBudget { id: string; budgetUsd: number; spentUsd: number; remainingUsd: number }
+export interface SavedLine { persona: "maverick" | "skeptic" | "strategist" | "ceo"; round: number; text: string; meta?: { turnId?: string | undefined; model?: string | undefined; costUsd?: number | undefined; costBasis?: string | undefined; fallbackFrom?: string | null | undefined } }
+export interface SavedDebateSummary {
+  id: string; title: string; intensity: "calm" | "heated"; status: "running" | "stopped" | "done"; step: number; version: number;
+  createdAt: number; updatedAt: number; replies: number; costUsd: number; models: string[]; budgets: SavedBudget[];
+}
+export interface SavedDebate extends SavedDebateSummary { dilemma: string; lines: SavedLine[] }
+export type SavedSort = "updated" | "created" | "cost" | "title";
+const savedMsg = (e: unknown, fallback: string) => (e instanceof ApiError ? e : new ApiError(fallback));
+/** Saving needs the real server; the demo (mock) mode has no saving. */
+export const savedAvailable = () => !isMockMode();
+export async function savedList(q: string, sort: SavedSort): Promise<{ items: SavedDebateSummary[]; limit: number }> {
+  if (isMockMode()) {
+    const { mockSavedList } = await import("@/mocks/consultSaved");
+    return mockDelay(mockSavedList(q, sort), 150);
+  }
+  const p = new URLSearchParams(); if (q.trim()) p.set("q", q.trim()); p.set("sort", sort);
+  return (await (await consultFetch(`/api/consult/saved?${p.toString()}`, { cache: "no-store" })).json()) as { items: SavedDebateSummary[]; limit: number };
+}
+export async function savedGet(id: string): Promise<SavedDebate> {
+  return (await (await consultFetch(`/api/consult/saved/${enc(id)}`, { cache: "no-store" })).json()) as SavedDebate;
+}
+export const savedCreate = (b: { clientKey: string; dilemma: string; intensity: "calm" | "heated"; budgetId?: string | undefined }) =>
+  consultJson<SavedDebate>("/api/consult/saved", b);
+export async function savedSave(id: string, b: { version: number; lines: SavedLine[]; step: number; status: "running" | "stopped" | "done"; budgetId?: string | undefined; allowShrink?: boolean }, keepalive = false) {
+  const init = { ...postJson(b), ...(keepalive ? { keepalive: true } : {}) };
+  return (await (await consultFetch(`/api/consult/saved/${enc(id)}`, init, 30_000)).json()) as { saved?: boolean; duplicate?: boolean; version: number };
+}
+export const savedDelete = (id: string) => consultJson<{ deleted: boolean; walTruncated: boolean; vacuumed: boolean }>(`/api/consult/saved/${enc(id)}/delete`, { confirm: true });
+export const savedContinue = (id: string) => consultJson<ConsultPlan & { debateId: string; saved: SavedDebate }>(`/api/consult/saved/${enc(id)}/continue`, { confirm: true });
+export { savedMsg };

@@ -1,14 +1,18 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { Activity, Copy, Cpu, Loader2, Lock, MessageCircleQuestion, Play, Repeat, Send, SkipForward, Square, ThumbsDown, ThumbsUp, Volume2, VolumeX } from "lucide-react";
+import { Activity, Copy, Cpu, History, Loader2, Lock, MessageCircleQuestion, Play, Repeat, Send, SkipForward, Square, ThumbsDown, ThumbsUp, Volume2, VolumeX } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/app/PageHeader";
 import {
   ApiError, ConsultError, consultApprove, consultFeedback, consultLock, consultOpenDebate, consultStatus, consultTurn, debateTurn, getModels,
-  type ConsultPlan, type ConsultStatus,
+  savedContinue, savedGet, type ConsultPlan, type ConsultStatus, type SavedBudget,
 } from "@/lib/api";
+import { useDebateAutosave, type SaveState } from "@/hooks/use-debate-autosave";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { useServerSpeech } from "@/hooks/use-server-speech";
 import {
   EXTRA_ROUND_FROM, PERSONAS, ROUND_LABELS, SCHEDULE, briefToText, consultRole, followUpPrompt, personaById, positionsTable, speechForLine, systemPrompt, transcriptPrompt,
@@ -17,6 +21,8 @@ import {
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/war-room")({
+  // ?d=<saved debate id> reopens a saved debate (also after a refresh in the middle of one)
+  validateSearch: (s: Record<string, unknown>): { d?: string } => (typeof s["d"] === "string" && /^sd_[a-f0-9]{18}$/.test(s["d"]) ? { d: s["d"] } : {}),
   head: () => ({
     meta: [
       { title: "חדר התייעצות · Michael AI" },
@@ -50,6 +56,16 @@ function WarRoomPage() {
   const [plan, setPlan] = useState<ConsultPlan | null>(null);
   const [locks, setLocks] = useState<Partial<Record<PersonaId, string>>>({});
   const debateRef = useRef<{ id: string; used: boolean } | null>(null);
+  // ---------- saved debates ----------
+  const { d: savedParam } = Route.useSearch();
+  const navigate = useNavigate();
+  const autosave = useDebateAutosave();
+  const [savedInfo, setSavedInfo] = useState<{ updatedAt: number; budgets: SavedBudget[]; costUsd: number } | null>(null);
+  const [askBudget, setAskBudget] = useState(false);
+  const [budgetBusy, setBudgetBusy] = useState(false);
+  const lastSnapRef = useRef("");
+  // set while a saved debate is (being) shown: no other code may swap its budget (only the explicit "new budget" approval does)
+  const savedLoadRef = useRef<boolean>(!!savedParam);
   const abortRef = useRef<AbortController | null>(null);
   const linesRef = useRef<DebateLine[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
@@ -79,7 +95,8 @@ function WarRoomPage() {
 
   useEffect(() => {
     getModels().then((r) => setModel(r.defaultModel ?? r.models[0]?.id ?? null)).catch(() => setModel(null));
-    consultStatus().then((s) => { if (s) { setRouter(s); void openDebate({}); } });
+    // the preview budget for the plan card is opened only for a NEW debate, never under a reopened saved one
+    consultStatus().then((s) => { if (s) { setRouter(s); if (!savedLoadRef.current) void openDebate({}); } });
     return () => { abortRef.current?.abort(); stop(); };
   }, [stop]);
   useEffect(() => {
@@ -93,6 +110,7 @@ function WarRoomPage() {
   const openDebate = async (l: Partial<Record<PersonaId, string>>): Promise<boolean> => {
     try {
       const p = await consultOpenDebate(l as Record<string, string>);
+      if (savedLoadRef.current) return false; // a saved debate was opened meanwhile: never attach a fresh budget to it
       debateRef.current = { id: p.debateId, used: false }; setPlan(p); return true;
     } catch (e) { toast.error(e instanceof ApiError ? e.message : "מנהל המודלים לא זמין"); return false; }
   };
@@ -104,6 +122,11 @@ function WarRoomPage() {
   };
   const routerError = (e: ConsultError, persona: PersonaId) => {
     const d = debateRef.current; const info = e.info;
+    if (info.error === "budget_exceeded" && d && autosave.savedId) {
+      // a saved debate continues only with a NEW budget that the owner approves (never automatically)
+      toast.error(e.message, { duration: 15000, action: { label: "פתח תקציב חדש", onClick: () => setAskBudget(true) } });
+      return;
+    }
     if (info.error === "budget_exceeded" && d) {
       toast.error(e.message, { duration: 15000, action: { label: "אשר עוד $0.10", onClick: () => {
         consultApprove(d.id, 0.1).then((p) => { setPlan(p); toast.success("אושר. לחץ ▶ כדי להמשיך"); })
@@ -132,9 +155,60 @@ function WarRoomPage() {
     return { text: await debateTurn({ system, user, model, personaId: persona, turnIndex }, onDelta, signal) };
   };
   const ready = !!model || !!router;
+  // A reopened debate whose budget is used up (or unknown) must never fall back silently to the old path: ask for a new budget.
+  const needsBudget = () => !!router && !!autosave.savedId && !debateRef.current;
+
+  // reopen a saved debate from ?d= (history, a refresh in the middle, a shared tab)
+  useEffect(() => {
+    if (!savedParam || savedParam === autosave.savedId) return;
+    savedLoadRef.current = true;
+    let alive = true;
+    savedGet(savedParam).then((sd) => {
+      if (!alive || busyRef.current) return;
+      setDilemma(sd.dilemma); setIntensity(sd.intensity);
+      const extra = autosave.attach(sd.id, sd.version, sd.lines.length);
+      const ls = (extra ? extra.lines : sd.lines) as DebateLine[];
+      commit(ls); setStep(extra ? extra.step : sd.step);
+      lastSnapRef.current = JSON.stringify({ l: ls, s: extra ? extra.step : sd.step });
+      const last = sd.budgets.at(-1);
+      debateRef.current = last && last.remainingUsd > 0 ? { id: last.id, used: true } : null;
+      if (last) setPlan({ personas: {}, estimatedDebateUsd: 0, budgetUsd: last.budgetUsd, spentUsd: last.spentUsd });
+      setSavedInfo({ updatedAt: sd.updatedAt, budgets: sd.budgets, costUsd: sd.costUsd });
+    }).catch((e) => {
+      toast.error(e instanceof ApiError ? e.message : "הדיון השמור לא נטען");
+      void navigate({ to: "/war-room", search: {}, replace: true });
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedParam]);
+
+  // autosave: every completed reply, step and stop (never the reply that is still being written)
+  useEffect(() => {
+    if (!autosave.savedId && autosave.state === "off") return;
+    const snap = JSON.stringify({ l: lines, s: step });
+    if (snap === lastSnapRef.current && !running) return;
+    lastSnapRef.current = snap;
+    autosave.schedule({ lines, step, status: running ? "running" : step >= SCHEDULE.length ? "done" : "stopped", budgetId: debateRef.current?.id });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lines, step, running]);
+
+  const budgetLockRef = useRef(false); // synchronous: a double tap opens one budget, never two
+  const continueWithNewBudget = async () => {
+    const id = autosave.savedId; if (!id || budgetLockRef.current) return;
+    budgetLockRef.current = true; setBudgetBusy(true);
+    try {
+      const r = await savedContinue(id);
+      debateRef.current = { id: r.debateId, used: true }; setPlan(r);
+      setSavedInfo({ updatedAt: r.saved.updatedAt, budgets: r.saved.budgets, costUsd: r.saved.costUsd });
+      setAskBudget(false); toast.success("נפתח תקציב חדש של $0.10");
+      if (step < SCHEDULE.length) void runFrom(step, linesRef.current, dilemma.trim());
+    } catch (e) { toast.error(e instanceof ApiError ? e.message : "פתיחת התקציב נכשלה"); }
+    finally { budgetLockRef.current = false; setBudgetBusy(false); }
+  };
 
   const runFrom = async (from: number, base: DebateLine[], text: string) => {
     if (!ready) { toast.error("לא נמצא מודל זמין בשרת"); return; }
+    if (needsBudget()) { setAskBudget(true); return; }
     if (busyRef.current) return;
     busyRef.current = true;
     const ctrl = new AbortController(); abortRef.current = ctrl;
@@ -176,13 +250,20 @@ function WarRoomPage() {
     if (!t) { toast.error("כתוב דילמה קודם"); return; }
     if (voice) unlock();
     // a new debate gets a fresh budget; the plan shown before the start is reused only if nothing was spent on it
+    savedLoadRef.current = false;
     if (router && (!debateRef.current || debateRef.current.used) && !(await openDebate(locks))) return;
-    commit([]); setStep(0); void runFrom(0, [], t);
+    commit([]); setStep(0); lastSnapRef.current = ""; setSavedInfo(null);
+    // save the debate on the server from its first moment; never blocks or delays the debate itself
+    void autosave.begin({ dilemma: t, intensity, budgetId: debateRef.current?.id }).then((id) => {
+      if (id) void navigate({ to: "/war-room", search: { d: id }, replace: true });
+    });
+    void runFrom(0, [], t);
   };
   // One question to one persona: a single model call with the whole debate as context.
   const ask = async () => {
     const q = question.trim(); const who = askTo;
     if (!q || !who || !ready || busyRef.current) return;
+    if (needsBudget()) { setAskBudget(true); return; }
     busyRef.current = true;
     const ctrl = new AbortController(); abortRef.current = ctrl;
     if (voiceRef.current) unlock();
@@ -229,10 +310,15 @@ function WarRoomPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="חדר התייעצות" actions={router ? (
-        <Link to="/consult-monitor" className="flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm hover:bg-accent" aria-label="ניטור מנהל המודלים">
-          <Activity className="size-4" /> ניטור
-        </Link>) : undefined} />
+      <PageHeader title="חדר התייעצות" actions={<>
+        <Link to="/consult-history" className="flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm hover:bg-accent" aria-label="היסטוריית דיונים">
+          <History className="size-4" /> היסטוריה
+        </Link>
+        {router && (
+          <Link to="/consult-monitor" className="flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm hover:bg-accent" aria-label="ניטור מנהל המודלים">
+            <Activity className="size-4" /> ניטור
+          </Link>)}
+      </>} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-5 p-4 md:p-6">
           <div className="grid grid-cols-3 gap-2 md:gap-4">
@@ -280,6 +366,7 @@ function WarRoomPage() {
           {(lines.length > 0 || running) && (
             <section className="flex flex-col gap-3">
               <p className="rounded-xl bg-muted p-3 text-sm"><b>הדילמה:</b> {dilemma}</p>
+              <SaveBadge state={autosave.state} onRetry={autosave.retry} updatedAt={savedInfo?.updatedAt} />
               {router && plan && <BudgetBar plan={plan} />}
               {[...lines, ...(live ? [{ persona: live.persona, text: reading ? "" : live.text, round: SCHEDULE[step]?.round ?? 1 }] : [])].map((l, i, arr) => {
                 const header = i === 0 || arr[i - 1]!.round !== l.round;
@@ -317,7 +404,7 @@ function WarRoomPage() {
                   className="flex min-h-11 items-center gap-2 rounded-xl border border-border px-4 text-sm"><Copy className="size-4" /> העתק פרוטוקול</button>
                 <button type="button" disabled={running} onClick={() => { if (voiceRef.current) unlock(); void runFrom(EXTRA_ROUND_FROM, linesRef.current, dilemma.trim()); }}
                   className="flex min-h-11 items-center gap-2 rounded-xl border border-border px-4 text-sm disabled:opacity-50"><Repeat className="size-4" /> סבב תגובות נוסף</button>
-                <button type="button" onClick={() => { commit([]); setStep(0); }} className="min-h-11 rounded-xl border border-border px-4 text-sm">דיון חדש</button>
+                <button type="button" onClick={() => { commit([]); setStep(0); autosave.reset(); setSavedInfo(null); lastSnapRef.current = ""; debateRef.current = null; savedLoadRef.current = false; if (router) void openDebate(locks); void navigate({ to: "/war-room", search: {}, replace: true }); }} className="min-h-11 rounded-xl border border-border px-4 text-sm">דיון חדש</button>
               </div>
               <div className="flex flex-col gap-2 border-t border-border pt-3">
                 <div className="flex items-center gap-2 text-sm font-bold"><MessageCircleQuestion className="size-4" /> שאלת המשך לדמות</div>
@@ -359,6 +446,8 @@ function WarRoomPage() {
           </div>
         </div>
       )}
+      <NewBudgetDialog open={askBudget} onOpenChange={(o) => { if (!budgetBusy) setAskBudget(o); }} busy={budgetBusy} onConfirm={() => void continueWithNewBudget()}
+        info={savedInfo} remainingReplies={Math.max(1, SCHEDULE.length - step)} />
     </div>
   );
 }
@@ -455,5 +544,52 @@ function TurnMeta({ meta, models }: { meta: NonNullable<DebateLine["meta"]>; mod
         </span>
       )}
     </div>
+  );
+}
+
+const SAVE_TEXT: Record<SaveState, string> = {
+  off: "", saving: "שומר…", saved: "נשמר", pending: "ממתין לשמירה…", offline: "אין חיבור: יישמר כשהחיבור יחזור",
+  conflict: "הדיון עודכן בחלון או במכשיר אחר. השמירה כאן נעצרה כדי לא לדרוס אותו.", error: "השמירה נכשלה.",
+};
+function SaveBadge({ state, onRetry, updatedAt }: { state: SaveState; onRetry: () => void; updatedAt?: number | undefined }) {
+  if (state === "off") return null;
+  const bad = state === "conflict" || state === "error" || state === "offline";
+  return (
+    <div className={cn("flex flex-wrap items-center gap-2 text-xs", bad ? "text-rose-600" : "text-muted-foreground")} role="status" aria-live="polite">
+      <span>{state === "saved" ? "✓ " : ""}{SAVE_TEXT[state]}{state === "saved" && updatedAt ? ` · נפתח מהשמירה מ-${new Date(updatedAt).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" })}` : ""}</span>
+      {state === "error" && <button type="button" onClick={onRetry} className="min-h-9 rounded-lg border border-border px-2 text-foreground">נסה שוב</button>}
+      {state === "conflict" && <button type="button" onClick={() => window.location.reload()} className="min-h-9 rounded-lg border border-border px-2 text-foreground">טען את הגרסה העדכנית</button>}
+    </div>
+  );
+}
+
+/** Explicit approval of a NEW $0.10 budget for a saved debate: shows what is left and what the rest is expected to cost first. */
+function NewBudgetDialog({ open, onOpenChange, onConfirm, busy, info, remainingReplies }: {
+  open: boolean; onOpenChange: (o: boolean) => void; onConfirm: () => void; busy: boolean;
+  info: { budgets: SavedBudget[]; costUsd: number } | null; remainingReplies: number;
+}) {
+  const last = info?.budgets.at(-1);
+  // conservative estimate from the measured live costs: about $0.005 per reply and $0.023 for Ronit's verdict (the last reply)
+  const est = Math.min(0.1, Math.max(0, remainingReplies - 1) * 0.005 + 0.023);
+  const money = (v: number) => `$${v < 0.01 ? v.toFixed(4) : v.toFixed(3)}`;
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent dir="rtl">
+        <AlertDialogHeader>
+          <AlertDialogTitle>להמשיך עם תקציב חדש?</AlertDialogTitle>
+          <AlertDialogDescription asChild>
+            <div className="flex flex-col gap-1 text-right text-sm">
+              <span>נותר בתקציב הנוכחי: <b dir="ltr">{last ? money(last.remainingUsd) : "$0"}</b>{last ? ` מתוך ${money(last.budgetUsd)}` : ""}</span>
+              <span>עלות משוערת להמשך הדיון: <b dir="ltr">~{money(est)}</b> (הערכה)</span>
+              <span>ייפתח תקציב חדש של <b dir="ltr">$0.10</b>. השרת לא יאפשר לעבור אותו.</span>
+            </div>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={busy}>ביטול</AlertDialogCancel>
+          <AlertDialogAction disabled={busy} onClick={(e) => { e.preventDefault(); onConfirm(); }}>{busy ? "פותח…" : "פתח תקציב והמשך"}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
