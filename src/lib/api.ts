@@ -674,6 +674,15 @@ export async function sendTestPush(): Promise<void> {
   await request("/api/push/test", postJson({}));
 }
 
+// ---------- Open tasks (Hermes task table): GET /api/tasks/open ----------
+export interface OpenTask { id: string; task: string; due: string; priority: string }
+/** Open tasks from the server task table (read-only; done/snooze happen on /tasks/snooze). */
+export async function getOpenTasks(): Promise<OpenTask[]> {
+  if (isMockMode()) return mockDelay([{ id: "t5", task: "בדיקת כפתורים", due: "2026-11-30 11:13", priority: "רגילה" }], 50);
+  const r = await json<{ tasks?: OpenTask[] }>("/api/tasks/open", { cache: "no-store" }, { retries: 0 });
+  return r.tasks ?? [];
+}
+
 // ---------- Notification center: GET /api/notifications ----------
 export type NotificationSource = "hermes" | "openclaw" | "video" | "system";
 export interface AppNotification { id: string; title: string; body: string; url: string; source: NotificationSource; at: number; read: boolean }

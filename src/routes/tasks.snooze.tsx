@@ -205,7 +205,7 @@ function TasksSnoozePage() {
   return (
     <div dir="rtl" className="mx-auto flex min-h-screen w-full max-w-md flex-col gap-4 bg-background p-4 text-foreground">
       <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold">המשימות מההתראה</h1>
+        <h1 className="text-lg font-semibold">{wanted.length ? "המשימות מההתראה" : "המשימות הפתוחות"}</h1>
         <button type="button" onClick={finish} className="text-sm text-muted-foreground">סגור</button>
       </div>
 
