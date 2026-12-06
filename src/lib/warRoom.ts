@@ -2,7 +2,17 @@
 export type PersonaId = "maverick" | "skeptic" | "strategist";
 export type Intensity = "calm" | "heated";
 export interface Persona { id: PersonaId; name: string; role: string; color: string; brief: string; style: string }
-export interface DebateLine { persona: PersonaId | "ceo"; text: string; round: number }
+export interface DebateLine {
+  persona: PersonaId | "ceo"; text: string; round: number;
+  /** Set when the model router answered: which model, what it actually cost, and the id used for a rating. */
+  meta?: { turnId?: string | undefined; model?: string | undefined; costUsd?: number | undefined; costBasis?: string | undefined; fallbackFrom?: string | null | undefined };
+}
+/** The router role of a turn: openings, crossfire, the verdict, follow-up questions. */
+export function consultRole(persona: PersonaId, round: number): "opening" | "critique" | "verdict" | "followup" {
+  if (round >= 4) return "followup";
+  if (round === 1) return "opening";
+  return persona === "strategist" ? "verdict" : "critique";
+}
 
 export const PERSONAS: Persona[] = [
   { id: "maverick", name: "אריאל", role: "צמיחה ושיווק", color: "emerald", brief: "אופטימי ונועז, מזהה הזדמנויות, חושב בגדול ומציע רעיונות יצירתיים וויראליים.", style: "מדבר מהר ובאנרגיה, משפטים קצרים וחדים, משתמש בדוגמה מוחשית או בדימוי מהשוק, ותמיד מציע צעד ראשון שאפשר לעשות כבר השבוע." },

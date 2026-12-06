@@ -1,14 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { Copy, Loader2, MessageCircleQuestion, Play, Repeat, Send, SkipForward, Square, Volume2, VolumeX } from "lucide-react";
+import { Copy, Cpu, Loader2, Lock, MessageCircleQuestion, Play, Repeat, Send, SkipForward, Square, ThumbsDown, ThumbsUp, Volume2, VolumeX } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/app/PageHeader";
-import { ApiError, debateTurn, getModels } from "@/lib/api";
+import {
+  ApiError, ConsultError, consultApprove, consultFeedback, consultLock, consultOpenDebate, consultStatus, consultTurn, debateTurn, getModels,
+  type ConsultPlan, type ConsultStatus,
+} from "@/lib/api";
 import { useServerSpeech } from "@/hooks/use-server-speech";
 import {
-  EXTRA_ROUND_FROM, PERSONAS, ROUND_LABELS, SCHEDULE, briefToText, followUpPrompt, personaById, positionsTable, speechForLine, systemPrompt, transcriptPrompt,
+  EXTRA_ROUND_FROM, PERSONAS, ROUND_LABELS, SCHEDULE, briefToText, consultRole, followUpPrompt, personaById, positionsTable, speechForLine, systemPrompt, transcriptPrompt,
   type DebateLine, type Intensity, type PersonaId,
 } from "@/lib/warRoom";
 import { cn } from "@/lib/utils";
@@ -42,6 +45,11 @@ function WarRoomPage() {
   const [reading, setReading] = useState<DebateLine["persona"] | null>(null);
   const [readingIdx, setReadingIdx] = useState<number | null>(null);
   const [model, setModel] = useState<string | null>(null);
+  // Model router (server feature flag). null = the existing single-model path, unchanged.
+  const [router, setRouter] = useState<ConsultStatus | null>(null);
+  const [plan, setPlan] = useState<ConsultPlan | null>(null);
+  const [locks, setLocks] = useState<Partial<Record<PersonaId, string>>>({});
+  const debateRef = useRef<{ id: string; used: boolean } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const linesRef = useRef<DebateLine[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
@@ -71,6 +79,7 @@ function WarRoomPage() {
 
   useEffect(() => {
     getModels().then((r) => setModel(r.defaultModel ?? r.models[0]?.id ?? null)).catch(() => setModel(null));
+    consultStatus().then((s) => { if (s) { setRouter(s); void openDebate({}); } });
     return () => { abortRef.current?.abort(); stop(); };
   }, [stop]);
   useEffect(() => {
@@ -80,8 +89,52 @@ function WarRoomPage() {
 
   const commit = (next: DebateLine[]) => { linesRef.current = next; setLines(next); };
 
+  // ---------- model router ----------
+  const openDebate = async (l: Partial<Record<PersonaId, string>>): Promise<boolean> => {
+    try {
+      const p = await consultOpenDebate(l as Record<string, string>);
+      debateRef.current = { id: p.debateId, used: false }; setPlan(p); return true;
+    } catch (e) { toast.error(e instanceof ApiError ? e.message : "מנהל המודלים לא זמין"); return false; }
+  };
+  const changeLock = async (persona: PersonaId, m: string | null) => {
+    const next = { ...locks }; if (m) next[persona] = m; else delete next[persona];
+    setLocks(next);
+    const d = debateRef.current; if (!d) return;
+    try { setPlan(await consultLock(d.id, persona, m)); } catch (e) { toast.error(e instanceof ApiError ? e.message : "הנעילה נכשלה"); }
+  };
+  const routerError = (e: ConsultError, persona: PersonaId) => {
+    const d = debateRef.current; const info = e.info;
+    if (info.error === "budget_exceeded" && d) {
+      toast.error(e.message, { duration: 15000, action: { label: "אשר עוד $0.10", onClick: () => {
+        consultApprove(d.id, 0.1).then((p) => { setPlan(p); toast.success("אושר. לחץ ▶ כדי להמשיך"); })
+          .catch((x) => toast.error(x instanceof ApiError ? x.message : "האישור נכשל"));
+      } } });
+      return;
+    }
+    const sug = info.suggest;
+    if (String(info.error).startsWith("locked_model_") && sug?.model) {
+      toast.error(e.message, { duration: 15000, action: { label: `החלף ל-${sug.label ?? sug.model}`, onClick: () => { void changeLock(persona, sug.model!).then(() => toast.success("הוחלף. לחץ ▶ כדי להמשיך")); } } });
+      return;
+    }
+    toast.error(e.message);
+  };
+  /** One turn through the router when it is on; otherwise the existing /api/chat call. */
+  const callModel = async (persona: PersonaId, round: number, system: string, user: string, turnIndex: number, onDelta: (t: string) => void, signal: AbortSignal)
+    : Promise<{ text: string; meta?: DebateLine["meta"] }> => {
+    const d = debateRef.current;
+    if (router && d) {
+      d.used = true;
+      const r = await consultTurn({ debateId: d.id, persona, role: consultRole(persona, round), system, user }, onDelta, signal);
+      if (typeof r.meta.spentUsd === "number") setPlan((p) => (p ? { ...p, spentUsd: r.meta.spentUsd! } : p));
+      return { text: r.text, meta: { turnId: r.meta.turnId, model: r.meta.model, costUsd: r.meta.costUsd, costBasis: r.meta.costBasis, fallbackFrom: r.meta.fallbackFrom } };
+    }
+    if (!model) throw new ApiError("לא נמצא מודל זמין בשרת");
+    return { text: await debateTurn({ system, user, model, personaId: persona, turnIndex }, onDelta, signal) };
+  };
+  const ready = !!model || !!router;
+
   const runFrom = async (from: number, base: DebateLine[], text: string) => {
-    if (!model) { toast.error("לא נמצא מודל זמין בשרת"); return; }
+    if (!ready) { toast.error("לא נמצא מודל זמין בשרת"); return; }
     if (busyRef.current) return;
     busyRef.current = true;
     const ctrl = new AbortController(); abortRef.current = ctrl;
@@ -97,36 +150,39 @@ function WarRoomPage() {
         setStep(i);
         setLive({ persona, text: "" });
         const turnIndex = SCHEDULE.slice(0, i).filter((s) => s.persona === persona).length;
-        const out = await debateTurn(
-          { system: systemPrompt(personaById(persona), intensity, round), user: transcriptPrompt(text, acc), model, personaId: persona, turnIndex },
-          (t) => setLive({ persona, text: t }), ctrl.signal,
-        );
+        const out = await callModel(persona, round, systemPrompt(personaById(persona), intensity, round), transcriptPrompt(text, acc), turnIndex,
+          (t) => setLive({ persona, text: t }), ctrl.signal);
         if (ctrl.signal.aborted) return;
         await Promise.race([reader, aborted]); // the previous speaker finishes before this reply appears
         if (ctrl.signal.aborted) return;
-        acc = [...acc, { persona, round, text: out }];
+        acc = [...acc, { persona, round, text: out.text, ...(out.meta ? { meta: out.meta } : {}) }];
         commit(acc); setLive(null); setStep(i + 1);
         if (voiceRef.current) reader = read(acc[acc.length - 1]!, acc.length - 1);
       }
       await Promise.race([reader, aborted]);
     } catch (e) {
-      if (!ctrl.signal.aborted) toast.error(e instanceof ApiError ? e.message : "הדיון נעצר בגלל שגיאה");
+      if (!ctrl.signal.aborted) {
+        if (e instanceof ConsultError) routerError(e, SCHEDULE[Math.min(linesRef.current.length, SCHEDULE.length - 1)]?.persona ?? "strategist");
+        else toast.error(e instanceof ApiError ? e.message : "הדיון נעצר בגלל שגיאה");
+      }
     } finally {
       busyRef.current = false;
       setLive(null); setRunning(false); setReading(null); setReadingIdx(null);
     }
   };
 
-  const start = () => {
+  const start = async () => {
     const t = dilemma.trim();
     if (!t) { toast.error("כתוב דילמה קודם"); return; }
     if (voice) unlock();
+    // a new debate gets a fresh budget; the plan shown before the start is reused only if nothing was spent on it
+    if (router && (!debateRef.current || debateRef.current.used) && !(await openDebate(locks))) return;
     commit([]); setStep(0); void runFrom(0, [], t);
   };
   // One question to one persona: a single model call with the whole debate as context.
   const ask = async () => {
     const q = question.trim(); const who = askTo;
-    if (!q || !who || !model || busyRef.current) return;
+    if (!q || !who || !ready || busyRef.current) return;
     busyRef.current = true;
     const ctrl = new AbortController(); abortRef.current = ctrl;
     if (voiceRef.current) unlock();
@@ -136,17 +192,19 @@ function WarRoomPage() {
     let answered = false;
     commit(withQ); setQuestion(""); setRunning(true); setLive({ persona: who, text: "" });
     try {
-      const out = await debateTurn({ system: followUpPrompt(p, intensity), user: transcriptPrompt(dilemma.trim(), withQ), model, personaId: who, turnIndex: 9 },
+      const out = await callModel(who, 4, followUpPrompt(p, intensity), transcriptPrompt(dilemma.trim(), withQ), 9,
         (t) => setLive({ persona: who, text: t }), ctrl.signal);
       if (ctrl.signal.aborted) return;
-      const next = [...withQ, { persona: who, round: 4, text: out }];
+      const next = [...withQ, { persona: who, round: 4, text: out.text, ...(out.meta ? { meta: out.meta } : {}) }];
       commit(next); setLive(null); answered = true;
       if (voiceRef.current) {
         const aborted = new Promise<void>((r) => ctrl.signal.addEventListener("abort", () => r(), { once: true }));
         await Promise.race([read(next[next.length - 1]!, next.length - 1), aborted]);
       }
     } catch (e) {
-      if (!ctrl.signal.aborted) toast.error(e instanceof ApiError ? e.message : "השאלה לא נענתה בגלל שגיאה");
+      if (!ctrl.signal.aborted) {
+        if (e instanceof ConsultError) routerError(e, who); else toast.error(e instanceof ApiError ? e.message : "השאלה לא נענתה בגלל שגיאה");
+      }
     } finally {
       // No answer (error or stop): take the question back out of the debate and return it to the box, so a retry never duplicates it.
       if (!answered) { commit(before); setQuestion(q); }
@@ -208,7 +266,8 @@ function WarRoomPage() {
                   {voice ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />} הקראה קולית
                 </button>
               </div>
-              <button type="button" onClick={start} disabled={!model}
+              {router && plan && <PlanCard plan={plan} router={router} locks={locks} onLock={changeLock} disabled={running} />}
+              <button type="button" onClick={() => void start()} disabled={!ready}
                 className="flex h-12 items-center justify-center gap-2 rounded-xl bg-primary font-bold text-primary-foreground disabled:opacity-50">
                 <Play className="size-4" /> התחל דיון
               </button>
@@ -218,12 +277,13 @@ function WarRoomPage() {
           {(lines.length > 0 || running) && (
             <section className="flex flex-col gap-3">
               <p className="rounded-xl bg-muted p-3 text-sm"><b>הדילמה:</b> {dilemma}</p>
+              {router && plan && <BudgetBar plan={plan} />}
               {[...lines, ...(live ? [{ persona: live.persona, text: reading ? "" : live.text, round: SCHEDULE[step]?.round ?? 1 }] : [])].map((l, i, arr) => {
                 const header = i === 0 || arr[i - 1]!.round !== l.round;
                 return (
                   <div key={i} id={`wr-line-${i}`}>
                     {header && l.persona !== "ceo" && <div className="my-2 text-center text-xs font-bold text-muted-foreground">— סיבוב {l.round}: {ROUND_LABELS[l.round]} —</div>}
-                    <Bubble line={l} active={i === readingIdx} />
+                    <Bubble line={l} active={i === readingIdx} models={router?.models} />
                   </div>
                 );
               })}
@@ -300,7 +360,7 @@ function WarRoomPage() {
   );
 }
 
-function Bubble({ line, active }: { line: DebateLine; active?: boolean }) {
+function Bubble({ line, active, models }: { line: DebateLine; active?: boolean; models?: ConsultStatus["models"] | undefined }) {
   if (line.persona === "ceo") return <div className="mr-auto max-w-[85%] rounded-2xl bg-primary p-3 text-sm text-primary-foreground"><b>המנכ״ל:</b> {line.text}</div>;
   const p = personaById(line.persona); const c = COLORS[p.color]!;
   return (
@@ -309,6 +369,88 @@ function Bubble({ line, active }: { line: DebateLine; active?: boolean }) {
       {line.text
         ? <div className="prose prose-sm max-w-none dark:prose-invert"><ReactMarkdown remarkPlugins={[remarkGfm]}>{line.text}</ReactMarkdown></div>
         : <div className="flex h-5 items-center gap-1" aria-label={`${p.name} מכין תשובה`}>{[0, 1, 2].map((d) => <span key={d} className={cn("size-1.5 animate-bounce rounded-full bg-current", c.text)} style={{ animationDelay: `${d * 0.15}s` }} />)}</div>}
+      {line.meta?.model && <TurnMeta meta={line.meta} models={models} />}
+    </div>
+  );
+}
+
+const usd = (v: number | null | undefined) => (typeof v === "number" ? `$${v < 0.01 ? v.toFixed(4) : v.toFixed(3)}` : "—");
+const ROLE_HE: Record<string, string> = { opening: "פתיחה", critique: "עימות", verdict: "פסיקה", followup: "שאלות המשך", expert: "מומחה" };
+const labelOf = (id: string | undefined, models?: ConsultStatus["models"]) => models?.find((m) => m.id === id)?.label ?? id ?? "";
+
+/** Which model each persona gets, why, and what it is expected to cost. Locks are per persona; the server enforces the budget. */
+function PlanCard({ plan, router, locks, onLock, disabled }: {
+  plan: ConsultPlan; router: ConsultStatus; locks: Partial<Record<PersonaId, string>>; onLock: (p: PersonaId, m: string | null) => void; disabled?: boolean;
+}) {
+  const priced = router.models.filter((m) => m.priceVerified);
+  return (
+    <details className="rounded-xl border border-border bg-background p-3 text-sm" open>
+      <summary className="flex cursor-pointer items-center gap-2 font-bold">
+        <Cpu className="size-4" /> מנהל המודלים
+        <span className="mr-auto text-xs font-normal text-muted-foreground">צפי {usd(plan.estimatedDebateUsd)} מתוך {usd(plan.budgetUsd)}</span>
+      </summary>
+      <div className="mt-3 flex flex-col gap-3">
+        {PERSONAS.map((p) => {
+          const row = plan.personas[p.id]; const c = COLORS[p.color]!;
+          return (
+            <div key={p.id} className="flex flex-col gap-1.5 border-t border-border pt-2 first:border-t-0 first:pt-0">
+              <div className="flex items-center gap-2">
+                <b className={c.text}>{p.name}</b>
+                {row?.locked && <Lock className="size-3.5 text-muted-foreground" aria-label="נעול" />}
+                <select aria-label={`מודל ל${p.name}`} disabled={disabled} value={locks[p.id] ?? ""}
+                  onChange={(e) => onLock(p.id, e.target.value || null)}
+                  className="mr-auto h-9 max-w-[60%] rounded-lg border border-border bg-background px-2 text-xs">
+                  <option value="">אוטומטי (מומלץ)</option>
+                  {priced.map((m) => <option key={m.id} value={m.id}>🔒 {m.label}{m.usdPer1M ? ` · $${m.usdPer1M[0]}/$${m.usdPer1M[1]}` : ""}</option>)}
+                </select>
+              </div>
+              {Object.entries(row?.roles ?? {}).map(([role, pick]) => (
+                <div key={role} className="text-xs text-muted-foreground">
+                  {pick ? <>
+                    <span className="font-medium text-foreground">{ROLE_HE[role]}: {pick.label}</span> · {usd(pick.estUsd)}
+                    {pick.qualityBasis && <span className="mx-1 rounded bg-muted px-1">{pick.qualityBasis === "measured" ? `נמדד (${pick.rated})` : "דירוג ראשוני"}</span>}
+                    <div>{pick.reason}</div>
+                  </> : <span>{ROLE_HE[role]}: אין מודל עם מחיר מאומת כרגע</span>}
+                </div>
+              ))}
+            </div>
+          );
+        })}
+        <p className="text-xs text-muted-foreground">התקציב נאכף בשרת. מודל נעול לא יוחלף בלי אישורך.</p>
+      </div>
+    </details>
+  );
+}
+
+function BudgetBar({ plan }: { plan: ConsultPlan }) {
+  const pct = Math.min(100, Math.round((plan.spentUsd / Math.max(plan.budgetUsd, 1e-9)) * 100));
+  return (
+    <div className="flex items-center gap-2 text-xs text-muted-foreground" aria-label="תקציב הדיון">
+      <Cpu className="size-3.5" /> {usd(plan.spentUsd)} מתוך {usd(plan.budgetUsd)}
+      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted"><div className={cn("h-full", pct > 85 ? "bg-rose-500" : "bg-primary")} style={{ width: `${pct}%` }} /></div>
+    </div>
+  );
+}
+
+function TurnMeta({ meta, models }: { meta: NonNullable<DebateLine["meta"]>; models?: ConsultStatus["models"] | undefined }) {
+  const [rated, setRated] = useState<1 | -1 | null>(null);
+  const sentRef = useRef(false); // synchronous: two taps in the same frame send one rating
+  const rate = (v: 1 | -1) => {
+    if (!meta.turnId || sentRef.current) return;
+    sentRef.current = true; setRated(v);
+    consultFeedback(meta.turnId, v).catch(() => { sentRef.current = false; setRated(null); toast.error("הדירוג לא נשמר"); });
+  };
+  return (
+    <div className="mt-1.5 flex items-center gap-2 text-[11px] text-muted-foreground">
+      <span>{labelOf(meta.model, models)} · {meta.costBasis === "worst_case" ? "≤" : ""}{usd(meta.costUsd)}{meta.fallbackFrom ? ` · גיבוי במקום ${labelOf(meta.fallbackFrom, models)}` : ""}</span>
+      {meta.turnId && (
+        <span className="mr-auto flex gap-1">
+          <button type="button" onClick={() => rate(1)} disabled={!!rated} aria-label="תשובה טובה" aria-pressed={rated === 1}
+            className={cn("grid size-7 place-items-center rounded-md", rated === 1 ? "text-primary" : "hover:bg-accent")}><ThumbsUp className="size-3.5" /></button>
+          <button type="button" onClick={() => rate(-1)} disabled={!!rated} aria-label="תשובה חלשה" aria-pressed={rated === -1}
+            className={cn("grid size-7 place-items-center rounded-md", rated === -1 ? "text-rose-600" : "hover:bg-accent")}><ThumbsDown className="size-3.5" /></button>
+        </span>
+      )}
     </div>
   );
 }

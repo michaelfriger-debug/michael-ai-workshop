@@ -1140,3 +1140,100 @@ export async function debateTurn(
   }
   return streamChat({ model: body.model, messages: [{ role: "system", content: body.system }, { role: "user", content: body.user }] }, onDelta, signal);
 }
+
+// ---------- Consultation room model router: /api/consult/* ----------
+// The server picks a model per persona and role (rules + measured data, no AI call), and enforces the per-debate budget
+// itself (parallel requests, retries and follow-ups included). The browser only shows the plan, sends locks and ratings.
+// Off on the server (feature flag) or unreachable -> consultStatus() is null and the room keeps the existing /api/chat path.
+export type ConsultRole = "opening" | "critique" | "verdict" | "followup" | "expert";
+export interface ConsultPick {
+  model: string; label: string; role: ConsultRole; reason: string; estUsd: number | null; worstUsd?: number | null;
+  provider?: string; quality?: number; qualityBasis?: "initial" | "measured"; rated?: number; priceVerified?: boolean;
+}
+export interface ConsultPlan {
+  debateId?: string; estimatedDebateUsd: number; budgetUsd: number; spentUsd: number;
+  personas: Record<string, { locked: string | null; roles: Partial<Record<ConsultRole, ConsultPick | null>> }>;
+}
+export interface ConsultModel { id: string; label: string; provider: string; priceVerified: boolean; usdPer1M: [number, number] | null }
+export interface ConsultStatus { enabled: boolean; budgetUsd: number; models: ConsultModel[] }
+export interface ConsultTurnMeta { turnId?: string | undefined; model?: string | undefined; costUsd?: number | undefined; costBasis?: string | undefined; fallbackFrom?: string | null | undefined; spentUsd?: number | undefined }
+export interface ConsultErrorInfo {
+  error?: string | undefined; available?: number | undefined; needed?: number | undefined; hardCapUsd?: number | undefined; model?: string | undefined;
+  suggest?: { model?: string; label?: string; estUsd?: number | null } | null | undefined;
+}
+export class ConsultError extends ApiError {
+  constructor(message: string, status: number, public info: ConsultErrorInfo) { super(message, status); }
+}
+const usd = (v: unknown) => (typeof v === "number" ? `$${v.toFixed(v < 0.01 ? 4 : 3)}` : "");
+function consultMessage(status: number, info: ConsultErrorInfo): string {
+  switch (info.error) {
+    case "budget_exceeded": return `התקציב של הדיון נגמר (נותרו ${usd(info.available)}, נדרשים עד ${usd(info.needed)}). אפשר לאשר תוספת.`;
+    case "over_hard_cap": return `הגעת לתקרה הקשיחה של ${usd(info.hardCapUsd)} לדיון.`;
+    case "locked_model_failed": case "locked_model_unavailable": return `המודל הנעול (${info.model ?? ""}) לא זמין כרגע. הוא לא הוחלף בלי אישורך.`;
+    case "no_model_available": return "אין כרגע מודל עם מחיר מאומת. נסה שוב בעוד כמה דקות.";
+    case "models_failed": return "שני מודלים נכשלו ברצף. נסה שוב.";
+    case "router_disabled": case "router_unavailable": return "מנהל המודלים כבוי בשרת.";
+    default: return hebrewError(status, info.error);
+  }
+}
+async function consultFetch(path: string, init: RequestInit = {}, timeoutMs = TIMEOUT_MS, signal?: AbortSignal): Promise<Response> {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  let res: Response;
+  try { res = await fetch(path, { ...init, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }); }
+  catch {
+    if (signal?.aborted) throw new ApiError("הבקשה בוטלה", 0);
+    if (timeout.aborted) throw new ApiError(hebrewError(408), 408);
+    throw new ApiError(hebrewError(undefined));
+  }
+  if (res.ok) return res;
+  let info: ConsultErrorInfo = {};
+  try { info = (await res.json()) as ConsultErrorInfo; } catch { /* not JSON */ }
+  throw new ConsultError(consultMessage(res.status, info), res.status, info);
+}
+const consultJson = async <T,>(path: string, body?: unknown): Promise<T> =>
+  (await (await consultFetch(path, body === undefined ? {} : postJson(body))).json()) as T;
+
+/** null = use the existing path (router off, unreachable, or demo mode). Never throws. */
+export async function consultStatus(): Promise<ConsultStatus | null> {
+  if (isMockMode()) return null;
+  try { const s = await consultJson<ConsultStatus>("/api/consult/status"); return s && s.enabled ? s : null; } catch { return null; }
+}
+export const consultOpenDebate = (locks: Record<string, string>) => consultJson<ConsultPlan & { debateId: string }>("/api/consult/debate", { locks });
+export const consultLock = (debateId: string, persona: string, model: string | null) => consultJson<ConsultPlan>(`/api/consult/debate/${enc(debateId)}/locks`, { persona, model });
+export const consultApprove = (debateId: string, addUsd: number) => consultJson<ConsultPlan>(`/api/consult/debate/${enc(debateId)}/approve`, { addUsd });
+export const consultFeedback = (turnId: string, rating: 1 | -1) => consultJson<{ ok: boolean }>("/api/consult/feedback", { turnId, rating });
+
+/** One routed debate turn: streams the answer like /api/chat and returns the server's record of what it cost. */
+export async function consultTurn(
+  body: { debateId: string; persona: string; role: ConsultRole; system: string; user: string },
+  onDelta: (fullText: string) => void,
+  signal?: AbortSignal,
+): Promise<{ text: string; meta: ConsultTurnMeta }> {
+  const res = await consultFetch("/api/consult/turn", postJson(body), 180_000, signal);
+  if (!res.body) throw new ApiError("הדפדפן לא תומך בהזרמת תשובות");
+  const reader = res.body.getReader(); const decoder = new TextDecoder("utf-8");
+  let buffer = "", text = "", interrupted = false; const meta: ConsultTurnMeta = {};
+  try {
+    for (;;) {
+      const { value, done } = await reader.read(); if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n"); buffer = lines.pop() || "";
+      for (const line of lines) {
+        const t = line.trim(); if (!t.startsWith("data:")) continue;
+        const p = t.slice(5).trim(); if (!p || p === "[DONE]") continue;
+        try {
+          const j = JSON.parse(p);
+          if (j?.consult) { if (j.consult.error) interrupted = true; else Object.assign(meta, j.consult); continue; }
+          const d = j?.choices?.[0]?.delta?.content;
+          if (d) { text += d; onDelta(text); }
+        } catch { /* incomplete chunk */ }
+      }
+    }
+  } catch {
+    if (signal?.aborted) throw new ApiError("הבקשה בוטלה", 0);
+    throw new ApiError("החיבור לשרת נקטע באמצע התשובה. נסה שוב.");
+  }
+  if (interrupted) throw new ApiError("התשובה נקטעה באמצע. נסה שוב.");
+  if (!text.trim()) throw new ApiError("לא התקבלה תשובה מהשרת");
+  return { text, meta };
+}
