@@ -1173,6 +1173,8 @@ function consultMessage(status: number, info: ConsultErrorInfo): string {
     case "no_model_available": return "אין כרגע מודל עם מחיר מאומת. נסה שוב בעוד כמה דקות.";
     case "models_failed": return "שני מודלים נכשלו ברצף. נסה שוב.";
     case "router_disabled": case "router_unavailable": return "מנהל המודלים כבוי בשרת.";
+    case "auth": return "אין הרשאה: הנתונים זמינים רק למנהל המחובר.";
+    case "origin": return "הבקשה נחסמה: מקור לא מורשה.";
     default: return hebrewError(status, info.error);
   }
 }
@@ -1237,3 +1239,30 @@ export async function consultTurn(
   if (!text.trim()) throw new ApiError("לא התקבלה תשובה מהשרת");
   return { text, meta };
 }
+
+// ---------- Consultation room monitoring: GET /api/consult/monitor (owner only on the server; numbers only, no debate text) ----------
+export interface ConsultMonGroup {
+  key: string; replies: number; ok: number; failed: number; truncated: number; costUsd: number; avgCostUsd: number | null;
+  ttftP50: number | null; ttftP90: number | null; totalP50: number | null; totalP90: number | null; overWorst: number; noCostData: number;
+}
+export interface ConsultMonDebate {
+  id: string; createdAt: number; replies: number; failed: number; truncated: number; spentUsd: number; budgetUsd: number;
+  usedPct: number | null; reservedUsd: number; refusals: number; overBudget: boolean;
+}
+export interface ConsultMonAlert { key: string; kind: string; title: string; text: string; state: "open" | "closed"; firstAt: number; lastAt: number; count: number; notifiedAt: number | null; ackedAt: number | null }
+export interface ConsultMonitor {
+  days: number; from: number; generatedAt: number;
+  totals: { replies: number; failed: number; truncated: number; costUsd: number; debates: number; budgetRefusals: number; overBudgetDebates: number; overWorst: number; todayUsd: number };
+  byModel: ConsultMonGroup[]; byPersona: ConsultMonGroup[]; byRole: ConsultMonGroup[];
+  byDay: { day: string; replies: number; failed: number; costUsd: number }[];
+  debates: ConsultMonDebate[]; alerts: ConsultMonAlert[];
+  thresholds: { dailySpendUsd: number; debateWarnPct: number; failStreak: number; truncPer24h: number; spikeFactor: number; maxPushPerDay: number };
+}
+export async function consultMonitor(days: number): Promise<ConsultMonitor> {
+  if (isMockMode()) {
+    const { mockConsultMonitor } = await import("@/mocks/consultMonitor");
+    return mockDelay(mockConsultMonitor(days), 200);
+  }
+  return (await (await consultFetch(`/api/consult/monitor?days=${enc(String(days))}`, { cache: "no-store" })).json()) as ConsultMonitor;
+}
+export const consultAckAlert = (key: string) => consultJson<{ ok: boolean }>("/api/consult/monitor/ack", { key });

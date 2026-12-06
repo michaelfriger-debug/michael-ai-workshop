@@ -1,6 +1,6 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { Copy, Cpu, Loader2, Lock, MessageCircleQuestion, Play, Repeat, Send, SkipForward, Square, ThumbsDown, ThumbsUp, Volume2, VolumeX } from "lucide-react";
+import { Activity, Copy, Cpu, Loader2, Lock, MessageCircleQuestion, Play, Repeat, Send, SkipForward, Square, ThumbsDown, ThumbsUp, Volume2, VolumeX } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
@@ -229,7 +229,10 @@ function WarRoomPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="חדר התייעצות" />
+      <PageHeader title="חדר התייעצות" actions={router ? (
+        <Link to="/consult-monitor" className="flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm hover:bg-accent" aria-label="ניטור מנהל המודלים">
+          <Activity className="size-4" /> ניטור
+        </Link>) : undefined} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-5 p-4 md:p-6">
           <div className="grid grid-cols-3 gap-2 md:gap-4">
