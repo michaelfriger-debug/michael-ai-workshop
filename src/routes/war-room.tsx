@@ -40,6 +40,7 @@ function WarRoomPage() {
   const [voice, setVoice] = useState(false);
   // Who is being read aloud right now: the highlight follows the voice, not the next speaker in line.
   const [reading, setReading] = useState<DebateLine["persona"] | null>(null);
+  const [readingIdx, setReadingIdx] = useState<number | null>(null);
   const [model, setModel] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const linesRef = useRef<DebateLine[]>([]);
@@ -50,7 +51,10 @@ function WarRoomPage() {
     getModels().then((r) => setModel(r.defaultModel ?? r.models[0]?.id ?? null)).catch(() => setModel(null));
     return () => { abortRef.current?.abort(); stop(); };
   }, [stop]);
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [lines, live]);
+  useEffect(() => {
+    if (readingIdx !== null) document.getElementById(`wr-line-${readingIdx}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    else endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [lines, live, readingIdx]);
 
   const commit = (next: DebateLine[]) => { linesRef.current = next; setLines(next); };
 
@@ -59,6 +63,10 @@ function WarRoomPage() {
     const ctrl = new AbortController(); abortRef.current = ctrl;
     setRunning(true);
     let acc = base;
+    // Reading of the previous reply runs while the next reply is being written, so there is no silent gap.
+    // A stopped reading never resolves, so every wait also ends when the debate is aborted.
+    const aborted = new Promise<void>((r) => ctrl.signal.addEventListener("abort", () => r(), { once: true }));
+    let reader: Promise<void> = Promise.resolve();
     try {
       for (let i = from; i < SCHEDULE.length; i++) {
         const { persona, round } = SCHEDULE[i]!;
@@ -69,18 +77,22 @@ function WarRoomPage() {
           { system: systemPrompt(personaById(persona), intensity, round), user: transcriptPrompt(text, acc), model, personaId: persona, turnIndex },
           (t) => setLive({ persona, text: t }), ctrl.signal,
         );
+        if (ctrl.signal.aborted) return;
+        await Promise.race([reader, aborted]); // the previous speaker finishes before this reply appears
+        if (ctrl.signal.aborted) return;
         acc = [...acc, { persona, round, text: out }];
         commit(acc); setLive(null); setStep(i + 1);
-        if (voice && !ctrl.signal.aborted) {
-          setReading(persona);
-          try { await speak(`${personaById(persona).name}: ${out}`); } finally { setReading(null); }
+        if (voice) {
+          const idx = acc.length - 1;
+          setReading(persona); setReadingIdx(idx);
+          reader = speak(`${personaById(persona).name}: ${out}`).finally(() => { setReading(null); setReadingIdx(null); });
         }
-        if (ctrl.signal.aborted) return;
       }
+      await Promise.race([reader, aborted]);
     } catch (e) {
       if (!ctrl.signal.aborted) toast.error(e instanceof ApiError ? e.message : "הדיון נעצר בגלל שגיאה");
     } finally {
-      setLive(null); setRunning(false); setReading(null);
+      setLive(null); setRunning(false); setReading(null); setReadingIdx(null);
     }
   };
 
@@ -90,7 +102,7 @@ function WarRoomPage() {
     if (voice) unlock();
     commit([]); setStep(0); void runFrom(0, [], t);
   };
-  const halt = () => { abortRef.current?.abort(); stop(); setRunning(false); setLive(null); setReading(null); };
+  const halt = () => { abortRef.current?.abort(); stop(); setRunning(false); setLive(null); setReading(null); setReadingIdx(null); };
   const intervene = () => {
     const t = note.trim(); if (!t) return;
     halt();
@@ -115,10 +127,13 @@ function WarRoomPage() {
             {PERSONAS.map((p) => {
               const c = COLORS[p.color]!; const on = speaking === p.id;
               return (
-                <div key={p.id} className={cn("flex flex-col items-center gap-1 rounded-2xl border border-border p-3 text-center transition", c.bg, on && `ring-2 ${c.ring} shadow-lg`)}>
+                <div key={p.id} aria-current={on ? "true" : undefined} className={cn("flex flex-col items-center gap-1 rounded-2xl border border-border p-3 text-center transition duration-300", c.bg, on ? `scale-[1.03] ring-2 ${c.ring} shadow-lg` : running && "opacity-60")}>
                   <div className={cn("grid size-12 place-items-center rounded-full bg-background text-lg font-bold", c.text, on && "animate-pulse")}>{p.name[0]}</div>
                   <div className="text-sm font-bold">{p.name}</div>
                   <div className="text-xs text-muted-foreground">{p.role}</div>
+                  <div className={cn("flex h-4 items-end gap-0.5", !(on && reading === p.id) && "invisible")} aria-hidden>
+                    {[0, 1, 2, 3].map((b) => <span key={b} className={cn("w-1 origin-bottom rounded-full bg-current", c.text, "animate-[wr-eq_0.9s_ease-in-out_infinite]")} style={{ animationDelay: `${b * 0.15}s`, height: "100%" }} />)}
+                  </div>
                 </div>
               );
             })}
@@ -152,12 +167,12 @@ function WarRoomPage() {
           {(lines.length > 0 || running) && (
             <section className="flex flex-col gap-3">
               <p className="rounded-xl bg-muted p-3 text-sm"><b>הדילמה:</b> {dilemma}</p>
-              {[...lines, ...(live ? [{ persona: live.persona, text: live.text || "…", round: SCHEDULE[step]?.round ?? 1 }] : [])].map((l, i, arr) => {
+              {[...lines, ...(live ? [{ persona: live.persona, text: reading ? "" : live.text, round: SCHEDULE[step]?.round ?? 1 }] : [])].map((l, i, arr) => {
                 const header = i === 0 || arr[i - 1]!.round !== l.round;
                 return (
-                  <div key={i}>
+                  <div key={i} id={`wr-line-${i}`}>
                     {header && l.persona !== "ceo" && <div className="my-2 text-center text-xs font-bold text-muted-foreground">— סיבוב {l.round}: {ROUND_LABELS[l.round]} —</div>}
-                    <Bubble line={l} />
+                    <Bubble line={l} active={i === readingIdx} />
                   </div>
                 );
               })}
@@ -197,13 +212,15 @@ function WarRoomPage() {
   );
 }
 
-function Bubble({ line }: { line: DebateLine }) {
+function Bubble({ line, active }: { line: DebateLine; active?: boolean }) {
   if (line.persona === "ceo") return <div className="mr-auto max-w-[85%] rounded-2xl bg-primary p-3 text-sm text-primary-foreground"><b>המנכ״ל:</b> {line.text}</div>;
   const p = personaById(line.persona); const c = COLORS[p.color]!;
   return (
-    <div className={cn("max-w-[92%] rounded-2xl p-3 text-sm", c.bg)}>
-      <div className={cn("mb-1 text-xs font-bold", c.text)}>{p.name} · {p.role}</div>
-      <div className="prose prose-sm max-w-none dark:prose-invert"><ReactMarkdown remarkPlugins={[remarkGfm]}>{line.text}</ReactMarkdown></div>
+    <div className={cn("max-w-[92%] rounded-2xl p-3 text-sm transition", c.bg, active && `ring-2 ${c.ring}`)}>
+      <div className={cn("mb-1 flex items-center gap-1.5 text-xs font-bold", c.text)}>{p.name} · {p.role}{active && <Volume2 className="size-3.5" aria-label="מוקרא עכשיו" />}</div>
+      {line.text
+        ? <div className="prose prose-sm max-w-none dark:prose-invert"><ReactMarkdown remarkPlugins={[remarkGfm]}>{line.text}</ReactMarkdown></div>
+        : <div className="flex h-5 items-center gap-1" aria-label={`${p.name} מכין תשובה`}>{[0, 1, 2].map((d) => <span key={d} className={cn("size-1.5 animate-bounce rounded-full bg-current", c.text)} style={{ animationDelay: `${d * 0.15}s` }} />)}</div>}
     </div>
   );
 }
