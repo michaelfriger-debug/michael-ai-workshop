@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { Copy, Loader2, Play, Send, Square, Volume2, VolumeX } from "lucide-react";
+import { Copy, Loader2, MessageCircleQuestion, Play, Repeat, Send, SkipForward, Square, Volume2, VolumeX } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/app/PageHeader";
 import { ApiError, debateTurn, getModels } from "@/lib/api";
 import { useServerSpeech } from "@/hooks/use-server-speech";
 import {
-  PERSONAS, ROUND_LABELS, SCHEDULE, briefToText, personaById, speechForLine, systemPrompt, transcriptPrompt,
+  EXTRA_ROUND_FROM, PERSONAS, ROUND_LABELS, SCHEDULE, briefToText, followUpPrompt, personaById, speechForLine, systemPrompt, transcriptPrompt,
   type DebateLine, type Intensity, type PersonaId,
 } from "@/lib/warRoom";
 import { cn } from "@/lib/utils";
@@ -46,6 +46,26 @@ function WarRoomPage() {
   const linesRef = useRef<DebateLine[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
   const { speak, stop, unlock } = useServerSpeech();
+  // The running loop reads the CURRENT voice choice (muting mid-debate works), and a reading can be skipped.
+  const voiceRef = useRef(voice);
+  useEffect(() => { voiceRef.current = voice; }, [voice]);
+  const skipRef = useRef<(() => void) | null>(null);
+  const read = (line: DebateLine, idx: number): Promise<void> => {
+    if (line.persona === "ceo") return Promise.resolve();
+    const persona = line.persona;
+    setReading(persona); setReadingIdx(idx);
+    const sp = speechForLine(line);
+    const skipped = new Promise<void>((r) => { skipRef.current = r; });
+    return Promise.race([speak(`${personaById(persona).name}: ${sp.text}`, { persona, maxChars: sp.maxChars }), skipped])
+      .finally(() => { skipRef.current = null; setReading(null); setReadingIdx(null); });
+  };
+  const skipReading = () => { stop(); skipRef.current?.(); };
+  const toggleVoiceLive = () => {
+    if (voice) skipReading(); else unlock();
+    setVoice((v) => !v);
+  };
+  const [askTo, setAskTo] = useState<PersonaId | null>(null);
+  const [question, setQuestion] = useState("");
 
   useEffect(() => {
     getModels().then((r) => setModel(r.defaultModel ?? r.models[0]?.id ?? null)).catch(() => setModel(null));
@@ -82,12 +102,7 @@ function WarRoomPage() {
         if (ctrl.signal.aborted) return;
         acc = [...acc, { persona, round, text: out }];
         commit(acc); setLive(null); setStep(i + 1);
-        if (voice) {
-          const idx = acc.length - 1;
-          setReading(persona); setReadingIdx(idx);
-          const sp = speechForLine({ persona, round, text: out });
-          reader = speak(`${personaById(persona).name}: ${sp.text}`, { persona, maxChars: sp.maxChars }).finally(() => { setReading(null); setReadingIdx(null); });
-        }
+        if (voiceRef.current) reader = read(acc[acc.length - 1]!, acc.length - 1);
       }
       await Promise.race([reader, aborted]);
     } catch (e) {
@@ -102,6 +117,29 @@ function WarRoomPage() {
     if (!t) { toast.error("כתוב דילמה קודם"); return; }
     if (voice) unlock();
     commit([]); setStep(0); void runFrom(0, [], t);
+  };
+  // One question to one persona: a single model call with the whole debate as context.
+  const ask = async () => {
+    const q = question.trim(); const who = askTo;
+    if (!q || !who || !model || running) return;
+    const ctrl = new AbortController(); abortRef.current = ctrl;
+    if (voiceRef.current) unlock();
+    const p = personaById(who);
+    const withQ = [...linesRef.current, { persona: "ceo" as const, round: 4, text: `שאלה ל${p.name}: ${q}` }];
+    commit(withQ); setQuestion(""); setRunning(true); setLive({ persona: who, text: "" });
+    try {
+      const out = await debateTurn({ system: followUpPrompt(p, intensity), user: transcriptPrompt(dilemma.trim(), withQ), model, personaId: who, turnIndex: 9 },
+        (t) => setLive({ persona: who, text: t }), ctrl.signal);
+      if (ctrl.signal.aborted) return;
+      const next = [...withQ, { persona: who, round: 4, text: out }];
+      commit(next); setLive(null);
+      if (voiceRef.current) {
+        const aborted = new Promise<void>((r) => ctrl.signal.addEventListener("abort", () => r(), { once: true }));
+        await Promise.race([read(next[next.length - 1]!, next.length - 1), aborted]);
+      }
+    } catch (e) {
+      if (!ctrl.signal.aborted) toast.error(e instanceof ApiError ? e.message : "השאלה לא נענתה בגלל שגיאה");
+    } finally { setLive(null); setRunning(false); }
   };
   const halt = () => { abortRef.current?.abort(); stop(); setRunning(false); setLive(null); setReading(null); setReadingIdx(null); };
   const intervene = () => {
@@ -188,7 +226,28 @@ function WarRoomPage() {
               <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={() => navigator.clipboard.writeText(briefToText(dilemma, lines)).then(() => toast.success("הפרוטוקול הועתק"))}
                   className="flex min-h-11 items-center gap-2 rounded-xl border border-border px-4 text-sm"><Copy className="size-4" /> העתק פרוטוקול</button>
+                <button type="button" disabled={running} onClick={() => { if (voiceRef.current) unlock(); void runFrom(EXTRA_ROUND_FROM, linesRef.current, dilemma.trim()); }}
+                  className="flex min-h-11 items-center gap-2 rounded-xl border border-border px-4 text-sm disabled:opacity-50"><Repeat className="size-4" /> סבב תגובות נוסף</button>
                 <button type="button" onClick={() => { commit([]); setStep(0); }} className="min-h-11 rounded-xl border border-border px-4 text-sm">דיון חדש</button>
+              </div>
+              <div className="flex flex-col gap-2 border-t border-border pt-3">
+                <div className="flex items-center gap-2 text-sm font-bold"><MessageCircleQuestion className="size-4" /> שאלת המשך לדמות</div>
+                <div className="flex gap-2" role="radiogroup" aria-label="למי לשאול">
+                  {PERSONAS.map((p) => {
+                    const c = COLORS[p.color]!; const sel = askTo === p.id;
+                    return <button key={p.id} type="button" role="radio" aria-checked={sel} onClick={() => setAskTo(p.id)}
+                      className={cn("min-h-11 flex-1 rounded-xl border px-2 text-sm font-medium", c.bg, sel ? `border-transparent ring-2 ${c.ring}` : "border-border")}>{p.name}</button>;
+                  })}
+                </div>
+                {askTo && (
+                  <div className="flex items-center gap-2">
+                    <input value={question} onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void ask()}
+                      placeholder={`מה לשאול את ${personaById(askTo).name}?`} aria-label="שאלת המשך"
+                      className="h-11 min-w-0 flex-1 rounded-xl border border-border bg-background px-3 text-base" />
+                    <button type="button" onClick={() => void ask()} disabled={!question.trim() || running} aria-label="שלח שאלה"
+                      className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground disabled:opacity-50"><Send className="size-4" /></button>
+                  </div>
+                )}
               </div>
             </section>
           )}
@@ -205,6 +264,8 @@ function WarRoomPage() {
             {running
               ? <button type="button" onClick={halt} aria-label="עצור דיון" className="grid size-11 shrink-0 place-items-center rounded-xl border border-border"><Square className="size-4" /></button>
               : <button type="button" onClick={() => runFrom(step, linesRef.current, dilemma.trim())} aria-label="המשך דיון" className="grid size-11 shrink-0 place-items-center rounded-xl border border-border"><Play className="size-4" /></button>}
+            {reading && <button type="button" onClick={skipReading} aria-label="דלג על ההקראה" className="grid size-11 shrink-0 place-items-center rounded-xl border border-border"><SkipForward className="size-4" /></button>}
+            <button type="button" onClick={toggleVoiceLive} aria-pressed={voice} aria-label={voice ? "השתק הקראה" : "הפעל הקראה"} className="grid size-11 shrink-0 place-items-center rounded-xl border border-border">{voice ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}</button>
             {running && <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" />}
           </div>
         </div>

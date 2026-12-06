@@ -26,3 +26,21 @@ describe("verdict read aloud", () => {
     expect(speechForLine({ persona: "skeptic", round: 1, text: "x" }).maxChars).toBe(600);
   });
 });
+
+import { FOLLOW_UP_TASK, PERSONAS, ROUND_LABELS, followUpPrompt } from "@/lib/warRoom";
+describe("distinct personas and follow-up questions", () => {
+  it("each persona carries its own speaking style, and is told not to repeat itself", () => {
+    const prompts = PERSONAS.map((p) => systemPrompt(p, "calm", 2));
+    PERSONAS.forEach((p, i) => { expect(prompts[i]).toContain(p.style); PERSONAS.filter((o) => o.id !== p.id).forEach((o) => expect(prompts[i]).not.toContain(o.style)); });
+    expect(new Set(PERSONAS.map((p) => p.style)).size).toBe(3);
+    expect(prompts[0]).toContain("אל תחזור על טיעון שכבר אמרת");
+  });
+  it("a follow-up answer is in character, short, and answers the question instead of the round-2 task", () => {
+    const s = followUpPrompt(personaById("skeptic"), "heated");
+    expect(s).toContain(FOLLOW_UP_TASK);
+    expect(s).toContain(personaById("skeptic").style);
+    expect(s).toContain("2 עד 4 משפטים");
+    expect(s).not.toContain("בחר טענה אחת ספציפית");
+    expect(ROUND_LABELS[4]).toBe("שאלות המשך");
+  });
+});
