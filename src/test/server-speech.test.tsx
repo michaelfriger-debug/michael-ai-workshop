@@ -105,3 +105,18 @@ describe("persona voices", () => {
     expect(JSON.stringify(bodies)).not.toMatch(/[A-Za-z0-9]{20}/);
   });
 });
+
+describe("full War Room verdict", () => {
+  it("chunks long text into server-sized pieces without losing words", async () => {
+    const { chunkServerSpeech } = await import("@/lib/serverSpeech");
+    const long = Array.from({ length: 40 }, (_, i) => `משפט מספר ${i} עם קצת מילים.`).join(" ");
+    const pieces = chunkServerSpeech(splitServerSpeech(prepareServerSpeech(long, 2000)));
+    expect(pieces.length).toBeGreaterThan(1);
+    for (const p of pieces) expect(p.length).toBeLessThanOrEqual(580);
+    expect(pieces.join(" ").replace(/\s+/g, " ")).toBe(prepareServerSpeech(long, 2000).replace(/\s+/g, " "));
+  });
+  it("default callers keep the old 600-char behaviour", () => {
+    const long = "א".repeat(5) + ". " + "ב ".repeat(800);
+    expect(prepareServerSpeech(long).length).toBeLessThanOrEqual(600);
+  });
+});

@@ -42,3 +42,12 @@ export function briefToText(dilemma: string, lines: DebateLine[]): string {
   const verdict = lines.filter((l) => l.persona === "strategist" && l.round === 3).at(-1)?.text ?? "";
   return `פרוטוקול חדר המלחמה\nהדילמה: ${dilemma}\n\n${verdict}`;
 }
+
+/** What is read aloud for a reply. The verdict is read in full except its table (a table read aloud is noise and costs quota). */
+export function speechForLine(line: DebateLine): { text: string; maxChars: number } {
+  if (line.persona === "strategist" && line.round === 3) {
+    const text = line.text.split("\n").filter((l) => !/^\s*\|/.test(l)).join("\n").replace(/\n{3,}/g, "\n\n");
+    return { text, maxChars: 1800 };
+  }
+  return { text: line.text, maxChars: 600 };
+}

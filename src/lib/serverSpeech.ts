@@ -31,3 +31,20 @@ export function splitServerSpeech(text: string, firstMax = 150): string[] {
   const rest = t.slice(first.length).trim();
   return rest ? [first.trim(), rest] : [first.trim()];
 }
+
+/** Cuts already-prepared text into pieces of at most `max` chars, at sentence ends when possible (server limit is 600 per request). */
+export function chunkServerSpeech(parts: string[], max = 580): string[] {
+  const out: string[] = [];
+  for (const part of parts) {
+    let rest = part.trim();
+    while (rest.length > max) {
+      const cut = rest.slice(0, max);
+      const ends = [...cut.matchAll(/[.!?…:](?=\s)/g)];
+      const at = ends.length ? ends[ends.length - 1]!.index! + 1 : (cut.lastIndexOf(" ") > max / 2 ? cut.lastIndexOf(" ") : max);
+      out.push(rest.slice(0, at).trim());
+      rest = rest.slice(at).trim();
+    }
+    if (rest) out.push(rest);
+  }
+  return out;
+}

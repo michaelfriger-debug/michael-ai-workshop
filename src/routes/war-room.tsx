@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/app/PageHeader";
 import { ApiError, debateTurn, getModels } from "@/lib/api";
 import { useServerSpeech } from "@/hooks/use-server-speech";
 import {
-  PERSONAS, ROUND_LABELS, SCHEDULE, briefToText, personaById, systemPrompt, transcriptPrompt,
+  PERSONAS, ROUND_LABELS, SCHEDULE, briefToText, personaById, speechForLine, systemPrompt, transcriptPrompt,
   type DebateLine, type Intensity, type PersonaId,
 } from "@/lib/warRoom";
 import { cn } from "@/lib/utils";
@@ -85,7 +85,8 @@ function WarRoomPage() {
         if (voice) {
           const idx = acc.length - 1;
           setReading(persona); setReadingIdx(idx);
-          reader = speak(`${personaById(persona).name}: ${out}`, { persona }).finally(() => { setReading(null); setReadingIdx(null); });
+          const sp = speechForLine({ persona, round, text: out });
+          reader = speak(`${personaById(persona).name}: ${sp.text}`, { persona, maxChars: sp.maxChars }).finally(() => { setReading(null); setReadingIdx(null); });
         }
       }
       await Promise.race([reader, aborted]);
