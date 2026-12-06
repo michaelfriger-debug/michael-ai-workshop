@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 export const Route = createFileRoute("/war-room")({
   head: () => ({
     meta: [
-      { title: "חדר מלחמה · Michael AI" },
+      { title: "חדר התייעצות · Michael AI" },
       { name: "description", content: "שלושה סוכנים מתווכחים על הדילמה שלך ומסכמים תוכנית פעולה." },
     ],
   }),
@@ -171,7 +171,7 @@ function WarRoomPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="חדר מלחמה" />
+      <PageHeader title="חדר התייעצות" />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-5 p-4 md:p-6">
           <div className="grid grid-cols-3 gap-2 md:gap-4">

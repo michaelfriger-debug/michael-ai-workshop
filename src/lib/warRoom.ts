@@ -43,7 +43,7 @@ export function transcriptPrompt(dilemma: string, lines: DebateLine[]): string {
 
 export function briefToText(dilemma: string, lines: DebateLine[]): string {
   const verdict = lines.filter((l) => l.persona === "strategist" && l.round === 3).at(-1)?.text ?? "";
-  return `פרוטוקול חדר המלחמה\nהדילמה: ${dilemma}\n\n${verdict}`;
+  return `פרוטוקול חדר ההתייעצות\nהדילמה: ${dilemma}\n\n${verdict}`;
 }
 
 /** What is read aloud for a reply. The verdict is read in full except its table (a table read aloud is noise and costs quota). */
