@@ -41,7 +41,8 @@ export function useServerSpeech() {
     finishRef.current = null; // stopped playback never resolves, so callers don't resume the loop
   }, []);
 
-  const speak = useCallback((md: string): Promise<void> => {
+  /** persona: optional War Room speaker name; the server maps it to a fixed voice (unknown names are refused there). */
+  const speak = useCallback((md: string, opts?: { persona?: string }): Promise<void> => {
     stop();
     const run = runRef.current;
     const text = prepareServerSpeech(md);
@@ -55,7 +56,7 @@ export function useServerSpeech() {
       abortRef.current = ctrl;
       const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
       const fetchPart = async (part: string): Promise<Blob> => {
-        const res = await fetch("/api/tts", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: part }), signal: ctrl.signal });
+        const res = await fetch("/api/tts", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(opts?.persona ? { text: part, persona: opts.persona } : { text: part }), signal: ctrl.signal });
         console.info("[tts] server", res.status);
         if (res.status !== 200) {
           let code = `http_${res.status}`;

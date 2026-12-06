@@ -85,7 +85,7 @@ function WarRoomPage() {
         if (voice) {
           const idx = acc.length - 1;
           setReading(persona); setReadingIdx(idx);
-          reader = speak(`${personaById(persona).name}: ${out}`).finally(() => { setReading(null); setReadingIdx(null); });
+          reader = speak(`${personaById(persona).name}: ${out}`, { persona }).finally(() => { setReading(null); setReadingIdx(null); });
         }
       }
       await Promise.race([reader, aborted]);

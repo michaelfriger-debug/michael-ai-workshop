@@ -91,3 +91,17 @@ describe("useServerSpeech", () => {
     expect(spoken).toEqual([]);
   });
 });
+
+describe("persona voices", () => {
+  it("sends only the persona name with each part, never a voice id; no persona keeps the old body", async () => {
+    const bodies: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_u: string, o: { body: string }) => { bodies.push(JSON.parse(o.body)); return new Response("x", { status: 503 }); }));
+    const { result } = renderHook(() => useServerSpeech());
+    void result.current.speak("שלום", { persona: "skeptic" });
+    void result.current.speak("שלום");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(bodies).toContainEqual({ text: "שלום", persona: "skeptic" });
+    expect(bodies).toContainEqual({ text: "שלום" });
+    expect(JSON.stringify(bodies)).not.toMatch(/[A-Za-z0-9]{20}/);
+  });
+});
