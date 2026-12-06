@@ -38,6 +38,8 @@ function WarRoomPage() {
   const [step, setStep] = useState(0);
   const [note, setNote] = useState("");
   const [voice, setVoice] = useState(false);
+  // Who is being read aloud right now: the highlight follows the voice, not the next speaker in line.
+  const [reading, setReading] = useState<DebateLine["persona"] | null>(null);
   const [model, setModel] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const linesRef = useRef<DebateLine[]>([]);
@@ -69,13 +71,16 @@ function WarRoomPage() {
         );
         acc = [...acc, { persona, round, text: out }];
         commit(acc); setLive(null); setStep(i + 1);
-        if (voice && !ctrl.signal.aborted) await speak(`${personaById(persona).name}: ${out}`);
+        if (voice && !ctrl.signal.aborted) {
+          setReading(persona);
+          try { await speak(`${personaById(persona).name}: ${out}`); } finally { setReading(null); }
+        }
         if (ctrl.signal.aborted) return;
       }
     } catch (e) {
       if (!ctrl.signal.aborted) toast.error(e instanceof ApiError ? e.message : "הדיון נעצר בגלל שגיאה");
     } finally {
-      setLive(null); setRunning(false);
+      setLive(null); setRunning(false); setReading(null);
     }
   };
 
@@ -85,7 +90,7 @@ function WarRoomPage() {
     if (voice) unlock();
     commit([]); setStep(0); void runFrom(0, [], t);
   };
-  const halt = () => { abortRef.current?.abort(); stop(); setRunning(false); setLive(null); };
+  const halt = () => { abortRef.current?.abort(); stop(); setRunning(false); setLive(null); setReading(null); };
   const intervene = () => {
     const t = note.trim(); if (!t) return;
     halt();
@@ -98,7 +103,7 @@ function WarRoomPage() {
   };
 
   const done = step >= SCHEDULE.length && !running;
-  const speaking = live?.persona ?? (running ? SCHEDULE[step]?.persona : undefined);
+  const speaking = reading ?? live?.persona ?? (running ? SCHEDULE[step]?.persona : undefined);
   const verdict = done ? lines.filter((l) => l.persona === "strategist" && l.round === 3).at(-1) : undefined;
 
   return (
