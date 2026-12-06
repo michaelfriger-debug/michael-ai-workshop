@@ -586,8 +586,8 @@ function NewBudgetDialog({ open, onOpenChange, onConfirm, busy, info, remainingR
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>ביטול</AlertDialogCancel>
-          <AlertDialogAction disabled={busy} onClick={(e) => { e.preventDefault(); onConfirm(); }}>{busy ? "פותח…" : "פתח תקציב והמשך"}</AlertDialogAction>
+          <AlertDialogCancel disabled={busy} className="min-h-11">ביטול</AlertDialogCancel>
+          <AlertDialogAction disabled={busy} className="min-h-11" onClick={(e) => { e.preventDefault(); onConfirm(); }}>{busy ? "פותח…" : "פתח תקציב והמשך"}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

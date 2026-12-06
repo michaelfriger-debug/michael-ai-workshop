@@ -126,8 +126,8 @@ function ConsultHistoryPage() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>ביטול</AlertDialogCancel>
-            <AlertDialogAction disabled={deleting} onClick={(e) => { e.preventDefault(); void doDelete(); }} className="bg-rose-600 text-white hover:bg-rose-700">
+            <AlertDialogCancel disabled={deleting} className="min-h-11">ביטול</AlertDialogCancel>
+            <AlertDialogAction disabled={deleting} onClick={(e) => { e.preventDefault(); void doDelete(); }} className="min-h-11 bg-rose-600 text-white hover:bg-rose-700">
               {deleting ? "מוחק…" : "מחק לצמיתות"}
             </AlertDialogAction>
           </AlertDialogFooter>
