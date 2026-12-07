@@ -86,14 +86,45 @@ test('caller ID is NOT identity: a VIP number and a stranger get the same catego
   assert.deepStrictEqual([f.st.v.messages[0].category, f.st.v.messages[0].urgency], [f.st.v.messages[1].category, f.st.v.messages[1].urgency]);
 });
 
-test('claims and VIP pushes share a daily cap; real content urgency is never silenced by it', async () => {
+test('claims and VIP pushes are capped per hour and per day; real content urgency is never silenced; held-back messages are stored and summarized once', async () => {
   const e = env();
   for (let i = 0; i < 20; i++) phoneMsg(e, { subject: 'שאלה מספר ' + i, urgency: 'high' }); // bare claims
-  await flush(); assert.strictEqual(e.st.pushes.length, T.TRIAGE.pushPerDay);
+  await flush(); assert.strictEqual(e.st.pushes.length, T.TRIAGE.pushPerHour);
   assert.ok(e.st.logs.some((l) => l.ev === 'tel_triage_push_capped'));
   phoneMsg(e, { subject: 'יש שריפה בבניין' }); await flush();
-  assert.strictEqual(e.st.pushes.length, T.TRIAGE.pushPerDay + 1, 'a real fire still reaches the owner');
+  assert.strictEqual(e.st.pushes.length, T.TRIAGE.pushPerHour + 1, 'a real fire still reaches the owner');
   assert.strictEqual(e.st.v.messages.length, 21, 'capped messages are stored, only the push is skipped');
+  // an hour later: ONE summary push for what was held back, then claims may push again
+  e.d.now += 3600001; phoneMsg(e, { subject: 'עוד שאלה', urgency: 'high' }); await flush();
+  const dg = e.st.pushes.filter((p) => p.tag === 'telmsg-digest'); assert.strictEqual(dg.length, 0, 'digest is sent when the next cap hit happens, not before');
+  for (let i = 0; i < 6; i++) phoneMsg(e, { subject: 'שאלה נוספת ' + i, urgency: 'high' }); await flush();
+  assert.strictEqual(e.st.pushes.filter((p) => p.tag === 'telmsg-digest').length, 1, 'at most one summary push');
+});
+
+test('a spam label can never hide a high-urgency message (agent says spam, content says emergency; overview keeps it out of spam)', async () => {
+  const e = env();
+  phoneMsg(e, { subject: 'מבצע מיוחד לחברים, הצעה מיוחדת והנחה', text: 'יש שריפה בבניין עכשיו', category: 'spam' }); await flush();
+  const m = e.st.v.messages[0]; assert.notStrictEqual(m.category, 'spam'); assert.strictEqual(m.urgency, 'high'); assert.ok(e.st.pushes.length >= 1);
+  for (const x of e.st.v.messages) assert.ok(!(x.category === 'spam' && x.urgency === 'high'));
+});
+
+test('AI extension is inert: no call without its own switch, no call when triage is OFF, never raises spam, caps hold, manual wins', async () => {
+  const e = env(); let calls = 0;
+  e.d.triageAi = async () => { calls++; return { urgency: 'high', category: 'work', costUsd: 0.001 }; };
+  phoneMsg(e, { subject: 'שאלה רגילה', text: 'רוצה לקבוע פגישה' }); await flush(); await new Promise((r) => setImmediate(r));
+  assert.strictEqual(calls, 0, 'dependency present but switch absent: no call');
+  e.d.triageAiOn = () => true;
+  const id = e.st.v.messages[0].id;
+  assert.strictEqual(await T.triageAiRefine(e.d, id), true); assert.strictEqual(calls, 1);
+  const m = e.st.v.messages[0]; assert.strictEqual(m.urgency, 'high'); assert.strictEqual(m.triage.urgSource, 'ai'); assert.strictEqual(m.category, 'work');
+  // manual wins
+  phoneMsg(e, { subject: 'שאלה אחרת', text: 'משהו' }); const id2 = e.st.v.messages[1].id;
+  T.messageEdit(e.own(), { id: id2, urgency: 'low' }); calls = 0;
+  await T.triageAiRefine(e.d, id2); assert.strictEqual(e.st.v.messages[1].urgency, 'low');
+  // daily cap
+  e.st.v.usage.triageAiToday = T.TRIAGE_AI.perDay; calls = 0; assert.strictEqual(await T.triageAiRefine(e.d, id2), false); assert.strictEqual(calls, 0);
+  // triage switch OFF: nothing
+  e.st.v.usage.triageAiToday = 0; e.d.triageKilled = () => true; assert.strictEqual(await T.triageAiRefine(e.d, id), false); assert.strictEqual(calls, 0);
 });
 
 test('manual change ALWAYS wins and is never overwritten; reset returns to the automatic values; one edit does not touch other fields', async () => {

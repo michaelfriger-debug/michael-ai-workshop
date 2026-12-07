@@ -17,7 +17,12 @@ Messages are stored and notified exactly as in v3.6.1. Messages created while ON
 State written by this version loads in the installed v3.6.1 with no loss, and v3.6.1 preserves the triage fields when it writes. Old messages show as "message" and stay editable. Rollback = delete `data/tel-triage-on` (instant), or restore v3.6.1 with the usual `rollback.sh`.
 
 ## Not done yet (needs separate approval)
-- Installer (`install_telephony.txt`) is not updated for v3.7: it must stage `telephony.js` (new sha) and `patch_server_triage.js` (two inserted lines: one route, one dependency), keep the switch OFF, and be tested end to end in the fake environment first.
+- Installer: updated for v3.7 and tested only in a fake environment (check, install, rerun, rollback, bad sha, missing anchor, restart failure, existing switch, fresh, direct upgrade from v3.5). NOT run on the real server.
 - ElevenLabs: `PROMPT-phone-triage.md`, `PROMPT-browser-triage.md` and the two `el-take-message-triage-*.json` are drafts. The server works without them (it derives category and action itself).
 - Frontend: `MessageList.tsx` is in the branch, not merged to main, not published.
 - Verified answers: `maya-knowledge.json` (only the three facts that are already in the live phone prompt). `node knowledge.js check|render` produces the prompt section; adding facts needs Michael's approval per item.
+
+## Added in the installer round
+- A spam label can never sit on a high-urgency message (invariant in `applyTriage`, flag `triage.spamBlocked`).
+- Push caps for claims/VIP/all: 5 per hour and 15 per day, one hourly summary push for what was held back; content-confirmed urgency is never capped.
+- Inert AI hook (`triageAiRefine`): needs a server dependency `triageAi` (none exists) AND the file `data/tel-triage-ai-on`; the installer refuses if that file exists. Raises urgency or refines a plain category only; never spam, never lowers, never overrides manual; 20 per day and USD 0.05 cap. Not wired, no cost.

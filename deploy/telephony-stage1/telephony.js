@@ -155,7 +155,7 @@ function load(d) {
   if (s !== null && (typeof s !== 'object' || Array.isArray(s))) { const e = new Error('state_not_object'); log(d, { ev: 'tel_state_unreadable', code: 'not_object' }); throw e; }
   const b = blank(); s = s && typeof s === 'object' ? { ...b, ...s, settings: { ...b.settings, ...(s.settings || {}) }, usage: { ...b.usage, ...(s.usage || {}) }, health: { ...blankHealth(), ...(s.health || {}) } } : b;
   const day = dayOf(d.now), month = day.slice(0, 7);
-  if (s.usage.day !== day) { s.usage.day = day; s.usage.callsToday = 0; s.usage.dialsToday = 0; s.usage.browserMsgsToday = 0; s.usage.browserTriesToday = 0; s.usage.pendingToday = 0; s.usage.pendingTriesToday = 0; s.usage.translateToday = 0; s.usage.translateCostToday = 0; }
+  if (s.usage.day !== day) { s.usage.day = day; s.usage.callsToday = 0; s.usage.dialsToday = 0; s.usage.browserMsgsToday = 0; s.usage.browserTriesToday = 0; s.usage.pendingToday = 0; s.usage.pendingTriesToday = 0; s.usage.translateToday = 0; s.usage.translateCostToday = 0; s.usage.triageAiToday = 0; s.usage.triageAiCostToday = 0; }
   if (s.usage.month !== month) { s.usage.month = month; s.usage.costMonthUsd = 0; }
   if (!Array.isArray(s.pending)) s.pending = [];
   if (!s.he || typeof s.he !== 'object' || Array.isArray(s.he)) s.he = {};
@@ -384,6 +384,7 @@ function takeMessage(d, body) {
   const tri = triageOff(d) ? null : applyTriage(m, body, 'phone'); // v3.7: switch OFF = stored exactly as before
   s.messages.push(m); c.messageId = m.id; c.state = 'message_taken';
   save(d, s); log(d, tri ? { ev: 'tel_message', cat: m.category, urg: m.urgency } : { ev: 'tel_message' });
+  if (tri) triageAiKick(d, m.id);
   // Spec: no routine notification per call. Push only urgent messages (or VIP callers) unless the owner chose "all".
   const notify = tri ? triageNotify(d, s, m, c.kind === 'vip') : s.settings.messageNotify === 'all' || m.urgency === 'high' || c.kind === 'vip';
   if (notify) Promise.resolve().then(() => d.push({ title: '✉️ הודעה מ' + (m.name || 'מתקשר'), body: m.subject || 'הודעה חדשה', url: '/telephony?msg=' + m.id, tag: 'telmsg-' + m.id, source: 'telephony' })).catch(() => {});
@@ -437,7 +438,7 @@ async function takeBrowserMessage(d, body) {
     if ((s.usage.browserMsgsToday || 0) >= LIMITS.browserMsgsPerDay) { save(d, s); return out(429, { error: 'daily_limit' }); }
     s.messages.push(m); s.bconv[id] = d.now; s.usage.browserMsgsToday = (s.usage.browserMsgsToday || 0) + 1;
     save(d, s); log(d, { ev: 'tel_message', src: 'browser' });
-    notifyMessage(d, s, m);
+    notifyMessage(d, s, m); if (m.triage) triageAiKick(d, m.id);
     return out(200, { ok: true });
   }
   if ((s.usage.pendingToday || 0) >= LIMITS.pendingPerDay || s.pending.length >= LIMITS.pendingQueueMax) { save(d, s); return out(429, { error: 'daily_limit' }); }
@@ -601,7 +602,10 @@ function recoverMessage(d, s, c, data) {
 const TRIAGE_CATS = Object.freeze(['personal', 'work', 'support', 'message', 'spam']);
 const TRIAGE_ACTIONS = Object.freeze(['callback', 'reply', 'review', 'info']);
 const TRIAGE_URG = Object.freeze(['low', 'normal', 'high']);
-const TRIAGE = Object.freeze({ pushPerDay: 15, textMax: 2600 });
+const TRIAGE = Object.freeze({ pushPerDay: 15, pushPerHour: 5, digestEveryMs: 3600000, textMax: 2600 });
+// Optional AI refinement: NOT active. Needs d.triageAi (no server dependency provides it) AND its own switch d.triageAiOn() (file data/tel-triage-ai-on, absent = OFF).
+// It can only RAISE urgency or refine a plain "message" category; never marks spam, never lowers, never touches a manual value, own daily and USD caps.
+const TRIAGE_AI = Object.freeze({ perDay: 20, capUsd: 0.05, estUsd: 0.002 });
 const triageOff = (d) => { try { return typeof d.triageKilled !== 'function' || !!d.triageKilled(); } catch { return true; } };
 const trNorm = (t) => String(t || '').normalize('NFKC').replace(/[֑-ׇ]/g, '').replace(/[׳’`´]/g, "'").replace(/[״“”]/g, '"').toLowerCase().replace(/\s+/g, ' ');
 
@@ -730,15 +734,26 @@ function applyTriage(m, input, src) {
   // A message with real urgent evidence is never filed as spam, whoever proposed it (it stays visible and notifies).
   if (category === 'spam' && u.source === 'content') category = deriveCategory({ ...a, spam: [] }, text);
   const urg = category === 'spam' ? { urgency: u.urgency === 'high' && u.source !== 'content' ? 'normal' : u.urgency, source: u.source, reasons: u.reasons } : u;
+  // Invariant: a spam label can never sit on a high-urgency message (it would be hidden in the collapsed area).
+  let spamBlocked = false;
+  if (category === 'spam' && urg.urgency === 'high') { category = deriveCategory({ ...a, spam: [], spamHits: 0 }, text); catBy = 'server'; spamBlocked = true; }
   const action = TRIAGE_ACTIONS.includes(inAct) ? inAct : deriveAction(category, urg.urgency, !!m.callback);
   m.category = category; m.urgency = urg.urgency; m.action = action;
-  m.triage = { v: 1, src, catBy, urgSource: urg.source, reasons: urg.reasons.slice(0, 8), resolved: !!a.resolved, autoCategory: category, autoUrgency: urg.urgency, autoAction: action, catInvalid: !!inCat && !agentCat };
+  m.triage = { v: 1, src, catBy, urgSource: urg.source, reasons: urg.reasons.slice(0, 8), resolved: !!a.resolved, autoCategory: category, autoUrgency: urg.urgency, autoAction: action, catInvalid: !!inCat && !agentCat, spamBlocked };
   return m;
 }
 // Push decision for a triaged message. Spam never notifies. Real content urgency always notifies (never silenced by the cap); every other push
-// (a claim, a VIP mark, the "all messages" setting) shares a daily cap, so a stranger who types "urgent" in every call cannot flood the owner.
-let triagePushes = [];
-function _resetTriageMemory() { triagePushes = []; }
+// (a claim, a VIP mark, the "all messages" setting) shares a cap of 5 an hour and 15 a day, so a stranger who types "urgent" in every call cannot flood the owner.
+let triagePushes = [], triageSuppressed = 0, triageDigestAt = 0;
+function _resetTriageMemory() { triagePushes = []; triageSuppressed = 0; triageDigestAt = 0; }
+// Held-back pushes lose nothing (messages are stored); ONE summary push, at most one an hour, says how many came without their own push.
+function triageDigest(d) {
+  if (!triageSuppressed) return;
+  if (!triageDigestAt) { triageDigestAt = d.now; return; } // the hour starts at the first held-back push
+  if (d.now - triageDigestAt < TRIAGE.digestEveryMs) return;
+  const n = triageSuppressed; triageSuppressed = 0; triageDigestAt = 0;
+  Promise.resolve().then(() => d.push({ title: '✉️ הודעות נוספות ממתינות', body: n + ' הודעות נוספות התקבלו בלי התראה נפרדת (הגבלה נגד הצפה). הן שמורות במסך ההודעות.', url: '/telephony', tag: 'telmsg-digest', source: 'telephony' })).catch(() => {});
+}
 function triageNotify(d, s, m, vip) {
   if (m.category === 'spam') return false;
   const strong = m.urgency === 'high' && m.triage && m.triage.urgSource === 'content';
@@ -746,8 +761,26 @@ function triageNotify(d, s, m, vip) {
   const want = s.settings.messageNotify === 'all' || m.urgency === 'high' || vip;
   if (!want) return false;
   triagePushes = triagePushes.filter((t) => d.now - t < 86400000);
-  if (triagePushes.length >= TRIAGE.pushPerDay) { log(d, { ev: 'tel_triage_push_capped' }); return false; }
+  if (triagePushes.length >= TRIAGE.pushPerDay || triagePushes.filter((t) => d.now - t < 3600000).length >= TRIAGE.pushPerHour) { log(d, { ev: 'tel_triage_push_capped' }); triageSuppressed += 1; triageDigest(d); return false; }
   triagePushes.push(d.now); return true;
+}
+const TRIAGE_RANK = { low: 0, normal: 1, high: 2 };
+const triageAiOff = (d) => { try { return triageOff(d) || typeof d.triageAi !== 'function' || typeof d.triageAiOn !== 'function' || !d.triageAiOn(); } catch { return true; } };
+function triageAiKick(d, id) { if (triageAiOff(d)) return; setImmediate(() => { triageAiRefine(d, id).catch(() => {}); }); }
+async function triageAiRefine(d, id) {
+  if (triageAiOff(d)) return false;
+  let s = load(d); const m0 = s.messages.find((x) => x.id === id); if (!m0 || !m0.triage) return false;
+  if ((s.usage.triageAiToday || 0) >= TRIAGE_AI.perDay || (s.usage.triageAiCostToday || 0) + TRIAGE_AI.estUsd > TRIAGE_AI.capUsd) { log(d, { ev: 'tel_triage_ai_capped' }); return false; }
+  s.usage.triageAiToday = (s.usage.triageAiToday || 0) + 1; s.usage.triageAiCostToday = (s.usage.triageAiCostToday || 0) + TRIAGE_AI.estUsd; save(d, s); // counted BEFORE the call
+  let r = null; try { r = await d.triageAi({ subject: m0.subject, text: m0.text }); } catch { r = null; } // only the already masked subject and text
+  s = load(d); const m = s.messages.find((x) => x.id === id); if (!m || !m.triage) return false;
+  if (r && Number.isFinite(r.costUsd) && r.costUsd >= 0) s.usage.triageAiCostToday = Math.max(0, (s.usage.triageAiCostToday || 0) - TRIAGE_AI.estUsd + r.costUsd);
+  const man = m.manual || {}; let raised = false, changed = false;
+  if (r && TRIAGE_URG.includes(r.urgency) && !man.urgency && TRIAGE_RANK[r.urgency] > TRIAGE_RANK[m.urgency]) { m.urgency = r.urgency; m.triage.autoUrgency = r.urgency; m.triage.urgSource = 'ai'; changed = true; raised = r.urgency === 'high'; }
+  if (r && TRIAGE_CATS.includes(r.category) && r.category !== 'spam' && m.category === 'message' && !man.category && m.triage.catBy === 'server') { m.category = r.category; m.triage.autoCategory = r.category; changed = true; }
+  save(d, s);
+  if (raised && m.category !== 'spam' && triageNotify(d, s, m, false)) Promise.resolve().then(() => d.push({ title: '✉️ הודעה דחופה', body: m.subject || 'הודעה חדשה', url: '/telephony?msg=' + m.id, tag: 'telmsg-' + m.id, source: 'telephony' })).catch(() => {});
+  return changed;
 }
 // Owner edit: category / urgency / action, or reset to the automatic values. Manual values always win and are never overwritten.
 function messageEdit(d, body) {
@@ -1082,4 +1115,4 @@ function historyDelete(d, body) {
   })();
 }
 
-module.exports = { analyzeText, decideUrgency, applyTriage, messageEdit, triageNotify, TRIAGE, TRIAGE_CATS, TRIAGE_ACTIONS, _resetTriageMemory, HE, hebRatio, toHebrew, maskText, maskTurns, scrubState, HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, takeBrowserMessage, pendingAction, sweepPending, classifyConv, parseConversation, historyList, historyGet, historyAudio, historyDelete, HIST, _resetHistoryMemory, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };
+module.exports = { triageAiRefine, TRIAGE_AI, analyzeText, decideUrgency, applyTriage, messageEdit, triageNotify, TRIAGE, TRIAGE_CATS, TRIAGE_ACTIONS, _resetTriageMemory, HE, hebRatio, toHebrew, maskText, maskTurns, scrubState, HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, takeBrowserMessage, pendingAction, sweepPending, classifyConv, parseConversation, historyList, historyGet, historyAudio, historyDelete, HIST, _resetHistoryMemory, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };
