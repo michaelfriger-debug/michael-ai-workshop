@@ -99,7 +99,7 @@ export function TelephonyPage() {
                       <p className="text-xs text-muted-foreground">{fmtTime(p.at)} · ניסיונות: {p.tries}{p.state === "pending" && p.nextAt ? ` · ניסיון הבא: ${fmtTime(p.nextAt)}` : ""} · יימחק עד {fmtTime(p.deleteAt)}</p>
                       <div className="mt-1 flex gap-2">
                         <Btn variant="ghost" disabled={busy} onClick={() => { if (window.confirm("לקבל כהודעה? לא ניתן היה לאמת שהיא הגיעה משיחה אמיתית.")) void act(() => telPendingAction(p.id, "accept"), "ההודעה התקבלה"); }}>קבל כהודעה</Btn>
-                        <Btn variant="ghost" disabled={busy} onClick={() => void act(() => telPendingAction(p.id, "discard"), "ההודעה נמחקה")}>מחק</Btn>
+                        <Btn variant="ghost" aria-label="מחק הודעה שלא אומתה" disabled={busy} onClick={() => { if (window.confirm("למחוק את ההודעה? לא ניתן לשחזר.")) void act(() => telPendingAction(p.id, "discard"), "ההודעה נמחקה"); }}><Trash2 className="size-4" /></Btn>
                       </div>
                     </li>
                   ))}
@@ -118,7 +118,7 @@ export function TelephonyPage() {
                         {m.text && <p className="text-sm text-muted-foreground">{m.text}</p>}
                         <p className="text-xs text-muted-foreground">{fmtTime(m.at)}</p>
                       </div>
-                      <Btn variant="ghost" aria-label="מחק הודעה" disabled={busy} onClick={() => void act(() => telDelete("message", m.id), "ההודעה נמחקה")}><Trash2 className="size-4" /></Btn>
+                      <Btn variant="ghost" aria-label="מחק הודעה" disabled={busy} onClick={() => { if (window.confirm("למחוק את ההודעה? לא ניתן לשחזר.")) void act(() => telDelete("message", m.id), "ההודעה נמחקה"); }}><Trash2 className="size-4" /></Btn>
                     </div>
                   </li>
                 ))}

@@ -159,7 +159,20 @@ describe("telephony admin screen", () => {
     const d = { ...base(), pendingMessages: [{ id: "P1", at: Date.now(), name: "משה", callback: "", subject: "לחזור אליי", urgency: "normal", text: "", state: "unverified", tries: 9, nextAt: 0, deleteAt: Date.now() + 9e8, lastResult: "not_found" }] };
     api.getTelOverview.mockResolvedValue(d); await ready(); fireEvent.click(screen.getByRole("tab", { name: /הודעות/ }));
     expect(await screen.findByText(/אינן הודעות מאושרות/)).toBeTruthy(); expect(screen.getByText("לא אומתה תוך 24 שעות")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "מחק" })); await waitFor(() => expect(api.telPendingAction).toHaveBeenCalledWith("P1", "discard"));
+    const cf = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    fireEvent.click(screen.getByRole("button", { name: "מחק הודעה שלא אומתה" })); expect(api.telPendingAction).not.toHaveBeenCalledWith("P1", "discard");
+    fireEvent.click(screen.getByRole("button", { name: "מחק הודעה שלא אומתה" })); await waitFor(() => expect(api.telPendingAction).toHaveBeenCalledWith("P1", "discard")); cf.mockRestore();
     vi.spyOn(window, "confirm").mockReturnValue(true); fireEvent.click(screen.getByRole("button", { name: "קבל כהודעה" })); await waitFor(() => expect(api.telPendingAction).toHaveBeenCalledWith("P1", "accept"));
+  });
+  it("every confirmed message has a trash button; it asks first, cancelling deletes nothing, confirming deletes exactly that message", async () => {
+    api.getTelOverview.mockResolvedValue({ ...base(), messages: [
+      { id: "M1", callId: "CA0", at: Date.now(), from: "+972505555555", name: "רון", callback: "+972505555555", subject: "פגישה", urgency: "normal", text: "", read: false },
+      { id: "M2", callId: "", at: Date.now() - 1000, from: "", name: "דנה", callback: "", subject: "שאלה", urgency: "normal", text: "", read: true },
+    ] });
+    await ready(); fireEvent.click(screen.getByRole("tab", { name: /הודעות/ }));
+    const btns = screen.getAllByRole("button", { name: "מחק הודעה" }); expect(btns).toHaveLength(2);
+    const cf = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    fireEvent.click(btns[1]!); expect(api.telDelete).not.toHaveBeenCalled();
+    fireEvent.click(btns[1]!); await waitFor(() => expect(api.telDelete).toHaveBeenCalledWith("message", "M2")); expect(api.telDelete).toHaveBeenCalledTimes(1); cf.mockRestore();
   });
 });
