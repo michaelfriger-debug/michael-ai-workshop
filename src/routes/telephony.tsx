@@ -11,6 +11,7 @@ import { CallHistory } from "@/components/telephony/CallHistory";
 import { QuickWhispers } from "@/components/telephony/QuickWhispers";
 import { DEFAULT_QUICK_WHISPERS } from "@/lib/telephonyWhispers";
 import { MessageList } from "@/components/telephony/MessageList";
+import { VoiceDiagLogs } from "@/components/telephony/VoiceDiagLogs";
 
 export const Route = createFileRoute("/telephony")({
   head: () => ({ meta: [{ title: "טלפוניה · Michael AI" }, { name: "description", content: "מאיה עונה לטלפון: שיחות, הודעות ואנשי קשר" }, { property: "og:title", content: "טלפוניה · Michael AI" }, { property: "og:description", content: "ניהול שיחות מאיה והכנת הנחיות מותאמות אישית" }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" }] }),
@@ -65,7 +66,7 @@ export function TelephonyPage() {
       <PageHeader title="טלפוניה · מאיה" />
       <main className="mx-auto w-full max-w-3xl flex-1 space-y-4 overflow-y-auto p-3 md:p-5">
         {hydrated && isMockMode() && <p className="rounded-lg bg-muted p-3 text-sm">מצב הדגמה: נתונים לדוגמה בלבד, בלי חיבור לשרת.</p>}
-        <HermesVoiceTalk variant="card" />
+        <HermesVoiceTalk variant="card" diagUpload={!!data?.voiceDiag?.enabled} />
         {error && <p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{error}</p>}
         {data && (
           <>
@@ -124,7 +125,12 @@ export function TelephonyPage() {
             {tab === "history" && <CallHistory enabled={!!data.history?.enabled} deleteEnabled={!!data.history?.deleteEnabled} />}
             {tab === "contacts" && <Contacts initial={data.contacts} busy={busy} onSave={(list) => void act(() => telSaveConfig({ contacts: list }), "אנשי הקשר נשמרו")} />}
             {tab === "dial" && <Dial enabled={data.enabled} canDial={!!data.capabilities.outbound} limit={data.limits.dialsPerDay} used={data.usage.dialsToday} />}
-            {tab === "settings" && <Settings data={data} busy={busy} onSave={(s) => void act(() => telSaveConfig({ settings: s }), "ההגדרות נשמרו")} />}
+            {tab === "settings" && (
+              <>
+                <Settings data={data} busy={busy} onSave={(s) => void act(() => telSaveConfig({ settings: s }), "ההגדרות נשמרו")} />
+                {data.voiceDiag && <VoiceDiagLogs enabled={data.voiceDiag.enabled} onChanged={() => void load()} />}
+              </>
+            )}
           </>
         )}
       </main>

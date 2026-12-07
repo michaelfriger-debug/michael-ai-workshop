@@ -1,8 +1,9 @@
 // Demo data for the telephony admin screen (mock/demo hosts only). Fictional numbers and people.
-import type { TelOverview } from "@/lib/api";
+import type { TelOverview, TelVoiceDiagList } from "@/lib/api";
 
 const now = Date.now();
 export const mockTelOverview: TelOverview = {
+  voiceDiag: { enabled: true, sessions: 2 },
   enabled: false,
   provider: "mock",
   capabilities: { serverTransfer: false, outbound: true },
@@ -24,5 +25,16 @@ export const mockTelOverview: TelOverview = {
     { id: "m-1", callId: "demo-2", at: now - 3_550_000, from: "+972500000011", name: "אמא", callback: "+972500000011", subject: "תחזור אליי", urgency: "normal", text: "אחרי העבודה", read: false, category: "personal", action: "callback", triage: { urgSource: "default", autoCategory: "personal", autoUrgency: "normal", autoAction: "callback", reasons: [] } },
     { id: "m-2", callId: "demo-3", at: now - 900_000, from: "+972500000014", name: "יובל", callback: "+972500000014", subject: "האתר של הלקוח נפל", urgency: "high", text: "הלקוחות לא יכולים להיכנס", read: false, category: "support", action: "callback", triage: { urgSource: "content", autoCategory: "support", autoUrgency: "high", autoAction: "callback", reasons: ["c:system_down"] } },
     { id: "m-3", callId: "demo-4", at: now - 7_200_000, from: "+972500000015", name: "", callback: "+972500000015", subject: "מבצע על חבילות סלולר", urgency: "normal", text: "", read: false, category: "spam", action: "info", triage: { urgSource: "default", autoCategory: "spam", autoUrgency: "normal", autoAction: "info", reasons: [] } },
+  ],
+};
+
+/** Demo diagnostic reports (fictional call ids). */
+export const mockVoiceDiag: TelVoiceDiagList = {
+  enabled: true, retentionDays: 3, maxSessions: 30,
+  sessions: [
+    { at: now - 600_000, callId: "conv_demo0000000000000001", transport: "webrtc", verdict: "browser_playback", audio: "silent", mic: "heard", chunkMetric: "counted", outputs: 1, visible: true, env: "android-chrome", seconds: 41,
+      events: [{ t: 0, ev: "start" }, { t: 1.2, ev: "webrtc_try" }, { t: 3.1, ev: "connected", d: "webrtc" }, { t: 3.4, ev: "chunks_arriving" }, { t: 6.5, ev: "audio_data_no_sound" }] },
+    { at: now - 3_600_000, callId: "conv_demo0000000000000002", transport: "websocket", verdict: "ok", audio: "received", mic: "heard", chunkMetric: "counted", outputs: 2, visible: true, env: "android-chrome", seconds: 75,
+      events: [{ t: 0, ev: "start" }, { t: 1, ev: "webrtc_try" }, { t: 4, ev: "webrtc_failed", d: "Error" }, { t: 4.1, ev: "websocket_try" }, { t: 5.5, ev: "connected", d: "websocket" }, { t: 6, ev: "audio_received" }] },
   ],
 };

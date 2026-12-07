@@ -1,0 +1,8 @@
+{
+  "note": "ElevenLabs browser agent agent_2501m8shh0jeetftx3jgemhscsbw, step 3 of browser messages (2026-12-07). Rollback = restore the previous version (agtvrsn_4501m98c5xxeem8sccngtsdxakhq: no tools, prompt 2415 chars) or detach the tool and revert the two paragraphs. Switch data/tel-browser-on stays OFF until step 4.",
+  "before": { "version_id": "agtvrsn_4501m98c5xxeem8sccngtsdxakhq", "tool_ids": [], "prompt_chars": 2415 },
+  "after": { "version_id": "agtvrsn_1301m99186c9e7wss9d291rpzcgk", "tool_ids": ["tool_8701m991718bfjcrgtaqajtafwv8"], "prompt_chars": 2741 },
+  "tool": { "name": "take_message_browser", "url": "https://michael1986.com/api/tel/tool/browser-message", "header_secret": "tel_tool_token (existing, value never read)", "error_handling": "passthrough", "timeout_secs": 15 },
+  "phone_agent_untouched": { "agent_id": "agent_8001m92cek3sea5shenwnwmmemcn", "version_id": "agtvrsn_6101m97yaz3te5eter2qt51rsnwr", "tools": ["take_message", "end_call"] },
+  "unchanged_on_browser_agent": ["llm gemini-3.5-flash", "temperature 0.3", "voice MEuFCMd6dNJqQaLoEa8r", "first message", "language he"]
+}
