@@ -139,7 +139,7 @@ function scrubState(s) {
   for (const a of Object.values(s.dials || {})) if (a.purpose) a.purpose = maskText(a.purpose);
 }
 
-function blank() { return { calls: {}, alias: {}, messages: [], contacts: [], settings: { ownerNumber: '', mayaNumber: '', forwardingNumbers: [], phoneAgentId: '', browserAgentId: '', messageNotify: 'urgent' }, dials: {}, seen: {}, usage: { day: '', month: '', callsToday: 0, dialsToday: 0, costMonthUsd: 0, browserMsgsToday: 0, browserTriesToday: 0, pendingToday: 0, pendingTriesToday: 0 }, transfers: [], bconv: {}, pending: [], health: blankHealth() }; }
+function blank() { return { calls: {}, alias: {}, messages: [], contacts: [], settings: { ownerNumber: '', mayaNumber: '', forwardingNumbers: [], phoneAgentId: '', browserAgentId: '', messageNotify: 'urgent' }, dials: {}, seen: {}, usage: { day: '', month: '', callsToday: 0, dialsToday: 0, costMonthUsd: 0, browserMsgsToday: 0, browserTriesToday: 0, pendingToday: 0, pendingTriesToday: 0, translateToday: 0, translateCostToday: 0 }, transfers: [], bconv: {}, pending: [], health: blankHealth() }; }
 // A state file that exists but cannot be read must NEVER be treated as empty: the next save would erase every call and
 // message. The server's readState returns null only when the file does not exist and throws on any other error; the
 // error is passed on (the request fails, nothing is written) and the owner gets one alert per hour.
@@ -155,9 +155,10 @@ function load(d) {
   if (s !== null && (typeof s !== 'object' || Array.isArray(s))) { const e = new Error('state_not_object'); log(d, { ev: 'tel_state_unreadable', code: 'not_object' }); throw e; }
   const b = blank(); s = s && typeof s === 'object' ? { ...b, ...s, settings: { ...b.settings, ...(s.settings || {}) }, usage: { ...b.usage, ...(s.usage || {}) }, health: { ...blankHealth(), ...(s.health || {}) } } : b;
   const day = dayOf(d.now), month = day.slice(0, 7);
-  if (s.usage.day !== day) { s.usage.day = day; s.usage.callsToday = 0; s.usage.dialsToday = 0; s.usage.browserMsgsToday = 0; s.usage.browserTriesToday = 0; s.usage.pendingToday = 0; s.usage.pendingTriesToday = 0; }
+  if (s.usage.day !== day) { s.usage.day = day; s.usage.callsToday = 0; s.usage.dialsToday = 0; s.usage.browserMsgsToday = 0; s.usage.browserTriesToday = 0; s.usage.pendingToday = 0; s.usage.pendingTriesToday = 0; s.usage.translateToday = 0; s.usage.translateCostToday = 0; }
   if (s.usage.month !== month) { s.usage.month = month; s.usage.costMonthUsd = 0; }
   if (!Array.isArray(s.pending)) s.pending = [];
+  if (!s.he || typeof s.he !== 'object' || Array.isArray(s.he)) s.he = {};
   purge(s, d.now);
   if (s.maskV !== MASK_V) { scrubState(s); s.maskV = MASK_V; }
   return s;
@@ -173,6 +174,7 @@ function purge(s, now) {
   for (const [a, id] of Object.entries(s.alias || {})) if (!s.calls[id]) delete s.alias[a];
   s.messages = s.messages.filter((m) => (m.at || 0) >= cut);
   if (Array.isArray(s.pending)) s.pending = s.pending.filter((p) => (p.at || 0) >= cut); // controlled deletion: unverified messages follow the same 30-day retention
+  for (const [k, v] of Object.entries(s.he || {})) if (!v || (v.at || 0) < cut) delete s.he[k]; // cached Hebrew texts follow the same 30-day retention
   for (const [k, t] of Object.entries(s.seen)) if (t < now - 3600000) delete s.seen[k];
   if (s.health && s.health.events) for (const [k, e] of Object.entries(s.health.events)) if ((e.last || 0) < cut) delete s.health.events[k];
   for (const [k, a] of Object.entries(s.dials)) if ((a.createdAt || 0) < now - 86400000) delete s.dials[k];
@@ -754,10 +756,47 @@ function sipAdapter({ placeOutbound } = {}) {
 // Everything comes from ElevenLabs on demand through d.elFetch (key stays in server.js). Only conversations of the two configured
 // agents (browserAgentId, phoneAgentId) are ever returned; any other conversation answers 404. Own switch d.historyKilled
 // (file data/tel-history-on, absent = OFF). Deletion needs a SECOND switch (data/tel-history-delete-on) plus confirm:true.
+
+// ---- Hebrew display of summaries/titles (v3.6). ElevenLabs writes summaries and titles in English; the owner wants Hebrew only. The
+// transcript is never touched. Only text that is already masked is sent out, one batch per request, the result is cached by the hash
+// of the source text (30-day retention like everything else), a daily cap bounds the cost, and any failure just shows the original.
+const HE = Object.freeze({ perDay: 80, maxItems: 40, maxChars: 1500, capUsd: 0.10, estPerItemUsd: 0.001, timeoutMs: 12000, coolOffMs: 300000 });
+const HE_LET = /\p{L}/gu, HE_HEB = /[֐-׿]/g;
+function hebRatio(t) { const l = (String(t).match(HE_LET) || []).length; if (!l) return 1; return (String(t).match(HE_HEB) || []).length / l; }
+const needsHe = (t) => typeof t === 'string' && t.trim().length > 0 && hebRatio(t) < 0.5;
+const heKey = (t) => crypto.createHash('sha256').update(t).digest('hex').slice(0, 32);
+let heCoolUntil = 0; // after a failure the history screen does not wait on the translator again for a few minutes
+// Data minimisation: the translator only ever sees the (already masked) title/summary text. Emails, links and long digit runs (phones, ids) are swapped for
+// placeholders before sending and put back afterwards; if the model drops or duplicates a placeholder the whole result is rejected.
+const SHIELD = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+|https?:\/\/\S+|\+?\d[\d\s().-]{5,}\d/g;
+function shield(t) { const map = []; const s = t.replace(SHIELD, (m) => { map.push(m); return '[#' + map.length + ']'; }); return { s, map }; }
+function unshield(o, map) { for (let i = 1; i <= map.length; i++) if (o.split('[#' + i + ']').length !== 2) return null; if (/\[#\d+\]/.test(o.replace(new RegExp('\\[#[1-' + Math.max(map.length, 1) + ']\\]', 'g'), ''))) return null; return o.replace(/\[#(\d+)\]/g, (_, n) => map[Number(n) - 1]); }
+async function toHebrew(d, texts) {
+  const res = new Map(); const want = [...new Set(texts.filter(needsHe))].slice(0, HE.maxItems);
+  if (!want.length) return res;
+  let s = load(d); const todo = [];
+  for (const t of want) { const c = s.he[heKey(t)]; if (c && typeof c.t === 'string') res.set(t, c.t); else todo.push(t); }
+  if (!todo.length || typeof d.translate !== 'function' || d.now < heCoolUntil) return res;
+  const spent = s.usage.translateCostToday || 0;
+  if ((s.usage.translateToday || 0) + todo.length > HE.perDay || spent + todo.length * HE.estPerItemUsd > HE.capUsd) { log(d, { ev: 'tel_translate_cap' }); return res; }
+  s.usage.translateToday = (s.usage.translateToday || 0) + todo.length; s.usage.translateCostToday = Math.round((spent + todo.length * HE.estPerItemUsd) * 1e6) / 1e6; save(d, s); // counted BEFORE the call (at the worst-case estimate): a crash cannot grant a free retry
+  const sh = todo.map((t) => shield(t.slice(0, HE.maxChars)));
+  let r = null, timer; try { r = await Promise.race([d.translate(sh.map((x) => x.s)), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('timeout')), HE.timeoutMs); })]); } catch { heCoolUntil = d.now + HE.coolOffMs; log(d, { ev: 'tel_translate_error' }); return res; } finally { clearTimeout(timer); }
+  const outp = Array.isArray(r) ? r : r && Array.isArray(r.texts) ? r.texts : null, cost = r && !Array.isArray(r) && Number.isFinite(r.costUsd) && r.costUsd >= 0 ? r.costUsd : null;
+  s = load(d); // state may have changed during the await
+  if (cost !== null) { s.usage.translateCostToday = Math.round(Math.max(0, (s.usage.translateCostToday || 0) - todo.length * HE.estPerItemUsd + cost) * 1e6) / 1e6; } // replace the estimate with the real cost
+  if (!outp || outp.length !== todo.length) { heCoolUntil = d.now + HE.coolOffMs; log(d, { ev: 'tel_translate_bad', why: /^(http_\d{3}|length|parse|empty|shape)$/.test(String(r && r.why)) ? r.why : outp ? 'count' : 'null', n: todo.length }); save(d, s); return res; } // reason code only: never any text
+  todo.forEach((t, i) => {
+    const o = outp[i]; if (typeof o !== 'string' || !o.trim() || o.length > HE.maxChars * 3 || hebRatio(o) < 0.5) return; // not Hebrew: do not show, do not cache
+    const back = unshield(o.trim(), sh[i].map); if (back === null) return; // a placeholder was lost or invented
+    const m = maskText(back); s.he[heKey(t)] = { t: m, at: d.now }; res.set(t, m);
+  });
+  save(d, s); return res;
+}
 const HIST = Object.freeze({ pageSize: 30, audioMaxBytes: 30 * 1024 * 1024, listPerHour: 600, detailPerHour: 300, audioPerHour: 60, deletePerHour: 30 });
 const histOff = (d) => { try { return typeof d.historyKilled !== 'function' || typeof d.elFetch !== 'function' || !!d.historyKilled(); } catch { return true; } };
 const histWin = { list: [], detail: [], audio: [], del: [] };
-const _resetHistoryMemory = () => { for (const k of Object.keys(histWin)) histWin[k].length = 0; }; // tests only
+const _resetHistoryMemory = () => { heCoolUntil = 0; for (const k of Object.keys(histWin)) histWin[k].length = 0; }; // tests only
 function histRate(d, kind, max) { const w = histWin[kind]; while (w.length && d.now - w[0] > 3600000) w.shift(); if (w.length >= max) return false; w.push(d.now); return true; }
 const CURSOR = /^[A-Za-z0-9+/=_-]{1,600}$/;
 const HIST_AGENTS = (s) => [['browser', s.settings.browserAgentId], ['phone', s.settings.phoneAgentId]].filter(([, id]) => id);
@@ -788,6 +827,7 @@ function historyList(d, q = {}) {
       id: c.conversation_id, agent: kind, source: srcLabel(String(c.conversation_initiation_source || '')), startedAt: num(c.start_time_unix_secs) * 1000,
       durationSec: num(c.call_duration_secs), status: String(c.status || 'unknown'), result: String(c.call_successful || ''), title: maskText(String(c.call_summary_title || '').slice(0, 120)),
       userMessages: num(c.user_message_count), language: String(c.main_language || ''), costUsd: Math.round(num(c.cost_fiat) * 10000) / 10000, hasMessage: msgsBy.has(c.conversation_id) }));
+    const heMap = await toHebrew(d, rows.map((r) => r.title)); for (const r of rows) { const h = heMap.get(r.title); if (h) { r.title = h; r.titleTranslated = true; } }
     return out(200, { agent: kind, rows, nextCursor: j && j.has_more && typeof j.next_cursor === 'string' && CURSOR.test(j.next_cursor) ? j.next_cursor : '', hasMore: !!(j && j.has_more) });
   })();
 }
@@ -810,9 +850,10 @@ function historyGet(d, q = {}) {
     const audioDeleted = !!num(j.deleted_audio_at_time_unix_secs), transcriptDeleted = !!num(j.deleted_transcript_at_time_unix_secs);
     const hasAudio = j.has_audio === true && !audioDeleted;
     const summary = j.analysis && typeof j.analysis.transcript_summary === 'string' ? maskText(j.analysis.transcript_summary.slice(0, 1500)) : '';
-    return out(200, { id, agent: kind, source: srcLabel(String(md.conversation_initiation_source || '')), startedAt: num(md.start_time_unix_secs) * 1000, durationSec: num(md.call_duration_secs),
+    const heS = summary ? (await toHebrew(d, [summary])).get(summary) : ''; const summaryHe = heS || summary;
+    return out(200, { id, summaryTranslated: !!heS, agent: kind, source: srcLabel(String(md.conversation_initiation_source || '')), startedAt: num(md.start_time_unix_secs) * 1000, durationSec: num(md.call_duration_secs),
       status: String(j.status || 'unknown'), result: String(j.analysis && j.analysis.call_successful || ''), terminationReason: maskText(String(md.termination_reason || '').slice(0, 200)),
-      hasAudio, audioDeleted, transcriptDeleted, hasTranscript: turns.length > 0, summary, transcript: maskTurns(turns) });
+      hasAudio, audioDeleted, transcriptDeleted, hasTranscript: turns.length > 0, summary: summaryHe, transcript: maskTurns(turns) });
   })();
 }
 const AUDIO_TYPES = ['audio/mpeg', 'audio/wav', 'audio/x-wav', 'audio/ogg', 'audio/mp4', 'audio/webm'];
@@ -855,4 +896,4 @@ function historyDelete(d, body) {
   })();
 }
 
-module.exports = { maskText, maskTurns, scrubState, HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, takeBrowserMessage, pendingAction, sweepPending, classifyConv, parseConversation, historyList, historyGet, historyAudio, historyDelete, HIST, _resetHistoryMemory, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };
+module.exports = { HE, hebRatio, toHebrew, maskText, maskTurns, scrubState, HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, takeBrowserMessage, pendingAction, sweepPending, classifyConv, parseConversation, historyList, historyGet, historyAudio, historyDelete, HIST, _resetHistoryMemory, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };

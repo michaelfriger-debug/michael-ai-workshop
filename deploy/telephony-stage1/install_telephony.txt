@@ -35,6 +35,13 @@
 #   300 per day), becomes a normal message when verified, is dropped when ElevenLabs shows it is NOT a browser conversation of this agent, and
 #   after 24 h becomes UNVERIFIED for the owner (accept / discard in the messages tab; purged with the 30-day retention). Independent of the
 #   phone/SIP switch. server.js: one more route (/api/tel/pending) inside the same history patch.
+# v3.6 (2026-12-07): Hebrew display of call summaries and titles in the history screen. English text from ElevenLabs is translated by the
+#   server (OpenRouter key + utility model the server already has; no new key or service), cached by text hash for 30 days, capped at 80 items
+#   and USD 0.10 per day (real cost from OpenRouter, worst-case estimate until known), only masked text with emails/links/phones swapped for
+#   placeholders is sent, 12 s timeout and a 5 min cool-off, any failure shows the original. Transcripts are never touched. server.js: +1 line
+#   (dependency). The history switch may already be ON (it is kept as it is); this installer never creates or removes a switch.
+# v3.6.1: the translator line is upgraded in place (exactly that one line is replaced): larger output budget so a long Hebrew summary is not cut,
+#   low reasoning effort, and a reason code (never text) in the log when an answer is unusable. Real cost is counted even for unusable answers.
 # Usage: bash install_telephony.txt            (full install, asks to type INSTALL before changing anything)
 #        bash install_telephony.txt --check    (read-only checks and tests only; changes nothing, no restart)
 set -euo pipefail
@@ -57,11 +64,11 @@ TELSEC="${MAI_TEL_SECRETS_DIR:-$APP/telephony}"
 VOICE_OK="f3c741755ac7912d75c05cd9f235ad102f27d0df4514d4033fdc18a18828850b d1c1873cc65884a7df913d632e005531c9a19bffebcb2e617a4b730b5b4d5eec"   # voice-session.js: v3, v3.1 (daily limit)
 BROWSER_AGENT="${MAI_BROWSER_AGENT:-agent_2501m8shh0jeetftx3jgemhscsbw}"
 PHONE_AGENT="${MAI_PHONE_AGENT:-agent_8001m92cek3sea5shenwnwmmemcn}"
-TELPREV="4db119d2157a221b07e1bb39eefabca667c72f62f2719796ee849ec3f1d61127 95b8f3409b90b2f44800b4bfc12f6717c55485615c8bd15d867eedf59fec510f 40cc2190b52af7dbf9ef4b947c68e7bc080566722198648943bdf4a37e3c0413 9c6093b6e7b1a8c541c090661b984d43fa4e26639ed32bb89677ac8c510206e9 39bc5baa84827f3b2715421985d8dbc2b043eb114a32a93838f440502476d741 4522e79203328646669e1a9f045c9377ffe02ad68e012bd1cb0f590e1bebd426 adb92e6fa5efb640fac536cdf1df63ed1a1666a19500c6089aad3a11703508ea"   # installed telephony.js versions that are upgraded in place
+TELPREV="4db119d2157a221b07e1bb39eefabca667c72f62f2719796ee849ec3f1d61127 95b8f3409b90b2f44800b4bfc12f6717c55485615c8bd15d867eedf59fec510f 40cc2190b52af7dbf9ef4b947c68e7bc080566722198648943bdf4a37e3c0413 9c6093b6e7b1a8c541c090661b984d43fa4e26639ed32bb89677ac8c510206e9 39bc5baa84827f3b2715421985d8dbc2b043eb114a32a93838f440502476d741 4522e79203328646669e1a9f045c9377ffe02ad68e012bd1cb0f590e1bebd426 adb92e6fa5efb640fac536cdf1df63ed1a1666a19500c6089aad3a11703508ea 0c21a700cb8ca136061b50626e5f61ab1352e8eaa64e86ff9ef7c940b7ccc2b6 dcab7e1674ca97bd2dea8372b3b4a4f7b9c2514e423cc483727e413ca39bc69a"   # installed telephony.js versions that are upgraded in place
 
 # staged files (sha256)
 declare -A WANT=(
-  [telephony.js]=0c21a700cb8ca136061b50626e5f61ab1352e8eaa64e86ff9ef7c940b7ccc2b6
+  [telephony.js]=3261139329e8dd12079771f41a46dcab4c64eeaeb547859c75eca02ef3b3d5c9
   [telephonyMask.test.js]=1a5f76da34be6c967076656ff0e0eb1903144869e97faab40d8a166925381889
   [telephony.test.js]=26e24463c66f7b51fced508e845fc7f8e27c6fc2542b8cfa3e3acbed9528d895
   [telephonySip.test.js]=2413e6dce9ecda0226996d86a79f79f609fbe32878a79fc0c606c729f3c60276
@@ -72,6 +79,9 @@ declare -A WANT=(
   [telephonyResilience.test.js]=532076dde0875e631707e3224d9c0ce78140fba26c89ed306236bfa4022ef482
   [server-readstate-fix.json]=dfe6237357d67ba8dae7fdb0bb3c51995bd36d2f1495b3e70bb1a7cf154d5a70
   [patch_server_history.js]=4af413f48dccb187231f64ed092662e250e443cd4d3788fb88670a8db5cb02dc
+  [patch_server_hebrew.js]=e0be833bf0c82e863589673adfd8a0790802ca31130036f1a60dee041c3bfa5d
+  [telephonyHebrew.test.js]=3ad086d1eb6d049280db5455c8be77340ce4f43b29514d5584d12fd7f9e5db1a
+  [telephonyHebrewPatch.test.js]=e53ef11087ab5bcbea12b9b8a1275de175cee433d187c3b279a9fe161f763f2b
   [telephonyPending.test.js]=70b679a0d4a507aca390d0285fc5d4432618540349e27cd9483345b2da5cea2d
   [telephonyHistory.test.js]=6f4eaf6342fc99f4f1e23a1190b93a8f7eaaa25b58e1b532c57abd9fc61cc130
   [telephonyHistoryHttp.test.js]=0ae660bfa7b0870015aa36e53046e5c87f3abaaa8a33279a1160f4c3b72778fb
@@ -120,7 +130,7 @@ say "== 2. current state (read-only)"
 for f in "$APP/server.js.tel-new" "$APP/telephony.js.tel-new"; do [ ! -e "$f" ] || die "leftover file $f from an earlier attempt; remove it or run the rollback of that attempt"; done
 HT=0; grep -q 'telephony v1' "$APP/server.js" && HT=1
 RS_MARK="telephony v1.1: unreadable state"
-if [ "$HT" = 1 ] && [ -f "$APP/telephony.js" ] && [ "$(sha "$APP/telephony.js")" = "${WANT[telephony.js]}" ] && grep -qF "$RS_MARK" "$APP/server.js" && grep -q "telephony v3.3 browser message" "$APP/server.js" && grep -q "telephony v3.4 history" "$APP/server.js"; then
+if [ "$HT" = 1 ] && [ -f "$APP/telephony.js" ] && [ "$(sha "$APP/telephony.js")" = "${WANT[telephony.js]}" ] && grep -qF "$RS_MARK" "$APP/server.js" && grep -q "telephony v3.3 browser message" "$APP/server.js" && grep -q "telephony v3.4 history" "$APP/server.js" && grep -q "telephony v3.6 hebrew (v2)" "$APP/server.js"; then
   say "ALREADY INSTALLED: telephony stage 1 is in place. Nothing was changed, no restart."
   exit 0
 fi
@@ -136,7 +146,7 @@ grep -qE '// voice v3$' "$APP/server.js" && [ -f "$APP/voice-session.js" ] && [[
 [ "$UPG" = 0 ] || ok "voice v3 found"
 [[ "$BROWSER_AGENT" =~ ^agent_[A-Za-z0-9]{8,64}$ ]] || die "MAI_BROWSER_AGENT is not an agent id"
 [ ! -e "$DATA/tel-browser-on" ] || die "$DATA/tel-browser-on already exists: browser messages would be ON right after the restart. Remove it first (this installer keeps it OFF)"
-[ ! -e "$DATA/tel-history-on" ] || die "$DATA/tel-history-on already exists: call history would be ON right after the restart. Remove it first (this installer keeps it OFF)"
+HISTON=0; if [ -e "$DATA/tel-history-on" ]; then { [ "$UPG" = 1 ] && grep -q "telephony v3.4 history" "$APP/server.js"; } || die "$DATA/tel-history-on already exists but call history is not installed yet: it would be ON right after the restart. Remove it first"; HISTON=1; ok "history switch is ON (owner-approved); it is kept as it is, this installer does not touch it"; fi
 [ ! -e "$DATA/tel-history-delete-on" ] || die "$DATA/tel-history-delete-on already exists: real deletion would be armed. Remove it first"
 [[ "$PHONE_AGENT" =~ ^agent_[A-Za-z0-9]{8,64}$ ]] || die "MAI_PHONE_AGENT is not an agent id"
 [ ! -e "$DATA/tel-on" ] || die "$DATA/tel-on already exists: telephony would be ON right after the restart. Remove it first (this installer keeps it OFF)"
@@ -159,7 +169,7 @@ ok "$SVC active and healthy, no active team runs (before: /api/team=$OLD_TEAM /a
 say "== 3. patch a copy of server.js and test on this server (fake provider, no network, no call)"
 mkdir "$TMP/test"
 cp "${AT[patch_server_tel.js]}" "$TMP/patch_server_tel.js"   # run from the temp folder: a package.json with "type":"module" next to the staged files must not matter
-SVCHG=0; BRCHG=0; HRCHG=0
+SVCHG=0; BRCHG=0; HRCHG=0; HBCHG=0
 if [ "$UPG" = 1 ]; then cp "$APP/server.js" "$TMP/server.js"
   # exact one-line replacement (fails unless the old line occurs exactly once); already fixed = no server.js change
   if grep -qF "$RS_MARK" "$TMP/server.js"; then ok "server.js already has the readState fix"
@@ -175,16 +185,22 @@ else "$NODE" "$TMP/patch_server_browser.js" "$TMP/server.js" "$TMP/server.b.js" 
 cp "${AT[patch_server_history.js]}" "$TMP/patch_server_history.js"
 if grep -qF "telephony v3.4 history" "$TMP/server.js"; then ok "server.js already has the history routes"
 else "$NODE" "$TMP/patch_server_history.js" "$TMP/server.js" "$TMP/server.h.js" || die "server.js could not be patched for call history; nothing changed"; mv -f "$TMP/server.h.js" "$TMP/server.js"; HRCHG=1; fi
+# v3.6: Hebrew translator dependency (1 inserted line; refuses unless the elFetch anchor is found exactly once and the OpenRouter constants exist)
+cp "${AT[patch_server_hebrew.js]}" "$TMP/patch_server_hebrew.js"; HBCHG=0
+HBREPL=0
+if grep -qF "telephony v3.6 hebrew (v2)" "$TMP/server.js"; then ok "server.js already has the Hebrew translator (v2)"
+else grep -qF "telephony v3.6 hebrew" "$TMP/server.js" && HBREPL=1   # the first v3.6 line is there: exactly that one line is replaced
+  "$NODE" "$TMP/patch_server_hebrew.js" "$TMP/server.js" "$TMP/server.t.js" || die "server.js could not be patched for the Hebrew translator; nothing changed"; mv -f "$TMP/server.t.js" "$TMP/server.js"; HBCHG=1; fi
 "$NODE" --check "$TMP/server.js" || die "patched copy fails node --check"
-cp "${AT[telephony.js]}" "$TMP/telephony.js"; cp "${AT[telephonyBrowser.test.js]}" "${AT[telephonyBrowserHttp.test.js]}" "${AT[telephonyHistory.test.js]}" "${AT[telephonyHistoryHttp.test.js]}" "${AT[telephonyPending.test.js]}" "$TMP/test/"; cp "${AT[telephony.test.js]}" "${AT[telephonyHttp.test.js]}" "${AT[telephonySip.test.js]}" "${AT[telephonyB1.test.js]}" "${AT[telephonyHealth.test.js]}" "${AT[telephonyResilience.test.js]}" "${AT[telephonyState.test.js]}" "${AT[telephonyMask.test.js]}" "$TMP/test/"
+cp "${AT[telephony.js]}" "$TMP/telephony.js"; cp "${AT[telephonyBrowser.test.js]}" "${AT[telephonyBrowserHttp.test.js]}" "${AT[telephonyHistory.test.js]}" "${AT[telephonyHistoryHttp.test.js]}" "${AT[telephonyPending.test.js]}" "${AT[telephonyHebrew.test.js]}" "${AT[telephonyHebrewPatch.test.js]}" "$TMP/test/"; cp "${AT[telephony.test.js]}" "${AT[telephonyHttp.test.js]}" "${AT[telephonySip.test.js]}" "${AT[telephonyB1.test.js]}" "${AT[telephonyHealth.test.js]}" "${AT[telephonyResilience.test.js]}" "${AT[telephonyState.test.js]}" "${AT[telephonyMask.test.js]}" "$TMP/test/"
 "$NODE" --check "$TMP/telephony.js" || die "telephony.js fails node --check"
 DEL="$(diff "$APP/server.js" "$TMP/server.js" | grep -c '^<' || true)"; ADD="$(diff "$APP/server.js" "$TMP/server.js" | grep -c '^>' || true)"
-EXP=$(( $(wc -l < "${AT[server-block-constants.js.txt]}") + $(wc -l < "${AT[server-block-routes.js.txt]}") + 3 + 8 ))
-if [ "$UPG" = 1 ]; then EXP=$(( SVCHG + 3 * BRCHG + 8 * HRCHG )); EXPDEL="$SVCHG"; else EXPDEL=0; fi
-SRVCHG=0; { [ "$UPG" = 0 ] || [ "$SVCHG" = 1 ] || [ "$BRCHG" = 1 ] || [ "$HRCHG" = 1 ]; } && SRVCHG=1
+EXP=$(( $(wc -l < "${AT[server-block-constants.js.txt]}") + $(wc -l < "${AT[server-block-routes.js.txt]}") + 3 + 8 + 1 ))
+if [ "$UPG" = 1 ]; then EXP=$(( SVCHG + 3 * BRCHG + 8 * HRCHG + HBCHG )); EXPDEL=$(( SVCHG + HBREPL )); else EXPDEL=0; fi
+SRVCHG=0; { [ "$UPG" = 0 ] || [ "$SVCHG" = 1 ] || [ "$BRCHG" = 1 ] || [ "$HRCHG" = 1 ] || [ "$HBCHG" = 1 ]; } && SRVCHG=1
 [ "$DEL" = "$EXPDEL" ] && [ "$ADD" = "$EXP" ] || die "unexpected server.js change ($DEL lines removed/changed, $ADD added, expected $EXPDEL and $EXP)"
 if [ "$SVCHG" = 1 ]; then SVDIFF="$(diff "$APP/server.js" "$TMP/server.js" || true)"; grep '^>' <<< "$SVDIFF" | grep -F "$RS_MARK" > /dev/null || die "the changed server.js line is not the readState fix"; ok "server.js: exactly one line changes (readState fix)"; fi
-if ! (cd "$TMP" && TMPDIR="$TMP" "$NODE" --test --test-timeout=60000 test/telephony.test.js test/telephonyHttp.test.js test/telephonySip.test.js test/telephonyB1.test.js test/telephonyHealth.test.js test/telephonyResilience.test.js test/telephonyState.test.js test/telephonyMask.test.js test/telephonyBrowser.test.js test/telephonyBrowserHttp.test.js test/telephonyHistory.test.js test/telephonyHistoryHttp.test.js test/telephonyPending.test.js > "$TMP/unit.log" 2>&1); then { grep -E '^(not ok|✖)|error:|expected|actual' "$TMP/unit.log" | head -30; } || true; die "module tests failed on this server"; fi
+if ! (cd "$TMP" && TMPDIR="$TMP" "$NODE" --test --test-timeout=60000 test/telephony.test.js test/telephonyHttp.test.js test/telephonySip.test.js test/telephonyB1.test.js test/telephonyHealth.test.js test/telephonyResilience.test.js test/telephonyState.test.js test/telephonyMask.test.js test/telephonyBrowser.test.js test/telephonyBrowserHttp.test.js test/telephonyHistory.test.js test/telephonyHistoryHttp.test.js test/telephonyPending.test.js test/telephonyHebrew.test.js test/telephonyHebrewPatch.test.js > "$TMP/unit.log" 2>&1); then { grep -E '^(not ok|✖)|error:|expected|actual' "$TMP/unit.log" | head -30; } || true; die "module tests failed on this server"; fi
 PASS="$(sed -nE 's/^(# |ℹ )pass ([0-9]+).*/\2/p' "$TMP/unit.log" | tail -n 1)"; SKIP="$(sed -nE 's/^(# |ℹ )skipped ([0-9]+).*/\2/p' "$TMP/unit.log" | tail -n 1)"
 [ "${SKIP:-1}" = 0 ] || die "some tests were skipped ($SKIP): the wiring and HTTP tests must run on the real patched server.js here"
 ok "patched copy passes node --check, server.js lines added/changed: $ADD (removed/changed: $DEL); $PASS tests passed here, 0 skipped (wiring + HTTP tests ran on the real patched server.js)"
@@ -319,13 +335,19 @@ C3="$(code /api/tel/overview "$TMP/ov.json" -H "X-MCP-Token: $TOK" -H "Origin: $
 CB="$(code /api/tel/config "$TMP/cfg.json" -X POST -H "X-MCP-Token: $TOK" -H "Origin: $URL" -H 'Content-Type: application/json' --data "{\"settings\":{\"browserAgentId\":\"$BROWSER_AGENT\",\"phoneAgentId\":\"$PHONE_AGENT\"}}")"
 CB2="$(code /api/tel/overview "$TMP/ov2.json" -H "X-MCP-Token: $TOK" -H "Origin: $URL")"
 # v3.4: history is OFF (503 with credentials, 401 without) and does nothing without its switch file
-H1="$(code "/api/tel/history?agent=browser" /dev/null)"
-H2="$(code "/api/tel/history?agent=browser" /dev/null -H "X-MCP-Token: $TOK" -H 'Sec-Fetch-Site: same-origin')"
-H3="$(code "/api/tel/history/audio?id=conv_installcheck000" /dev/null -H "X-MCP-Token: $TOK" -H 'Sec-Fetch-Site: same-origin')"
-H4="$(code /api/tel/history/delete /dev/null -X POST -H "X-MCP-Token: $TOK" -H "Origin: $URL" -H 'Content-Type: application/json' --data '{"id":"conv_installcheck000"}')"
+H1="$(code "/api/tel/history?agent=browser" /dev/null)"; H4U="$(code /api/tel/history/delete /dev/null -X POST -H 'Content-Type: application/json' --data '{"id":"conv_installcheck000"}')"
+if [ "$HISTON" = 0 ]; then
+  H2="$(code "/api/tel/history?agent=browser" /dev/null -H "X-MCP-Token: $TOK" -H 'Sec-Fetch-Site: same-origin')"
+  H3="$(code "/api/tel/history/audio?id=conv_installcheck000" /dev/null -H "X-MCP-Token: $TOK" -H 'Sec-Fetch-Site: same-origin')"
+  H4="$(code /api/tel/history/delete /dev/null -X POST -H "X-MCP-Token: $TOK" -H "Origin: $URL" -H 'Content-Type: application/json' --data '{"id":"conv_installcheck000"}')"
+  HEXP='"history":{"enabled":false,"deleteEnabled":false}'
+else H2=503; H3=503; H4=503; HEXP='"history":{"enabled":true,"deleteEnabled":false}'   # switch is ON: no credentialed history call here (it would reach ElevenLabs); only the unauthenticated refusals and the overview are checked
+fi
 unset TOK
-[ "$H1" = 401 ] && [ "$H2" = 503 ] && [ "$H3" = 503 ] && [ "$H4" = 503 ] && grep -q '"history":{"enabled":false,"deleteEnabled":false}' "$TMP/ov2.json" || { FAILWHY="call history is not OFF/protected (no token $H1, with token $H2, audio $H3, delete $H4)"; rollback; }
-[ ! -e "$DATA/tel-history-on" ] && [ ! -e "$DATA/tel-history-delete-on" ] || { FAILWHY="a history switch file appeared during the install"; rollback; }
+[ "$H1" = 401 ] && [ "$H4U" = 401 ] && [ "$H2" = 503 ] && [ "$H3" = 503 ] && [ "$H4" = 503 ] && grep -qF "$HEXP" "$TMP/ov2.json" || { FAILWHY="call history is not in the expected state (no token $H1/$H4U, with token $H2, audio $H3, delete $H4)"; rollback; }
+[ ! -e "$DATA/tel-history-delete-on" ] || { FAILWHY="the history-delete switch file appeared during the install"; rollback; }
+if [ "$HISTON" = 0 ]; then [ ! -e "$DATA/tel-history-on" ] || { FAILWHY="the history switch file appeared during the install"; rollback; }; else [ -e "$DATA/tel-history-on" ] || { FAILWHY="the history switch file disappeared during the install"; rollback; }; fi
+grep -q "telephony v3.6 hebrew (v2)" "$APP/server.js" || { FAILWHY="the Hebrew translator line is not in the installed server.js"; rollback; }
 [ "$CB" = 200 ] && [ "$CB2" = 200 ] && grep -q '"browserMessages":{"enabled":false,"agentConfigured":true,"pending":[0-9]*,"unverified":[0-9]*}' "$TMP/ov2.json" || { FAILWHY="browser agent setting failed (config HTTP $CB, overview HTTP $CB2) or browser messages are not OFF"; rollback; }
 C7="$(code /api/tel/tool/browser-message /dev/null -X POST -H 'Content-Type: application/json' --data '{"conversation_id":"conv_installcheck000"}')"
 [ "$C7" = 401 ] || { FAILWHY="browser-message without the tool token returned HTTP $C7 (expected 401)"; rollback; }
@@ -351,4 +373,5 @@ if [ -e "$TELSEC" ]; then SECNOTE="secrets folder present, not read or changed";
 say "RESULT: INSTALLED. The telephony routes are live but telephony is OFF (no data/tel-on, $SECNOTE). No number, no call, no transfer."
 say "        Browser messages: route live, switch data/tel-browser-on absent = OFF, agent id stored. Turning them on is a separate approval."
 say "        Call history: routes live, switches data/tel-history-on and data/tel-history-delete-on absent = OFF, deletion is dry-run only. Turning it on is a separate approval."
+say "        Hebrew summaries: translator line live; works only while call history is ON; capped at 80 items and USD 0.10 per day; failure shows the original."
 say "        Turning anything on later is a separate approval. Rollback if ever needed: bash $BK/rollback.sh"
