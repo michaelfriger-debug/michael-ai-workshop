@@ -1082,6 +1082,7 @@ export interface TelOverview {
   usage: { day: string; month: string; callsToday: number; dialsToday: number; costMonthUsd: number };
   settings: { ownerNumber: string; mayaNumber: string; forwardingNumbers: string[]; phoneAgentId?: string; messageNotify?: "urgent" | "all" };
   contacts: TelContact[]; calls: TelCall[]; messages: TelMessage[]; health?: TelHealth;
+  history?: { enabled: boolean; deleteEnabled: boolean };
 }
 const TEL_ERRORS: Record<string, string> = {
   disabled: "שירות הטלפוניה כבוי.", not_configured: "יש להגדיר את המספר של מאיה (ואת המספר שלך אם יש העברת שיחות) לפני ההפעלה.",
@@ -1089,6 +1090,7 @@ const TEL_ERRORS: Record<string, string> = {
   number: "מספר טלפון לא תקין.", agent_id: "מזהה סוכנת לא תקין (agent_...).", messageNotify: "בחירת התראות לא תקינה.", contact: "איש קשר לא תקין.", loop_owner_is_maya: "המספר שלך לא יכול להיות המספר של מאיה.",
   loop_dial_self: "אי אפשר לחייג למספר של מאיה.", blocked_number: "המספר חסום.", dial_limit: "הגעת למגבלת החיוגים היומית.",
   budget: "הגעת לתקציב החודשי.", number_mismatch: "המספר לא תואם לאישור.", used: "האישור כבר נוצל.", busy: "יש שיחה פעילה.",
+  history_unavailable: "אי אפשר לטעון את ההיסטוריה מ-ElevenLabs כרגע.", no_audio: "אין הקלטה לשיחה הזו.", not_found: "השיחה לא נמצאה.", rate: "יותר מדי בקשות. נסה שוב מאוחר יותר.", too_large: "ההקלטה גדולה מדי להשמעה.", delete_failed: "המחיקה ב-ElevenLabs נכשלה, לא נמחק דבר.", conversation_id: "מזהה שיחה לא תקין.", cursor: "בקשת עמוד לא תקינה.", agent: "סוג שיחות לא תקין.",
   provider: "ספק הטלפוניה לא הצליח לחייג.", active: "אי אפשר למחוק שיחה פעילה.", auth: "אין הרשאה.", origin: "הבקשה נדחתה.",
 };
 async function telCall<T>(path: string, init?: RequestInit): Promise<T> {
@@ -1110,3 +1112,21 @@ export const telSaveConfig = (body: { settings?: Partial<TelOverview["settings"]
 export const telDialRequest = (to: string, purpose: string) => telCall<{ approval_id: string; to: string; expires_in: number }>("/api/tel/dial/request", postJson({ to, purpose }));
 export const telDialConfirm = (approval_id: string, to: string) => telCall<{ ok: boolean; call_id: string }>("/api/tel/dial/confirm", postJson({ approval_id, to }));
 export const telDelete = (kind: "call" | "message" | "all_history", id = "") => telCall<{ ok: boolean }>("/api/tel/delete", postJson({ kind, id }));
+
+// Call history and recordings (owner only). Everything is read from ElevenLabs on demand by the server; the browser never gets a key
+// or a recording link: the audio comes through the server as bytes and plays from a temporary in-memory blob URL (nothing is saved).
+export interface TelHistoryRow { id: string; agent: "browser" | "phone"; source: "web" | "phone" | "other"; startedAt: number; durationSec: number; status: string; result: string; title: string; userMessages: number; language: string; costUsd: number; hasMessage: boolean }
+export interface TelHistoryList { agent: "browser" | "phone"; rows: TelHistoryRow[]; nextCursor: string; hasMore: boolean }
+export interface TelHistoryTurn { role: "user" | "agent"; text: string; t: number }
+export interface TelHistoryItem { id: string; agent: "browser" | "phone"; source: "web" | "phone" | "other"; startedAt: number; durationSec: number; status: string; result: string; terminationReason: string; hasAudio: boolean; audioDeleted: boolean; transcriptDeleted: boolean; hasTranscript: boolean; summary: string; transcript: TelHistoryTurn[] }
+export interface TelDeletePlan { dryRun?: boolean; deleted?: boolean; deleteEnabled?: boolean; plan: { elevenlabs: { conversation: string; audio: boolean; transcript: boolean }; local: { calls: number; messages: number } } }
+export const getTelHistory = (agent: "browser" | "phone", cursor = "") => telCall<TelHistoryList>(`/api/tel/history?agent=${agent}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, { cache: "no-store" });
+export const getTelHistoryItem = (id: string) => telCall<TelHistoryItem>(`/api/tel/history/get?id=${encodeURIComponent(id)}`, { cache: "no-store" });
+export const telHistoryDelete = (id: string, confirm = false) => telCall<TelDeletePlan>("/api/tel/history/delete", postJson({ id, confirm }));
+export async function getTelHistoryAudio(id: string): Promise<Blob> {
+  if (isMockMode()) throw new ApiError("פעולות טלפוניה זמינות רק באתר האמיתי.", 0);
+  let res: Response;
+  try { res = await fetch(`/api/tel/history/audio?id=${encodeURIComponent(id)}`, { cache: "no-store", signal: AbortSignal.timeout(60_000) }); } catch { throw new ApiError(hebrewError(undefined)); }
+  if (!res.ok) { let b: Record<string, unknown> = {}; try { b = await res.json(); } catch { /* keep empty */ } throw new ApiError(TEL_ERRORS[String(b["error"] ?? "")] ?? hebrewError(res.status), res.status); }
+  return res.blob();
+}

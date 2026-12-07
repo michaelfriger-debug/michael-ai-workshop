@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/app/PageHeader";
 import { Btn } from "@/components/app/ui";
 import { getTelOverview, telDecide, telDelete, telDialConfirm, telDialRequest, telSaveConfig, telSetSwitch, ApiError, isMockMode, type TelCall, type TelContact, type TelContactKind, type TelOverview, type TelHealth } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { CallHistory } from "@/components/telephony/CallHistory";
 
 export const Route = createFileRoute("/telephony")({
   head: () => ({ meta: [{ title: "טלפוניה · Michael AI" }, { name: "description", content: "מאיה עונה לטלפון: שיחות, הודעות ואנשי קשר" }] }),
@@ -25,7 +26,7 @@ const BLOCKED: Record<string, string> = {
 const fmtTime = (t: number) => new Date(t).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" });
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 const errMsg = (e: unknown, f: string) => (e instanceof ApiError ? e.message : f);
-type Tab = "calls" | "messages" | "contacts" | "settings" | "dial";
+type Tab = "calls" | "messages" | "history" | "contacts" | "settings" | "dial";
 
 export function TelephonyPage() {
   const [data, setData] = useState<TelOverview | null>(null);
@@ -78,7 +79,7 @@ export function TelephonyPage() {
             {pending.map((c) => <DecisionCard key={c.id} call={c} busy={busy} canTransfer={canTransfer} onAct={(a) => void act(() => telDecide(c.id, c.decision!.id, a), a === "approve" ? "האישור נשלח. אם ההעברה לא תצליח, מאיה תיקח הודעה." : a === "decline" ? "השיחה נדחתה" : "מאיה תיקח הודעה")} />)}
 
             <nav role="tablist" aria-label="אזורי טלפוניה" className="flex gap-1 overflow-x-auto">
-              {([["calls", "שיחות"], ["messages", `הודעות (${data.messages.filter((m) => !m.read).length})`], ["contacts", "אנשי קשר"], ["dial", "חיוג"], ["settings", "הגדרות"]] as [Tab, string][]).map(([k, l]) => (
+              {([["calls", "שיחות"], ["messages", `הודעות (${data.messages.filter((m) => !m.read).length})`], ["history", "היסטוריה והקלטות"], ["contacts", "אנשי קשר"], ["dial", "חיוג"], ["settings", "הגדרות"]] as [Tab, string][]).map(([k, l]) => (
                 <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={cn("min-h-11 shrink-0 rounded-lg px-3 text-sm", tab === k ? "bg-accent font-medium" : "hover:bg-accent/60")}>{l}</button>
               ))}
             </nav>
@@ -102,6 +103,7 @@ export function TelephonyPage() {
                 ))}
               </ul>
             )}
+            {tab === "history" && <CallHistory enabled={!!data.history?.enabled} deleteEnabled={!!data.history?.deleteEnabled} />}
             {tab === "contacts" && <Contacts initial={data.contacts} busy={busy} onSave={(list) => void act(() => telSaveConfig({ contacts: list }), "אנשי הקשר נשמרו")} />}
             {tab === "dial" && <Dial enabled={data.enabled} canDial={!!data.capabilities.outbound} limit={data.limits.dialsPerDay} used={data.usage.dialsToday} />}
             {tab === "settings" && <Settings data={data} busy={busy} onSave={(s) => void act(() => telSaveConfig({ settings: s }), "ההגדרות נשמרו")} />}

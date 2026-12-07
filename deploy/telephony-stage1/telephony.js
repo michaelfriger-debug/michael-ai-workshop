@@ -589,7 +589,7 @@ function overview(d) {
   const g = ownerOk(d, true); if (g) return g;
   const s = load(d); save(d, s);
   const calls = Object.values(s.calls).sort((a, b) => b.startedAt - a.startedAt).map((c) => ({ id: c.id, from: c.from, to: c.to, kind: c.kind, name: c.callerName || c.contactName || '', reason: c.reason || '', state: c.state, startedAt: c.startedAt, durationSec: c.durationSec || 0, costUsd: c.costUsd || 0, summary: c.summary || '', decision: c.decision && c.decision.state === 'pending' && d.now <= c.decision.expiresAt ? { id: c.decision.id, expiresAt: c.decision.expiresAt } : null, transferBlocked: c.transferBlocked || '' }));
-  return out(200, { browserMessages: { enabled: !browserOff(d), agentConfigured: !!s.settings.browserAgentId }, enabled: !isOff(d), provider: d.adapter && d.adapter.name ? d.adapter.name : 'none', capabilities: d.adapter && d.adapter.capabilities ? d.adapter.capabilities() : {}, limits: LIMITS, usage: s.usage, settings: s.settings, contacts: s.contacts, calls, messages: s.messages.slice().sort((a, b) => b.at - a.at), health: healthView(d, s) });
+  return out(200, { history: { enabled: !histOff(d), deleteEnabled: (() => { try { return typeof d.historyDeleteOn === 'function' && !!d.historyDeleteOn(); } catch { return false; } })() }, browserMessages: { enabled: !browserOff(d), agentConfigured: !!s.settings.browserAgentId }, enabled: !isOff(d), provider: d.adapter && d.adapter.name ? d.adapter.name : 'none', capabilities: d.adapter && d.adapter.capabilities ? d.adapter.capabilities() : {}, limits: LIMITS, usage: s.usage, settings: s.settings, contacts: s.contacts, calls, messages: s.messages.slice().sort((a, b) => b.at - a.at), health: healthView(d, s) });
 }
 function setConfig(d, body) {
   const g = ownerOk(d); if (g) return g;
@@ -670,4 +670,109 @@ function sipAdapter({ placeOutbound } = {}) {
   return { name: 'sip', capabilities: () => ({ serverTransfer: false, serverHangup: false, outbound: typeof placeOutbound === 'function' }), transfer: async () => ({ ok: false }), dial: async ({ to }) => (placeOutbound ? placeOutbound(to) : { ok: false }), hangup: async () => ({ ok: false }) };
 }
 
-module.exports = { maskText, maskTurns, scrubState, HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, takeBrowserMessage, parseConversation, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };
+// v3.4 - call history, transcripts and recordings for the owner (read-only), audio proxy WITHOUT storage, prepared (inert) deletion.
+// Everything comes from ElevenLabs on demand through d.elFetch (key stays in server.js). Only conversations of the two configured
+// agents (browserAgentId, phoneAgentId) are ever returned; any other conversation answers 404. Own switch d.historyKilled
+// (file data/tel-history-on, absent = OFF). Deletion needs a SECOND switch (data/tel-history-delete-on) plus confirm:true.
+const HIST = Object.freeze({ pageSize: 30, audioMaxBytes: 30 * 1024 * 1024, listPerHour: 600, detailPerHour: 300, audioPerHour: 60, deletePerHour: 30 });
+const histOff = (d) => { try { return typeof d.historyKilled !== 'function' || typeof d.elFetch !== 'function' || !!d.historyKilled(); } catch { return true; } };
+const histWin = { list: [], detail: [], audio: [], del: [] };
+const _resetHistoryMemory = () => { for (const k of Object.keys(histWin)) histWin[k].length = 0; }; // tests only
+function histRate(d, kind, max) { const w = histWin[kind]; while (w.length && d.now - w[0] > 3600000) w.shift(); if (w.length >= max) return false; w.push(d.now); return true; }
+const CURSOR = /^[A-Za-z0-9+/=_-]{1,600}$/;
+const HIST_AGENTS = (s) => [['browser', s.settings.browserAgentId], ['phone', s.settings.phoneAgentId]].filter(([, id]) => id);
+const kindOfAgent = (s, agentId) => { const f = HIST_AGENTS(s).find(([, id]) => id === agentId); return f ? f[0] : ''; };
+const srcLabel = (src) => BROWSER_SOURCES.includes(src) ? 'web' : ['sip_trunk', 'twilio'].includes(src) ? 'phone' : 'other';
+const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
+async function elJson(d, p) { // null = the conversation does not exist (404); throws on anything else
+  const r = await d.elFetch(p, { method: 'GET' });
+  if (r.status === 404) return null;
+  if (r.status !== 200 || !r.json || typeof r.json !== 'object') throw new Error('elevenlabs status ' + r.status);
+  return r.json;
+}
+function histGate(d) { const g = ownerOk(d, true); if (g) return g; if (histOff(d)) return out(503, { error: 'disabled' }); return null; }
+function historyList(d, q = {}) {
+  return (async () => {
+    const g = histGate(d); if (g) return g;
+    if (!histRate(d, 'list', HIST.listPerHour)) return out(429, { error: 'rate' });
+    const s = load(d), kind = String(q.agent || 'browser');
+    if (!['browser', 'phone'].includes(kind)) return out(400, { error: 'agent' });
+    const agentId = (HIST_AGENTS(s).find(([k]) => k === kind) || [])[1];
+    if (!agentId) return out(503, { error: 'not_configured' });
+    const cursor = q.cursor ? String(q.cursor) : ''; if (cursor && !CURSOR.test(cursor)) return out(400, { error: 'cursor' });
+    let j; try { j = await elJson(d, '/v1/convai/conversations?agent_id=' + encodeURIComponent(agentId) + '&page_size=' + HIST.pageSize + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '')); } catch { log(d, { ev: 'tel_history_error', op: 'list' }); return out(502, { error: 'history_unavailable' }); }
+    const list = Array.isArray(j && j.conversations) ? j.conversations : [];
+    const msgsBy = new Set(s.messages.map((m) => m.convId).filter(Boolean));
+    for (const c of Object.values(s.calls)) if (c.conversationId && s.messages.some((m) => m.callId === c.id)) msgsBy.add(c.conversationId);
+    const rows = list.filter((c) => c && CONV_ID.test(String(c.conversation_id || '')) && c.agent_id === agentId).map((c) => ({
+      id: c.conversation_id, agent: kind, source: srcLabel(String(c.conversation_initiation_source || '')), startedAt: num(c.start_time_unix_secs) * 1000,
+      durationSec: num(c.call_duration_secs), status: String(c.status || 'unknown'), result: String(c.call_successful || ''), title: maskText(String(c.call_summary_title || '').slice(0, 120)),
+      userMessages: num(c.user_message_count), language: String(c.main_language || ''), costUsd: Math.round(num(c.cost_fiat) * 10000) / 10000, hasMessage: msgsBy.has(c.conversation_id) }));
+    return out(200, { agent: kind, rows, nextCursor: j && j.has_more && typeof j.next_cursor === 'string' && CURSOR.test(j.next_cursor) ? j.next_cursor : '', hasMore: !!(j && j.has_more) });
+  })();
+}
+// Detail of ONE conversation of a configured agent; null result = not found (also for any other agent: no information leak).
+async function histDetail(d, s, id) {
+  const j = await elJson(d, '/v1/convai/conversations/' + id); if (!j) return null;
+  const kind = kindOfAgent(s, String(j.agent_id || '')); if (!kind) return null;
+  return { j, kind };
+}
+function historyGet(d, q = {}) {
+  return (async () => {
+    const g = histGate(d); if (g) return g;
+    const id = String(q.id || ''); if (!CONV_ID.test(id)) return out(400, { error: 'conversation_id' });
+    if (!histRate(d, 'detail', HIST.detailPerHour)) return out(429, { error: 'rate' });
+    const s = load(d); let r; try { r = await histDetail(d, s, id); } catch { log(d, { ev: 'tel_history_error', op: 'detail' }); return out(502, { error: 'history_unavailable' }); }
+    if (!r) return out(404, { error: 'not_found' });
+    const { j, kind } = r, md = j.metadata || {};
+    const turns = (Array.isArray(j.transcript) ? j.transcript : []).filter((t) => t && (t.role === 'user' || t.role === 'agent') && typeof t.message === 'string' && t.message.trim())
+      .map((t) => ({ role: t.role, text: t.message.slice(0, 4000), t: num(t.time_in_call_secs) }));
+    const audioDeleted = !!num(j.deleted_audio_at_time_unix_secs), transcriptDeleted = !!num(j.deleted_transcript_at_time_unix_secs);
+    const hasAudio = j.has_audio === true && !audioDeleted;
+    const summary = j.analysis && typeof j.analysis.transcript_summary === 'string' ? maskText(j.analysis.transcript_summary.slice(0, 1500)) : '';
+    return out(200, { id, agent: kind, source: srcLabel(String(md.conversation_initiation_source || '')), startedAt: num(md.start_time_unix_secs) * 1000, durationSec: num(md.call_duration_secs),
+      status: String(j.status || 'unknown'), result: String(j.analysis && j.analysis.call_successful || ''), terminationReason: maskText(String(md.termination_reason || '').slice(0, 200)),
+      hasAudio, audioDeleted, transcriptDeleted, hasTranscript: turns.length > 0, summary, transcript: maskTurns(turns) });
+  })();
+}
+const AUDIO_TYPES = ['audio/mpeg', 'audio/wav', 'audio/x-wav', 'audio/ogg', 'audio/mp4', 'audio/webm'];
+function historyAudio(d, q = {}) {
+  return (async () => {
+    const g = histGate(d); if (g) return g;
+    const id = String(q.id || ''); if (!CONV_ID.test(id)) return out(400, { error: 'conversation_id' });
+    if (!histRate(d, 'audio', HIST.audioPerHour)) return out(429, { error: 'rate' });
+    const s = load(d); let r; try { r = await histDetail(d, s, id); } catch { log(d, { ev: 'tel_history_error', op: 'audio_detail' }); return out(502, { error: 'history_unavailable' }); }
+    if (!r) return out(404, { error: 'not_found' });
+    if (r.j.has_audio !== true || num(r.j.deleted_audio_at_time_unix_secs)) return out(404, { error: 'no_audio' });
+    let a; try { a = await d.elFetch('/v1/convai/conversations/' + id + '/audio', { method: 'GET', binary: true, maxBytes: HIST.audioMaxBytes }); } catch { log(d, { ev: 'tel_history_error', op: 'audio' }); return out(502, { error: 'history_unavailable' }); }
+    if (a.status === 404 || a.status === 422) return out(404, { error: 'no_audio' });
+    if (a.status === 413) return out(413, { error: 'too_large' });
+    if (a.status !== 200 || !Buffer.isBuffer(a.buffer) || !a.buffer.length) return out(502, { error: 'history_unavailable' });
+    if (a.buffer.length > HIST.audioMaxBytes) return out(413, { error: 'too_large' });
+    const type = AUDIO_TYPES.includes(String(a.type || '').split(';')[0].trim().toLowerCase()) ? String(a.type).split(';')[0].trim().toLowerCase() : 'audio/mpeg';
+    log(d, { ev: 'tel_history_audio' });
+    return { status: 200, body: null, audio: { buffer: a.buffer, type } }; // streamed by the route, never written to disk
+  })();
+}
+// Deletion is PREPARED only: without data/tel-history-delete-on AND confirm:true the call returns the plan and changes nothing.
+function historyDelete(d, body) {
+  return (async () => {
+    const g = ownerOk(d); if (g) return g; if (histOff(d)) return out(503, { error: 'disabled' });
+    const id = String(body && body.id || ''); if (!CONV_ID.test(id)) return out(400, { error: 'conversation_id' });
+    if (!histRate(d, 'del', HIST.deletePerHour)) return out(429, { error: 'rate' });
+    const s = load(d); let r; try { r = await histDetail(d, s, id); } catch { return out(502, { error: 'history_unavailable' }); }
+    if (!r) return out(404, { error: 'not_found' });
+    const callIds = Object.values(s.calls).filter((c) => c.conversationId === id).map((c) => c.id);
+    const msgs = s.messages.filter((m) => m.convId === id || callIds.includes(m.callId));
+    const plan = { elevenlabs: { conversation: id, audio: r.j.has_audio === true, transcript: true }, local: { calls: callIds.length, messages: msgs.length } };
+    let armed = false; try { armed = typeof d.historyDeleteOn === 'function' && !!d.historyDeleteOn(); } catch { armed = false; }
+    if (!(armed && body.confirm === true)) return out(200, { dryRun: true, deleteEnabled: armed, plan });
+    let x; try { x = await d.elFetch('/v1/convai/conversations/' + id, { method: 'DELETE' }); } catch { return out(502, { error: 'delete_failed' }); }
+    if (![200, 204, 404].includes(x.status)) return out(502, { error: 'delete_failed' }); // ElevenLabs first: local records stay if it failed
+    const s2 = load(d); s2.messages = s2.messages.filter((m) => !(m.convId === id || callIds.includes(m.callId))); for (const cid of callIds) delete s2.calls[cid];
+    save(d, s2); log(d, { ev: 'tel_history_deleted' });
+    return out(200, { deleted: true, plan });
+  })();
+}
+
+module.exports = { maskText, maskTurns, scrubState, HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, takeBrowserMessage, parseConversation, historyList, historyGet, historyAudio, historyDelete, HIST, _resetHistoryMemory, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };
