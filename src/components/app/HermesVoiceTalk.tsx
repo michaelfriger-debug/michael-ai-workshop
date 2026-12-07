@@ -3,6 +3,7 @@ import { Mic, MicOff, PhoneOff } from "lucide-react";
 import { Btn } from "@/components/app/ui";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useHermesVoice } from "@/hooks/use-hermes-voice";
+import { VoiceDiagnostics } from "@/components/app/VoiceDiagnostics";
 
 const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
@@ -62,6 +63,7 @@ export function HermesVoiceTalk({ variant = "pill" }: { variant?: "pill" | "card
               </p>
             )}
             {v.remainingToday !== null && v.status !== "idle" && <p className="text-xs text-muted-foreground">שיחות שנותרו היום: {v.remainingToday}</p>}
+            <VoiceDiagnostics diag={v.diag} transport={v.transport} />
           </div>
           <div className="mt-5 flex gap-3">
             {v.status === "connected" && (
