@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   getTelOverview: vi.fn(), telDecide: vi.fn(async () => ({ ok: true, state: "approved" })), telSetSwitch: vi.fn(async () => ({ ok: true, enabled: true })),
-  telSaveConfig: vi.fn(async () => ({ ok: true })), telDialRequest: vi.fn(), telDialConfirm: vi.fn(async () => ({ ok: true, call_id: "X" })), telDelete: vi.fn(async () => ({ ok: true })),
+  telSaveConfig: vi.fn(async () => ({ ok: true })), telDialRequest: vi.fn(), telDialConfirm: vi.fn(async () => ({ ok: true, call_id: "X" })), telDelete: vi.fn(async () => ({ ok: true })), telPendingAction: vi.fn(async () => ({ ok: true })),
 }));
 vi.mock("@/lib/api", async (orig) => ({ ...(await orig<typeof import("@/lib/api")>()), ...api, isMockMode: () => false }));
 vi.mock("@/components/app/PageHeader", () => ({ PageHeader: ({ title }: { title: string }) => <h1>{title}</h1> }));
@@ -154,5 +154,12 @@ describe("telephony admin screen", () => {
     render(<TelephonyPage />); await screen.findByText("השירות פעיל");
     expect(screen.getByRole("button", { name: "העבר אליי" })).toBeDisabled();
     await act(async () => {});
+  });
+  it("unverified browser messages are shown apart from real messages, with accept (confirmed) and discard", async () => {
+    const d = { ...base(), pendingMessages: [{ id: "P1", at: Date.now(), name: "משה", callback: "", subject: "לחזור אליי", urgency: "normal", text: "", state: "unverified", tries: 9, nextAt: 0, deleteAt: Date.now() + 9e8, lastResult: "not_found" }] };
+    api.getTelOverview.mockResolvedValue(d); await ready(); fireEvent.click(screen.getByRole("tab", { name: /הודעות/ }));
+    expect(await screen.findByText(/אינן הודעות מאושרות/)).toBeTruthy(); expect(screen.getByText("לא אומתה תוך 24 שעות")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "מחק" })); await waitFor(() => expect(api.telPendingAction).toHaveBeenCalledWith("P1", "discard"));
+    vi.spyOn(window, "confirm").mockReturnValue(true); fireEvent.click(screen.getByRole("button", { name: "קבל כהודעה" })); await waitFor(() => expect(api.telPendingAction).toHaveBeenCalledWith("P1", "accept"));
   });
 });

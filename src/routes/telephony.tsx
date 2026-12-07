@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Phone, PhoneCall, PhoneOff, Star, Ban, Trash2, Plus, ShieldCheck, Power } from "lucide-react";
 import { PageHeader } from "@/components/app/PageHeader";
 import { Btn } from "@/components/app/ui";
-import { getTelOverview, telDecide, telDelete, telDialConfirm, telDialRequest, telSaveConfig, telSetSwitch, ApiError, isMockMode, type TelCall, type TelContact, type TelContactKind, type TelOverview, type TelHealth } from "@/lib/api";
+import { getTelOverview, telDecide, telDelete, telPendingAction, telDialConfirm, telDialRequest, telSaveConfig, telSetSwitch, ApiError, isMockMode, type TelCall, type TelContact, type TelContactKind, type TelOverview, type TelHealth } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { CallHistory } from "@/components/telephony/CallHistory";
 
@@ -85,6 +85,25 @@ export function TelephonyPage() {
             </nav>
 
             {tab === "calls" && <CallsList calls={data.calls} busy={busy} onDelete={(id) => void act(() => telDelete("call", id), "השיחה נמחקה")} onDeleteAll={() => { if (window.confirm("למחוק את כל ההיסטוריה וההודעות? אי אפשר לשחזר.")) void act(() => telDelete("all_history"), "ההיסטוריה נמחקה"); }} retentionDays={data.limits.retentionDays} />}
+            {tab === "messages" && (data.pendingMessages?.length ?? 0) > 0 && (
+              <section aria-label="הודעות שלא אומתו" className="space-y-2 rounded-xl border border-dashed border-border p-3">
+                <p className="text-sm font-medium">הודעות דפדפן שלא אומתו ({data.pendingMessages!.length})</p>
+                <p className="text-xs text-muted-foreground">אלו אינן הודעות מאושרות. השרת מנסה לאמת אותן מול ElevenLabs. מה שלא אומת תוך 24 שעות ממתין לשיקולך ויימחק אוטומטית לפי מדיניות השמירה.</p>
+                <ul className="space-y-2">
+                  {data.pendingMessages!.map((p) => (
+                    <li key={p.id} className="rounded-lg bg-muted/40 p-2 text-sm">
+                      <p className="font-medium">{p.name || "מתקשר"} <span className="text-xs text-muted-foreground" dir="ltr">{p.callback}</span> <span className="text-xs">{p.state === "unverified" ? "לא אומתה תוך 24 שעות" : "ממתינה לאימות"}</span></p>
+                      <p>{p.subject}</p>{p.text && <p className="text-muted-foreground">{p.text}</p>}
+                      <p className="text-xs text-muted-foreground">{fmtTime(p.at)} · ניסיונות: {p.tries}{p.state === "pending" && p.nextAt ? ` · ניסיון הבא: ${fmtTime(p.nextAt)}` : ""} · יימחק עד {fmtTime(p.deleteAt)}</p>
+                      <div className="mt-1 flex gap-2">
+                        <Btn variant="ghost" disabled={busy} onClick={() => { if (window.confirm("לקבל כהודעה? לא ניתן היה לאמת שהיא הגיעה משיחה אמיתית.")) void act(() => telPendingAction(p.id, "accept"), "ההודעה התקבלה"); }}>קבל כהודעה</Btn>
+                        <Btn variant="ghost" disabled={busy} onClick={() => void act(() => telPendingAction(p.id, "discard"), "ההודעה נמחקה")}>מחק</Btn>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             {tab === "messages" && (
               <ul className="space-y-2">
                 {data.messages.length === 0 && <li className="text-sm text-muted-foreground">אין הודעות.</li>}

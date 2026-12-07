@@ -25,3 +25,15 @@ Goal: when Maya (browser agent) takes a message, it lands in the existing "הו�
 ## Not testable without a paid call
 Whether ElevenLabs returns the conversation (with transcript) while the call is still running. If it does not, the tool answers 502/403, Maya says saving
 failed, nothing is stored. The first browser test call settles it.
+
+## v3.5 - pending messages (nothing is lost while ElevenLabs cannot confirm yet)
+Verification result of a browser message has three outcomes:
+- **ok** (real, recent, non-phone conversation of the browser agent with a user turn): stored as a normal message, normal notification rules.
+- **certain no** (the conversation EXISTS but belongs to another agent / is a phone call / is too old or in the future): refused 403, nothing kept.
+- **not yet** (404, no transcript yet, ElevenLabs unreachable or slow): kept as **pending** in the state file (masked), tool answers `{ok:true,pending:true}`.
+  Pending is NOT a message: not in the messages list, no push, shown to the owner in its own box "הודעות דפדפן שלא אומתו".
+Background (the existing 1-minute sweep, independent of the phone/SIP switch): retry after 1, 2, 5, 10, 30, 60 min then hourly; max 3 lookups per sweep,
+300 per day; counted before each lookup (a crash cannot grant extra tries). Verified -> becomes a message (+ normal notification); certain no -> removed;
+24 h without verification -> **unverified** (kept, one alert, no more lookups). Owner: `POST /api/tel/pending {id, action: accept|discard}` (accept marks
+`ownerAccepted`, never "verified"). Unverified/pending are purged with the 30-day retention. Limits: 10 pending/day, 30 open at a time, one per conversation.
+Browser switch OFF = no lookups at all, data kept. Tool answer text for Maya: say it was saved and is waiting for confirmation, not that it was delivered.

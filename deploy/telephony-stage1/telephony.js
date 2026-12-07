@@ -23,6 +23,12 @@ const LIMITS = Object.freeze({
   webhookSkewSec: 300,       // ElevenLabs signature timestamp tolerance
   retentionDays: 30,
   loopWindowMs: 120000,      // a forwarded call arriving this soon after a transfer to the same number is a loop
+  pendingPerDay: 10,          // v3.5: unverified browser messages accepted per day
+  pendingQueueMax: 30,        // v3.5: open (pending + unverified) messages at any time
+  pendingMaxAgeMs: 24 * 3600000, // v3.5: after this without verification a message is marked unverified (kept for the owner, never shown as approved)
+  pendingTriesPerDay: 300,    // v3.5: background verification lookups per day (bounds ElevenLabs load)
+  pendingPerSweep: 3,         // v3.5: at most this many lookups per sweep (the server sweeps once a minute)
+  pendingBackoffMs: Object.freeze([60000, 120000, 300000, 600000, 1800000, 3600000]), // v3.5: retry delays, the last one repeats
   browserMsgsPerDay: 10,     // v3.3: messages stored from browser (non-phone) conversations per day
   browserTriesPerDay: 40,    // v3.3: verification attempts per day (bounds ElevenLabs lookups even with a leaked tool token)
   browserConvMaxAgeMs: 20 * 60000, // v3.3: a browser conversation older than this can no longer produce a message
@@ -129,11 +135,11 @@ function scrubState(s) {
     if (c.callerName) c.callerName = maskText(c.callerName);
     if (Array.isArray(c.transcript)) c.transcript = maskTurns(c.transcript);
   }
-  for (const m of s.messages || []) for (const f of ['name', 'subject', 'text']) if (m[f]) m[f] = maskText(m[f]);
+  for (const m of (s.messages || []).concat(s.pending || [])) for (const f of ['name', 'subject', 'text']) if (m[f]) m[f] = maskText(m[f]);
   for (const a of Object.values(s.dials || {})) if (a.purpose) a.purpose = maskText(a.purpose);
 }
 
-function blank() { return { calls: {}, alias: {}, messages: [], contacts: [], settings: { ownerNumber: '', mayaNumber: '', forwardingNumbers: [], phoneAgentId: '', browserAgentId: '', messageNotify: 'urgent' }, dials: {}, seen: {}, usage: { day: '', month: '', callsToday: 0, dialsToday: 0, costMonthUsd: 0, browserMsgsToday: 0, browserTriesToday: 0 }, transfers: [], bconv: {}, health: blankHealth() }; }
+function blank() { return { calls: {}, alias: {}, messages: [], contacts: [], settings: { ownerNumber: '', mayaNumber: '', forwardingNumbers: [], phoneAgentId: '', browserAgentId: '', messageNotify: 'urgent' }, dials: {}, seen: {}, usage: { day: '', month: '', callsToday: 0, dialsToday: 0, costMonthUsd: 0, browserMsgsToday: 0, browserTriesToday: 0, pendingToday: 0, pendingTriesToday: 0 }, transfers: [], bconv: {}, pending: [], health: blankHealth() }; }
 // A state file that exists but cannot be read must NEVER be treated as empty: the next save would erase every call and
 // message. The server's readState returns null only when the file does not exist and throws on any other error; the
 // error is passed on (the request fails, nothing is written) and the owner gets one alert per hour.
@@ -149,8 +155,9 @@ function load(d) {
   if (s !== null && (typeof s !== 'object' || Array.isArray(s))) { const e = new Error('state_not_object'); log(d, { ev: 'tel_state_unreadable', code: 'not_object' }); throw e; }
   const b = blank(); s = s && typeof s === 'object' ? { ...b, ...s, settings: { ...b.settings, ...(s.settings || {}) }, usage: { ...b.usage, ...(s.usage || {}) }, health: { ...blankHealth(), ...(s.health || {}) } } : b;
   const day = dayOf(d.now), month = day.slice(0, 7);
-  if (s.usage.day !== day) { s.usage.day = day; s.usage.callsToday = 0; s.usage.dialsToday = 0; s.usage.browserMsgsToday = 0; s.usage.browserTriesToday = 0; }
+  if (s.usage.day !== day) { s.usage.day = day; s.usage.callsToday = 0; s.usage.dialsToday = 0; s.usage.browserMsgsToday = 0; s.usage.browserTriesToday = 0; s.usage.pendingToday = 0; s.usage.pendingTriesToday = 0; }
   if (s.usage.month !== month) { s.usage.month = month; s.usage.costMonthUsd = 0; }
+  if (!Array.isArray(s.pending)) s.pending = [];
   purge(s, d.now);
   if (s.maskV !== MASK_V) { scrubState(s); s.maskV = MASK_V; }
   return s;
@@ -165,6 +172,7 @@ function purge(s, now) {
   for (const [id, c] of Object.entries(s.calls)) if ((c.startedAt || 0) < cut) delete s.calls[id];
   for (const [a, id] of Object.entries(s.alias || {})) if (!s.calls[id]) delete s.alias[a];
   s.messages = s.messages.filter((m) => (m.at || 0) >= cut);
+  if (Array.isArray(s.pending)) s.pending = s.pending.filter((p) => (p.at || 0) >= cut); // controlled deletion: unverified messages follow the same 30-day retention
   for (const [k, t] of Object.entries(s.seen)) if (t < now - 3600000) delete s.seen[k];
   if (s.health && s.health.events) for (const [k, e] of Object.entries(s.health.events)) if ((e.last || 0) < cut) delete s.health.events[k];
   for (const [k, a] of Object.entries(s.dials)) if ((a.createdAt || 0) < now - 86400000) delete s.dials[k];
@@ -205,7 +213,8 @@ const HEALTH = Object.freeze({ perKindMs: 6 * 3600000, criticalPerKindMs: 360000
 const ALERT_TEXT = {
   auth_failures: ['⚠️ טלפוניה: ניסיונות גישה שנדחו', 'בקשות לטלפוניה עם טוקן או חתימה שגויים. בדוק את הסודות ב-ElevenLabs.'],
   message_lost: ['⚠️ טלפוניה: שיחה בלי הודעה', 'מתקשר דיבר עם מאיה אבל ההודעה לא נשמרה ולא שוחזרה. בדוק את השיחה.'],
-  browser_verify_error: ['⚠️ טלפוניה: אימות שיחת דפדפן נכשל', 'לא ניתן היה לאמת מול ElevenLabs שיחת דפדפן שביקשה לשמור הודעה. ההודעה לא נשמרה.'],
+  browser_verify_error: ['⚠️ טלפוניה: אימות שיחת דפדפן נכשל', 'לא ניתן היה לאמת מול ElevenLabs שיחת דפדפן שביקשה לשמור הודעה. ההודעה נשמרה כממתינה והאימות יחזור על עצמו.'],
+  browser_unverified: ['⚠️ טלפוניה: הודעת דפדפן לא אומתה', 'הודעה מהדפדפן לא אומתה מול ElevenLabs תוך 24 שעות. היא נשמרה לבדיקה שלך בלשונית ההודעות ולא נחשבת הודעה רגילה.'],
   tool_unknown_call: ['⚠️ טלפוניה: הכלי לא מזהה את השיחה', 'take_message הגיע לשיחה לא מוכרת. ייתכן ש-webhook הפתיחה לא מוגדר.'],
   post_call_missing: ['⚠️ טלפוניה: לא התקבל דוח סיום', 'שיחה הסתיימה בלי דוח סיום מ-ElevenLabs. בדוק את webhook סיום השיחה.'],
   calls_while_off: ['⚠️ טלפוניה: שיחות כשהשירות כבוי', 'מתקשרים מגיעים למאיה בזמן שהשירות כבוי ושומעים סירוב.'],
@@ -409,21 +418,90 @@ async function takeBrowserMessage(d, body) {
   let v = null, failed = false;
   try { v = await d.verifyConversation(id); } catch { failed = true; }
   s = load(d); // the verification awaited: re-read, so a concurrent request for the same conversation cannot store twice
-  if (failed) { healthEvent(d, s, 'browser_verify_error'); save(d, s); return out(502, { error: 'verify_unavailable' }); }
   if (s.bconv[id]) return out(200, { ok: true, duplicate: true });
-  const startedAt = v && Number(v.startedAt);
-  const ok = v && v.agentId === agent && !v.isPhone && Number.isFinite(startedAt) && startedAt <= d.now + 60000 && d.now - startedAt <= LIMITS.browserConvMaxAgeMs && Number(v.userTurns) >= 1;
-  if (!ok) { log(d, { ev: 'tel_browser_msg_refused' }); return out(403, { error: 'not_verified' }); }
-  if ((s.usage.browserMsgsToday || 0) >= LIMITS.browserMsgsPerDay) return out(429, { error: 'daily_limit' });
+  if (failed) healthEvent(d, s, 'browser_verify_error');
+  // Three outcomes: ok (store now), negative (the conversation exists and is certainly not a browser conversation of this agent: refuse),
+  // temp (not found yet / no transcript yet / ElevenLabs unreachable: keep the message as PENDING and verify again later - never lose it).
+  const verdict = failed ? 'temp' : classifyConv(v, agent, d.now);
+  if (verdict === 'negative') { save(d, s); log(d, { ev: 'tel_browser_msg_refused' }); return out(403, { error: 'not_verified' }); }
   const m = { id: crypto.randomUUID(), callId: '', convId: id, at: d.now, source: 'browser', complete: true, from: '',
     name: maskText(String((body && body.name) || '').slice(0, 80)), callback: e164(body && body.callback) || '',
     subject: maskText(String((body && body.subject) || '').slice(0, 300)), urgency: ['low', 'normal', 'high'].includes(body && body.urgency) ? body.urgency : 'normal',
     text: maskText(String((body && body.text) || '').slice(0, 2000)), read: false };
-  if (!m.subject && !m.text) return out(400, { error: 'empty_message' });
-  s.messages.push(m); s.bconv[id] = d.now; s.usage.browserMsgsToday = (s.usage.browserMsgsToday || 0) + 1;
-  save(d, s); log(d, { ev: 'tel_message', src: 'browser' });
+  if (!m.subject && !m.text) { save(d, s); return out(400, { error: 'empty_message' }); }
+  if (verdict === 'ok') {
+    if ((s.usage.browserMsgsToday || 0) >= LIMITS.browserMsgsPerDay) { save(d, s); return out(429, { error: 'daily_limit' }); }
+    s.messages.push(m); s.bconv[id] = d.now; s.usage.browserMsgsToday = (s.usage.browserMsgsToday || 0) + 1;
+    save(d, s); log(d, { ev: 'tel_message', src: 'browser' });
+    notifyMessage(d, s, m);
+    return out(200, { ok: true });
+  }
+  if ((s.usage.pendingToday || 0) >= LIMITS.pendingPerDay || s.pending.length >= LIMITS.pendingQueueMax) { save(d, s); return out(429, { error: 'daily_limit' }); }
+  const { complete, read, callId, from, ...rest } = m; void complete; void read; void callId; void from;
+  s.pending.push({ ...rest, state: 'pending', tries: 1, nextAt: d.now + LIMITS.pendingBackoffMs[0], lastResult: failed ? 'unreachable' : v ? 'no_transcript' : 'not_found' });
+  s.bconv[id] = d.now; s.usage.pendingToday = (s.usage.pendingToday || 0) + 1;
+  save(d, s); log(d, { ev: 'tel_browser_msg_pending' });
+  return out(200, { ok: true, pending: true }); // stored, NOT yet a confirmed message: no push, not in the messages list
+}
+// Verification verdict for a conversation lookup. refNow = when the message was taken (the age rule is about that moment, not about now).
+function classifyConv(v, agent, refNow) {
+  if (!v) return 'temp'; // 404: the conversation may simply not exist yet on ElevenLabs' side
+  const st = Number(v.startedAt);
+  if (v.agentId !== agent || v.isPhone) return 'negative';
+  if (!Number.isFinite(st)) return 'temp';
+  if (st > refNow + 60000 || refNow - st > LIMITS.browserConvMaxAgeMs) return 'negative';
+  return Number(v.userTurns) >= 1 ? 'ok' : 'temp';
+}
+function notifyMessage(d, s, m) {
   const notify = s.settings.messageNotify === 'all' || m.urgency === 'high';
   if (notify) Promise.resolve().then(() => d.push({ title: '✉️ הודעה מ' + (m.name || 'מתקשר') + ' (דפדפן)', body: m.subject || 'הודעה חדשה', url: '/telephony?msg=' + m.id, tag: 'telmsg-' + m.id, source: 'telephony' })).catch(() => {});
+}
+// Background verification of PENDING browser messages (called from sweep, once a minute; independent of the phone/SIP switch).
+// Backoff 1,2,5,10,30,60 min (then hourly), at most pendingPerSweep lookups per sweep and pendingTriesPerDay per day, so a slow
+// ElevenLabs is never hammered. After pendingMaxAgeMs without verification the message becomes UNVERIFIED (kept for the owner).
+async function sweepPending(d) {
+  let s = load(d);
+  if (!s.pending.length) return;
+  let dirty = false;
+  for (const p of s.pending) if (p.state === 'pending' && d.now - p.at > LIMITS.pendingMaxAgeMs) { p.state = 'unverified'; p.unverifiedAt = d.now; healthEvent(d, s, 'browser_unverified'); dirty = true; }
+  if (dirty) save(d, s);
+  const agent = String(s.settings.browserAgentId || '');
+  if (browserOff(d) || !agent || typeof d.verifyConversation !== 'function') return; // switch off: nothing is looked up, pending stays as it is
+  const due = s.pending.filter((p) => p.state === 'pending' && p.nextAt <= d.now).sort((a, b) => a.nextAt - b.nextAt).slice(0, LIMITS.pendingPerSweep).map((p) => p.id);
+  for (const pid of due) {
+    s = load(d);
+    const p = s.pending.find((x) => x.id === pid); if (!p || p.state !== 'pending') continue; // discarded or accepted meanwhile
+    if ((s.usage.pendingTriesToday || 0) >= LIMITS.pendingTriesPerDay) { save(d, s); return; }
+    s.usage.pendingTriesToday = (s.usage.pendingTriesToday || 0) + 1; p.tries = (p.tries || 0) + 1; save(d, s); // counted BEFORE the lookup: a crash cannot grant free retries
+    let v = null, failed = false;
+    try { v = await d.verifyConversation(p.convId); } catch { failed = true; }
+    s = load(d);
+    const q = s.pending.find((x) => x.id === pid); if (!q || q.state !== 'pending') continue;
+    const verdict = failed ? 'temp' : classifyConv(v, agent, q.at);
+    if (verdict === 'ok') {
+      s.pending = s.pending.filter((x) => x.id !== pid);
+      const { state, tries, nextAt, lastResult, ...base } = q; void state; void tries; void nextAt; void lastResult;
+      const m = { ...base, callId: '', from: '', complete: true, verifiedAt: d.now, read: false };
+      s.messages.push(m); s.usage.browserMsgsToday = (s.usage.browserMsgsToday || 0) + 1;
+      save(d, s); log(d, { ev: 'tel_message', src: 'browser_verified_later' }); notifyMessage(d, s, m);
+    } else if (verdict === 'negative') {
+      s.pending = s.pending.filter((x) => x.id !== pid); save(d, s); log(d, { ev: 'tel_browser_msg_refused', later: true }); // certain: not a browser conversation of this agent
+    } else {
+      q.nextAt = d.now + LIMITS.pendingBackoffMs[Math.min(q.tries - 1, LIMITS.pendingBackoffMs.length - 1)]; q.lastResult = failed ? 'unreachable' : v ? 'no_transcript' : 'not_found';
+      if (failed) healthEvent(d, s, 'browser_verify_error');
+      save(d, s);
+    }
+  }
+}
+// Owner decision on a message that could not be verified: accept it as a message (marked owner-accepted, never "verified") or discard it.
+function pendingAction(d, body) {
+  const g = ownerOk(d); if (g) return g;
+  const s = load(d), id = String(body && body.id || ''), i = s.pending.findIndex((p) => p.id === id);
+  if (i < 0) return out(404, { error: 'not_found' });
+  const action = body && body.action; if (!['accept', 'discard'].includes(action)) return out(400, { error: 'action' });
+  const [p] = s.pending.splice(i, 1);
+  if (action === 'accept') { const { state, tries, nextAt, lastResult, unverifiedAt, ...base } = p; void state; void tries; void nextAt; void lastResult; void unverifiedAt; s.messages.push({ ...base, callId: '', from: '', complete: true, ownerAccepted: true, read: false }); }
+  save(d, s); log(d, { ev: 'tel_pending_' + action });
   return out(200, { ok: true });
 }
 
@@ -575,7 +653,9 @@ async function sweep(d) {
     }
   }
   if (!isOff(d)) { const r = readiness(d, s); if (!(r.toolToken && r.webhookSecret && r.mayaNumber && r.phoneAgentId)) healthEvent(d, s, 'config_broken'); }
-  save(d, s); return out(200, { ok: true });
+  save(d, s);
+  await sweepPending(d).catch(() => {}); // v3.5: pending browser messages (independent of the phone switch)
+  return out(200, { ok: true });
 }
 
 // ---------- admin ----------
@@ -589,7 +669,7 @@ function overview(d) {
   const g = ownerOk(d, true); if (g) return g;
   const s = load(d); save(d, s);
   const calls = Object.values(s.calls).sort((a, b) => b.startedAt - a.startedAt).map((c) => ({ id: c.id, from: c.from, to: c.to, kind: c.kind, name: c.callerName || c.contactName || '', reason: c.reason || '', state: c.state, startedAt: c.startedAt, durationSec: c.durationSec || 0, costUsd: c.costUsd || 0, summary: c.summary || '', decision: c.decision && c.decision.state === 'pending' && d.now <= c.decision.expiresAt ? { id: c.decision.id, expiresAt: c.decision.expiresAt } : null, transferBlocked: c.transferBlocked || '' }));
-  return out(200, { history: { enabled: !histOff(d), deleteEnabled: (() => { try { return typeof d.historyDeleteOn === 'function' && !!d.historyDeleteOn(); } catch { return false; } })() }, browserMessages: { enabled: !browserOff(d), agentConfigured: !!s.settings.browserAgentId }, enabled: !isOff(d), provider: d.adapter && d.adapter.name ? d.adapter.name : 'none', capabilities: d.adapter && d.adapter.capabilities ? d.adapter.capabilities() : {}, limits: LIMITS, usage: s.usage, settings: s.settings, contacts: s.contacts, calls, messages: s.messages.slice().sort((a, b) => b.at - a.at), health: healthView(d, s) });
+  return out(200, { history: { enabled: !histOff(d), deleteEnabled: (() => { try { return typeof d.historyDeleteOn === 'function' && !!d.historyDeleteOn(); } catch { return false; } })() }, browserMessages: { enabled: !browserOff(d), agentConfigured: !!s.settings.browserAgentId, pending: s.pending.filter((p) => p.state === 'pending').length, unverified: s.pending.filter((p) => p.state === 'unverified').length }, pendingMessages: s.pending.slice().sort((a, b) => b.at - a.at).map((p) => ({ id: p.id, at: p.at, name: p.name, callback: p.callback, subject: p.subject, urgency: p.urgency, text: p.text, state: p.state, tries: p.tries, nextAt: p.state === 'pending' ? p.nextAt : 0, deleteAt: p.at + LIMITS.retentionDays * 86400000, lastResult: p.lastResult || '' })), enabled: !isOff(d), provider: d.adapter && d.adapter.name ? d.adapter.name : 'none', capabilities: d.adapter && d.adapter.capabilities ? d.adapter.capabilities() : {}, limits: LIMITS, usage: s.usage, settings: s.settings, contacts: s.contacts, calls, messages: s.messages.slice().sort((a, b) => b.at - a.at), health: healthView(d, s) });
 }
 function setConfig(d, body) {
   const g = ownerOk(d); if (g) return g;
@@ -775,4 +855,4 @@ function historyDelete(d, body) {
   })();
 }
 
-module.exports = { maskText, maskTurns, scrubState, HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, takeBrowserMessage, parseConversation, historyList, historyGet, historyAudio, historyDelete, HIST, _resetHistoryMemory, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };
+module.exports = { maskText, maskTurns, scrubState, HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, takeBrowserMessage, pendingAction, sweepPending, classifyConv, parseConversation, historyList, historyGet, historyAudio, historyDelete, HIST, _resetHistoryMemory, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };

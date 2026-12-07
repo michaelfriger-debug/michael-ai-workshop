@@ -42,13 +42,17 @@ test('auth: wrong or missing tool token is refused before anything else; token a
   assert.strictEqual((await T.takeBrowserMessage({ ...e.d, headers: {} }, msg())).status, 401);
   assert.strictEqual(e.st.verifies.length, 0);
   const n = env({ conv: () => null }); configure(n);
-  assert.strictEqual((await T.takeBrowserMessage(n.d, msg())).status, 403); assert.strictEqual(n.st.v.messages.length, 0);
+  const r = await T.takeBrowserMessage(n.d, msg()); assert.deepStrictEqual([r.status, r.body.pending], [200, true]); assert.strictEqual(n.st.v.messages.length, 0, 'not a confirmed message'); assert.strictEqual(n.st.v.pending.length, 1); assert.strictEqual(n.st.pushes.length, 0, 'no normal notification');
 });
-test('verification: wrong agent, phone call, old, future, no user turn are all refused', async () => {
-  const bad = [{ agentId: 'agent_8001m92cek3sea5shenwnwmmemcn' }, { isPhone: true }, { startedAt: T0 - 21 * 60000 }, { startedAt: T0 + 5 * 60000 }, { userTurns: 0 }, { agentId: undefined }, { startedAt: NaN }];
-  for (const o of bad) {
+test('verification: certain negatives are refused (nothing kept); not-yet-known cases are kept as pending, never lost', async () => {
+  const neg = [{ agentId: 'agent_8001m92cek3sea5shenwnwmmemcn' }, { isPhone: true }, { startedAt: T0 - 21 * 60000 }, { startedAt: T0 + 5 * 60000 }, { agentId: undefined }];
+  for (const o of neg) {
     const e = env({ conv: () => ({ agentId: AGENT, startedAt: T0 - 60000, isPhone: false, userTurns: 3, ...o }) }); configure(e);
-    const r = await T.takeBrowserMessage(e.d, msg()); assert.strictEqual(r.status, 403, JSON.stringify(o)); assert.strictEqual(e.st.v.messages.length, 0);
+    const r = await T.takeBrowserMessage(e.d, msg()); assert.strictEqual(r.status, 403, JSON.stringify(o)); assert.strictEqual(e.st.v.messages.length, 0); assert.strictEqual(e.st.v.pending.length, 0);
+  }
+  for (const o of [{ userTurns: 0 }, { startedAt: NaN }]) {
+    const e = env({ conv: () => ({ agentId: AGENT, startedAt: T0 - 60000, isPhone: false, userTurns: 3, ...o }) }); configure(e);
+    const r = await T.takeBrowserMessage(e.d, msg()); assert.strictEqual(r.status, 200, JSON.stringify(o)); assert.strictEqual(r.body.pending, true); assert.strictEqual(e.st.v.messages.length, 0); assert.strictEqual(e.st.v.pending.length, 1);
   }
 });
 test('input: bad conversation id shape, empty message, not configured, no verifier', async () => {
@@ -63,10 +67,11 @@ test('browser switch OFF (or missing/broken = fail closed): nothing stored, veri
   assert.strictEqual((await T.takeBrowserMessage(e.d, msg())).status, 503); assert.strictEqual(e.st.verifies.length, 0);
   for (const bk of [undefined, () => { throw new Error('fs'); }]) { const f = env({ d: { browserKilled: bk } }); configure(f); assert.strictEqual((await T.takeBrowserMessage(f.d, msg())).status, 503); assert.strictEqual(f.st.verifies.length, 0); }
 });
-test('verifier down: 502, nothing stored, health event; a later retry works', async () => {
+test('verifier down: message is kept as pending (not lost), health event, stored once the verifier works again', async () => {
   let down = true; const e = env({ conv: () => { if (down) throw new Error('net'); return { agentId: AGENT, startedAt: T0 - 1000, isPhone: false, userTurns: 2 }; } }); configure(e);
-  assert.strictEqual((await T.takeBrowserMessage(e.d, msg())).status, 502); assert.strictEqual(e.st.v.messages.length, 0); assert.ok(e.st.v.health.events.browser_verify_error);
-  down = false; assert.strictEqual((await T.takeBrowserMessage(e.d, msg())).status, 200); assert.strictEqual(e.st.v.messages.length, 1);
+  const r = await T.takeBrowserMessage(e.d, msg()); assert.deepStrictEqual([r.status, r.body.pending], [200, true]); assert.strictEqual(e.st.v.messages.length, 0); assert.ok(e.st.v.health.events.browser_verify_error);
+  down = false; assert.strictEqual((await T.takeBrowserMessage(e.d, msg())).body.duplicate, true, 'same conversation: no second copy');
+  await T.sweepPending({ ...e.d, now: T0 + 61000 }); assert.strictEqual(e.st.v.messages.length, 1); assert.strictEqual(e.st.v.pending.length, 0);
 });
 test('daily caps: 10 stored messages, 40 verification attempts; counters reset next day; one phone-agent call is unaffected', async () => {
   const e = env(); configure(e);
@@ -75,8 +80,7 @@ test('daily caps: 10 stored messages, 40 verification attempts; counters reset n
   const nx = { ...e.d, now: T0 + 86400000 + 3600000, verifyConversation: async () => ({ agentId: AGENT, startedAt: T0 + 86400000 + 3500000, isPhone: false, userTurns: 1 }) };
   assert.strictEqual((await T.takeBrowserMessage(nx, msg({ conversation_id: 'conv_AAAAAAAA9999' }))).status, 200); // next day: counters reset
   assert.strictEqual(e.st.v.usage.browserMsgsToday, 1);
-  assert.strictEqual((await T.takeBrowserMessage(nx, msg({ conversation_id: 'conv_AAAAAAAA9999', }))).status, 403 === 0 ? 0 : (await T.takeBrowserMessage(nx, msg({ conversation_id: 'conv_AAAAAAAA9998' }))).status); // old conversation (startedAt fixed) is refused, not capped
-  const f = env({ conv: () => null }); configure(f);
+  const f = env({ conv: () => ({ agentId: 'agent_8001m92cek3sea5shenwnwmmemcn', startedAt: T0 - 1000, isPhone: false, userTurns: 2 }) }); configure(f);
   for (let i = 0; i < 40; i++) assert.strictEqual((await T.takeBrowserMessage(f.d, msg({ conversation_id: 'conv_BBBBBBBB' + String(1000 + i) }))).status, 403);
   assert.strictEqual((await T.takeBrowserMessage(f.d, msg({ conversation_id: 'conv_BBBBBBBB9999' }))).status, 429); assert.strictEqual(f.st.verifies.length, 40);
 });
@@ -112,7 +116,7 @@ test('parseConversation: real ElevenLabs shape; phone sources and junk are not b
 });
 test('independent switches: phone service OFF does not block browser messages, and browser ON does not turn the phone service on', async () => {
   const e = env(); configure(e); // killed() = true (phone OFF), browserKilled() = false (browser ON)
-  assert.strictEqual((await T.takeBrowserMessage(e.d, msg())).status, 200);
+  assert.strictEqual((await T.takeBrowserMessage(e.d, msg())).status, 200); assert.strictEqual(T.overview(owner(e.d)).body.messages.length, 1);
   assert.strictEqual(T.init(e.d, { call_sid: 'CA9', caller_id: '+972504444444', called_number: '+97233333333' }).body.dynamic_variables.caller_kind, 'service_off');
-  const ov = T.overview(owner(e.d)).body; assert.strictEqual(ov.enabled, false); assert.deepStrictEqual(ov.browserMessages, { enabled: true, agentConfigured: true });
+  const ov = T.overview(owner(e.d)).body; assert.strictEqual(ov.enabled, false); assert.deepStrictEqual(ov.browserMessages, { enabled: true, agentConfigured: true, pending: 0, unverified: 0 });
 });

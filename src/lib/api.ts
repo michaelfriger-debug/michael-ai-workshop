@@ -1076,6 +1076,8 @@ export interface TelContact { number: string; name: string; kind: TelContactKind
 export interface TelCall { id: string; from: string; to: string; kind: string; name: string; reason: string; state: string; startedAt: number; durationSec: number; costUsd: number; summary: string; decision: { id: string; expiresAt: number } | null; transferBlocked: string }
 export interface TelMessage { id: string; callId: string; at: number; from: string; name: string; callback: string; subject: string; urgency: string; text: string; read: boolean; source?: "tool" | "post_call"; complete?: boolean }
 export interface TelHealth { readiness: { toolToken: boolean; webhookSecret: boolean; mayaNumber: boolean; phoneAgentId: boolean }; lastOk: { init?: number; tool?: number; post?: number }; issues: { kind: string; count: number; last: number }[]; alertsToday: number }
+/** A browser message ElevenLabs could not confirm yet (pending) or not within 24 h (unverified). Not a confirmed message. */
+export interface TelPendingMessage { id: string; at: number; name: string; callback: string; subject: string; urgency: string; text: string; state: "pending" | "unverified"; tries: number; nextAt: number; deleteAt: number; lastResult: string }
 export interface TelOverview {
   enabled: boolean; provider: string; capabilities: { serverTransfer?: boolean; outbound?: boolean };
   limits: { maxConcurrent: number; callsPerDay: number; maxCallSec: number; monthlyBudgetUsd: number; dialsPerDay: number; retentionDays: number };
@@ -1083,6 +1085,8 @@ export interface TelOverview {
   settings: { ownerNumber: string; mayaNumber: string; forwardingNumbers: string[]; phoneAgentId?: string; messageNotify?: "urgent" | "all" };
   contacts: TelContact[]; calls: TelCall[]; messages: TelMessage[]; health?: TelHealth;
   history?: { enabled: boolean; deleteEnabled: boolean };
+  browserMessages?: { enabled: boolean; agentConfigured: boolean; pending: number; unverified: number };
+  pendingMessages?: TelPendingMessage[];
 }
 const TEL_ERRORS: Record<string, string> = {
   disabled: "שירות הטלפוניה כבוי.", not_configured: "יש להגדיר את המספר של מאיה (ואת המספר שלך אם יש העברת שיחות) לפני ההפעלה.",
@@ -1130,3 +1134,4 @@ export async function getTelHistoryAudio(id: string): Promise<Blob> {
   if (!res.ok) { let b: Record<string, unknown> = {}; try { b = await res.json(); } catch { /* keep empty */ } throw new ApiError(TEL_ERRORS[String(b["error"] ?? "")] ?? hebrewError(res.status), res.status); }
   return res.blob();
 }
+export const telPendingAction = (id: string, action: "accept" | "discard") => telCall<{ ok: boolean }>("/api/tel/pending", postJson({ id, action }));
