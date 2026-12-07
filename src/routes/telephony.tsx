@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useHydrated } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Phone, PhoneCall, PhoneOff, Star, Ban, Trash2, Plus, ShieldCheck, Power } from "lucide-react";
@@ -8,9 +8,11 @@ import { Btn } from "@/components/app/ui";
 import { getTelOverview, telDecide, telDelete, telPendingAction, telDialConfirm, telDialRequest, telSaveConfig, telSetSwitch, ApiError, isMockMode, type TelCall, type TelContact, type TelContactKind, type TelOverview, type TelHealth } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { CallHistory } from "@/components/telephony/CallHistory";
+import { QuickWhispers } from "@/components/telephony/QuickWhispers";
+import { DEFAULT_QUICK_WHISPERS } from "@/lib/telephonyWhispers";
 
 export const Route = createFileRoute("/telephony")({
-  head: () => ({ meta: [{ title: "טלפוניה · Michael AI" }, { name: "description", content: "מאיה עונה לטלפון: שיחות, הודעות ואנשי קשר" }] }),
+  head: () => ({ meta: [{ title: "טלפוניה · Michael AI" }, { name: "description", content: "מאיה עונה לטלפון: שיחות, הודעות ואנשי קשר" }, { property: "og:title", content: "טלפוניה · Michael AI" }, { property: "og:description", content: "ניהול שיחות מאיה והכנת הנחיות מותאמות אישית" }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" }] }),
   component: TelephonyPage,
 });
 
@@ -30,8 +32,10 @@ const errMsg = (e: unknown, f: string) => (e instanceof ApiError ? e.message : f
 type Tab = "calls" | "messages" | "history" | "contacts" | "settings" | "dial";
 
 export function TelephonyPage() {
+  const hydrated = useHydrated();
   const [data, setData] = useState<TelOverview | null>(null);
   const [tab, setTab] = useState<Tab>("calls");
+  const [whispers, setWhispers] = useState(() => [...DEFAULT_QUICK_WHISPERS]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
@@ -59,7 +63,7 @@ export function TelephonyPage() {
     <div className="flex h-full min-h-0 flex-col">
       <PageHeader title="טלפוניה · מאיה" />
       <main className="mx-auto w-full max-w-3xl flex-1 space-y-4 overflow-y-auto p-3 md:p-5">
-        {isMockMode() && <p className="rounded-lg bg-muted p-3 text-sm">מצב הדגמה: נתונים לדוגמה בלבד, בלי חיבור לשרת.</p>}
+        {hydrated && isMockMode() && <p className="rounded-lg bg-muted p-3 text-sm">מצב הדגמה: נתונים לדוגמה בלבד, בלי חיבור לשרת.</p>}
         <HermesVoiceTalk variant="card" />
         {error && <p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{error}</p>}
         {data && (
@@ -86,6 +90,7 @@ export function TelephonyPage() {
               ))}
             </nav>
 
+            {tab === "calls" && <QuickWhispers whispers={whispers} onChange={setWhispers} />}
             {tab === "calls" && <CallsList calls={data.calls} busy={busy} onDelete={(id) => void act(() => telDelete("call", id), "השיחה נמחקה")} onDeleteAll={() => { if (window.confirm("למחוק את כל ההיסטוריה וההודעות? אי אפשר לשחזר.")) void act(() => telDelete("all_history"), "ההיסטוריה נמחקה"); }} retentionDays={data.limits.retentionDays} />}
             {tab === "messages" && (data.pendingMessages?.length ?? 0) > 0 && (
               <section aria-label="הודעות שלא אומתו" className="space-y-2 rounded-xl border border-dashed border-border p-3">

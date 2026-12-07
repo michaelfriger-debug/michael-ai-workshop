@@ -1,3 +1,7 @@
+# Telephony quick whispers
+- [x] Verify custom preset addition/removal and unsent draft selection: 5 focused tests passed; desktop/mobile browser flows confirmed addition, removal, empty-list recovery, tab retention and zero telephony POSTs. VPS live actions remain unverified; unrelated existing API 404s observed in the localhost preview.
+- [ ] Connect durable presets, live transcript, whisper and barge-in — blocked on verified VPS endpoint contracts; no invented actions or browser persistence.
+
 # Task push actions
 - [x] Add independent single-task completion, snooze navigation and body-tap Hermes drafts; preserve non-task notifications and the snooze screen.
 - [x] Verify worker actions and draft prefilling: 25 focused tests passed; browser worker-body-click opened Hermes with the exact unsent draft and no chat/task-action/TTS requests. Native OS notification rendering and actual VPS completion remain unverified.
