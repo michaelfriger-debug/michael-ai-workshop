@@ -22,7 +22,7 @@ const sipOff = () => ({
   settings: { ownerNumber: "", mayaNumber: "", forwardingNumbers: [] as string[] }, contacts: [], calls: [], messages: [], dials: [],
   readiness: { toolToken: true, webhookSecret: false, mayaNumber: false, phoneAgentId: false },
 });
-Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia: vi.fn(async () => ({ getTracks: () => [] })) }, configurable: true });
+Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: vi.fn() }] })) }, configurable: true });
 Object.defineProperty(navigator, "permissions", { value: { query: vi.fn(async () => ({ state: "granted" })) }, configurable: true });
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });

@@ -188,10 +188,11 @@ describe("useHermesVoice", () => {
     await act(async () => { void result.current.start(); }); await flush();
     expect(result.current.status).toBe("connected"); expect(result.current.transport).toBe("websocket"); expect(api.endVoiceSession).not.toHaveBeenCalled();
   });
-  it("microphone opened once: no probe when permission is already granted; probe when it is 'prompt' or unknown; refused when 'denied'", async () => {
+  it("microphone is really opened (probe) even when permission is already granted or unknown; refused without opening when 'denied'", async () => {
     perm("granted"); api.startVoiceSession.mockResolvedValue(RTC);
     let h = renderHook(() => useHermesVoice()); await act(async () => { void h.result.current.start(); }); await flush();
-    expect(gum()).not.toHaveBeenCalled(); h.unmount(); await flush();
+    expect(gum()).toHaveBeenCalledTimes(1); h.unmount(); await flush();
+    vi.clearAllMocks(); api.startVoiceSession.mockResolvedValue(RTC);
     perm("prompt"); h = renderHook(() => useHermesVoice()); await act(async () => { void h.result.current.start(); }); await flush();
     expect(gum()).toHaveBeenCalledTimes(1); h.unmount(); await flush();
     vi.clearAllMocks(); api.startVoiceSession.mockResolvedValue(RTC); perm("denied");
