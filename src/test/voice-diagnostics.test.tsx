@@ -1,6 +1,6 @@
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createAudioWatch, createDiagLog, diagText, safeName } from "@/lib/voice-diagnostics";
+import { createAudioWatch, createDiagLog, diagText, envOf, safeName, verdictOf } from "@/lib/voice-diagnostics";
 import { VoiceDiagnostics } from "@/components/app/VoiceDiagnostics";
 
 describe("diagnostic log (safe by construction)", () => {
@@ -33,33 +33,68 @@ describe("diagnostic log (safe by construction)", () => {
 describe("audio watch", () => {
   it("received once the agent level rises", () => {
     const w = createAudioWatch();
-    expect(w.tick(0, "listening", 0, 0, false).audio).toBe("waiting");
-    const r = w.tick(500, "speaking", 0.3, 0, false);
+    expect(w.tick({ now: 0, mode: "listening", out: 0, inp: 0, muted: false }).audio).toBe("waiting");
+    const r = w.tick({ now: 500, mode: "speaking", out: 0.3, inp: 0, muted: false });
     expect(r.audio).toBe("received"); expect(r.events).toContain("audio_received");
   });
   it("agent speaking >2.5 s with level 0 = no audio reaches the browser (reported once, clears when sound arrives)", () => {
-    const w = createAudioWatch(); w.tick(0, "speaking", 0, 0, false);
-    expect(w.tick(2400, "speaking", 0, 0, false).events).toEqual([]);
-    const r = w.tick(2600, "speaking", 0, 0, false); expect(r.audio).toBe("silent"); expect(r.events).toEqual(["no_audio_while_speaking"]);
-    expect(w.tick(3200, "speaking", 0, 0, false).events).toEqual([]);
-    expect(w.tick(3700, "speaking", 0.2, 0, false).audio).toBe("received");
+    const w = createAudioWatch(); w.tick({ now: 0, mode: "speaking", out: 0, inp: 0, muted: false });
+    expect(w.tick({ now: 2400, mode: "speaking", out: 0, inp: 0, muted: false }).events).toEqual([]);
+    const r = w.tick({ now: 2600, mode: "speaking", out: 0, inp: 0, muted: false }); expect(r.audio).toBe("silent"); expect(r.events).toEqual(["no_audio_while_speaking"]);
+    expect(w.tick({ now: 3200, mode: "speaking", out: 0, inp: 0, muted: false }).events).toEqual([]);
+    expect(w.tick({ now: 3700, mode: "speaking", out: 0.2, inp: 0, muted: false }).audio).toBe("received");
   });
   it("nothing for 10 s after connecting is reported as no audio", () => {
-    const w = createAudioWatch(); w.tick(0, "listening", 0, 0, false);
-    const r = w.tick(10_100, "listening", 0, 0, false); expect(r.audio).toBe("silent"); expect(r.events).toContain("no_audio_after_10s");
+    const w = createAudioWatch(); w.tick({ now: 0, mode: "listening", out: 0, inp: 0, muted: false });
+    const r = w.tick({ now: 10_100, mode: "listening", out: 0, inp: 0, muted: false }); expect(r.audio).toBe("silent"); expect(r.events).toContain("no_audio_after_10s");
   });
   it("microphone: heard, or quiet after 15 s (never while muted)", () => {
-    const a = createAudioWatch(); a.tick(0, "listening", 0, 0, false);
-    expect(a.tick(1000, "listening", 0, 0.4, false).mic).toBe("heard");
-    const b = createAudioWatch(); b.tick(0, "listening", 0, 0, false);
-    expect(b.tick(15_100, "listening", 0, 0, false).mic).toBe("quiet");
-    const c = createAudioWatch(); c.tick(0, "listening", 0, 0, true);
-    expect(c.tick(16_000, "listening", 0, 0, true).mic).toBe("waiting");
+    const a = createAudioWatch(); a.tick({ now: 0, mode: "listening", out: 0, inp: 0, muted: false });
+    expect(a.tick({ now: 1000, mode: "listening", out: 0, inp: 0.4, muted: false }).mic).toBe("heard");
+    const b = createAudioWatch(); b.tick({ now: 0, mode: "listening", out: 0, inp: 0, muted: false });
+    expect(b.tick({ now: 15_100, mode: "listening", out: 0, inp: 0, muted: false }).mic).toBe("quiet");
+    const c = createAudioWatch(); c.tick({ now: 0, mode: "listening", out: 0, inp: 0, muted: true });
+    expect(c.tick({ now: 16_000, mode: "listening", out: 0, inp: 0, muted: true }).mic).toBe("waiting");
+  });
+});
+
+describe("fault vs healthy silence", () => {
+  const T = (w: ReturnType<typeof createAudioWatch>, now: number, mode: "listening" | "speaking", out: number, chunks: number) => w.tick({ now, mode, out, inp: 0, muted: false, chunks });
+  it("listening with nothing arriving is NOT a fault (it is the person's turn)", () => {
+    const w = createAudioWatch(); T(w, 0, "speaking", 0.4, 5); T(w, 500, "listening", 0, 5);
+    const r = T(w, 9000, "listening", 0, 5); expect(r.events).toEqual([]); expect(r.audio).toBe("received");
+  });
+  it("speaking, packets keep arriving, level 0: browser/device playback problem", () => {
+    const w = createAudioWatch(); T(w, 0, "listening", 0, 0); T(w, 100, "speaking", 0, 1);
+    const r = T(w, 2800, "speaking", 0, 9); expect(r.events).toEqual(["chunks_arriving", "audio_data_no_sound"].filter((e) => r.events.includes(e as never)));
+    expect(r.events).toContain("audio_data_no_sound"); expect(verdictOf([{ t: 1, ev: "audio_data_no_sound" }])).toBe("browser_playback");
+  });
+  it("speaking and no packets at all (after packets were counted before): the agent/transport is not sending", () => {
+    const w = createAudioWatch(); T(w, 0, "speaking", 0.4, 3); T(w, 500, "listening", 0, 3); T(w, 600, "speaking", 0, 3);
+    const r = T(w, 3300, "speaking", 0, 3); expect(r.events).toContain("no_chunks_while_speaking"); expect(verdictOf([{ t: 1, ev: "no_chunks_while_speaking" }])).toBe("agent_not_sending");
+  });
+  it("packet counter never seen: the metric is reported as unavailable, not as a fault source", () => {
+    const w = createAudioWatch(); const r = T(w, 0, "speaking", 0.5, 0); expect(r.chunkMetric).toBe("unavailable");
+    const w2 = createAudioWatch(); T(w2, 0, "speaking", 0, 0); expect(T(w2, 3000, "speaking", 0, 0).events).toEqual(["no_audio_while_speaking"]);
+    expect(verdictOf([{ t: 1, ev: "no_audio_while_speaking" }])).toBe("unknown");
+  });
+  it("the person spoke and the agent did not answer within 8 s = no reply; an answer cancels it", () => {
+    const w = createAudioWatch(); T(w, 0, "listening", 0, 0); w.userSpoke(1000);
+    expect(T(w, 8900, "listening", 0, 0).events).toEqual([]);
+    expect(T(w, 9100, "listening", 0, 0).events).toContain("no_reply_8s");
+    const w2 = createAudioWatch(); T(w2, 0, "listening", 0, 0); w2.userSpoke(1000); w2.agentReplied();
+    expect(T(w2, 20_000, "listening", 0, 0).events).not.toContain("no_reply_8s");
+    expect(verdictOf([])).toBe("ok"); expect(verdictOf([{ t: 1, ev: "no_reply_8s" }])).toBe("no_reply");
+  });
+  it("device class only: the user-agent string is not kept", () => {
+    expect(envOf("Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36")).toBe("android-chrome");
+    expect(envOf("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 SamsungBrowser/24.0 Chrome/117.0 Mobile Safari/537.36")).toBe("android-other");
+    expect(envOf("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)")).toBe("ios");
   });
 });
 
 describe("VoiceDiagnostics panel", () => {
-  const base = { events: [{ t: 0, ev: "start" as const }], audio: "silent" as const, mic: "quiet" as const, outputs: 1, visible: true, autoplayBlocked: false };
+  const base = { events: [{ t: 0, ev: "start" as const }], audio: "silent" as const, mic: "quiet" as const, outputs: 1, visible: true, autoplayBlocked: false, callId: "", chunkMetric: "none" as const };
   it("renders nothing before a call", () => { const { container } = render(<VoiceDiagnostics diag={{ ...base, events: [] }} transport={null} />); expect(container).toBeEmptyDOMElement(); });
   it("shows the real connection type, the silent warning and a fallback note", () => {
     render(<VoiceDiagnostics diag={{ ...base, events: [{ t: 1, ev: "webrtc_failed", d: "Error" }, { t: 2, ev: "connected", d: "websocket" }], autoplayBlocked: true }} transport="websocket" />);

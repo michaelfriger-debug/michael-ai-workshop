@@ -20,7 +20,7 @@ export function VoiceDiagnostics({ diag, transport }: { diag: VoiceDiag; transpo
   return (
     <details className="rounded-lg border border-border p-3 text-start text-sm" data-testid="voice-diag">
       <summary className="min-h-11 cursor-pointer select-none py-2 font-medium">
-        אבחון קול: {transport ? TRANSPORT[transport] : "לא מחובר"} · <span className={tone(diag.audio === "silent", diag.audio === "received")}>{AUDIO_LABEL[diag.audio]}</span>
+        אבחון קול: {transport ? TRANSPORT[transport] : "לא מחובר"}{diag.audio !== "off" && <> · <span className={tone(diag.audio === "silent", diag.audio === "received")}>{AUDIO_LABEL[diag.audio]}</span></>}
       </summary>
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
         <dt className="text-muted-foreground">סוג חיבור</dt><dd>{transport ? TRANSPORT[transport] : "—"}{fell ? " (WebRTC נכשל, עברנו לגיבוי)" : ""}</dd>

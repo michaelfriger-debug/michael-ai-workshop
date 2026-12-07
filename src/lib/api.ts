@@ -1,6 +1,7 @@
 // The ONLY module that talks to the backend.
 // Request/response shapes are copied from legacy/public/index.html (the working reference client).
 // No API keys or credentials here — the server holds them.
+import type { VoiceReport } from "@/lib/voice-diagnostics";
 import * as mock from "@/mocks/data";
 import DEMO_VIDEO from "@/assets/demo-video.mp4";
 import { mockPodcastScript } from "@/mocks/podcast";
@@ -1102,6 +1103,7 @@ export interface TelOverview {
   browserMessages?: { enabled: boolean; agentConfigured: boolean; pending: number; unverified: number };
   pendingMessages?: TelPendingMessage[];
   triage?: { enabled: boolean };
+  voiceDiag?: { enabled: boolean; sessions: number };
 }
 const TEL_ERRORS: Record<string, string> = {
   disabled: "שירות הטלפוניה כבוי.", not_configured: "יש להגדיר את המספר של מאיה (ואת המספר שלך אם יש העברת שיחות) לפני ההפעלה.",
@@ -1109,7 +1111,7 @@ const TEL_ERRORS: Record<string, string> = {
   number: "מספר טלפון לא תקין.", agent_id: "מזהה סוכנת לא תקין (agent_...).", messageNotify: "בחירת התראות לא תקינה.", contact: "איש קשר לא תקין.", loop_owner_is_maya: "המספר שלך לא יכול להיות המספר של מאיה.",
   loop_dial_self: "אי אפשר לחייג למספר של מאיה.", blocked_number: "המספר חסום.", dial_limit: "הגעת למגבלת החיוגים היומית.",
   budget: "הגעת לתקציב החודשי.", number_mismatch: "המספר לא תואם לאישור.", used: "האישור כבר נוצל.", busy: "יש שיחה פעילה.",
-  history_unavailable: "אי אפשר לטעון את ההיסטוריה מ-ElevenLabs כרגע.", no_audio: "אין הקלטה לשיחה הזו.", not_found: "השיחה לא נמצאה.", rate: "יותר מדי בקשות. נסה שוב מאוחר יותר.", too_large: "ההקלטה גדולה מדי להשמעה.", delete_failed: "המחיקה ב-ElevenLabs נכשלה, לא נמחק דבר.", conversation_id: "מזהה שיחה לא תקין.", cursor: "בקשת עמוד לא תקינה.", agent: "סוג שיחות לא תקין.",
+  voice_diag_off: "אבחון הקול כבוי.", report: "הדוח לא תקין.", history_unavailable: "אי אפשר לטעון את ההיסטוריה מ-ElevenLabs כרגע.", no_audio: "אין הקלטה לשיחה הזו.", not_found: "השיחה לא נמצאה.", rate: "יותר מדי בקשות. נסה שוב מאוחר יותר.", too_large: "ההקלטה גדולה מדי להשמעה.", delete_failed: "המחיקה ב-ElevenLabs נכשלה, לא נמחק דבר.", conversation_id: "מזהה שיחה לא תקין.", cursor: "בקשת עמוד לא תקינה.", agent: "סוג שיחות לא תקין.",
   category: "קטגוריה לא תקינה.", urgency: "רמת דחיפות לא תקינה.", action: "פעולה לא תקינה.", field: "שדה לא נתמך.", nothing: "אין מה לשנות.",
   provider: "ספק הטלפוניה לא הצליח לחייג.", active: "אי אפשר למחוק שיחה פעילה.", auth: "אין הרשאה.", origin: "הבקשה נדחתה.",
 };
@@ -1132,6 +1134,21 @@ export const telSaveConfig = (body: { settings?: Partial<TelOverview["settings"]
 export const telDialRequest = (to: string, purpose: string) => telCall<{ approval_id: string; to: string; expires_in: number }>("/api/tel/dial/request", postJson({ to, purpose }));
 export const telDialConfirm = (approval_id: string, to: string) => telCall<{ ok: boolean; call_id: string }>("/api/tel/dial/confirm", postJson({ approval_id, to }));
 export const telDelete = (kind: "call" | "message" | "all_history", id = "") => telCall<{ ok: boolean }>("/api/tel/delete", postJson({ kind, id }));
+
+/** Diagnostic report of one browser call (safe codes only, see lib/voice-diagnostics). `at` is added by the server. */
+export type TelVoiceDiagSession = VoiceReport & { at: number };
+export interface TelVoiceDiagList { enabled: boolean; retentionDays: number; maxSessions: number; sessions: TelVoiceDiagSession[] }
+export async function telVoiceDiagList(): Promise<TelVoiceDiagList> {
+  if (isMockMode()) { const { mockVoiceDiag } = await import("@/mocks/telephony"); return structuredClone(mockVoiceDiag); }
+  return telCall<TelVoiceDiagList>("/api/tel/voice-diag", { cache: "no-store" });
+}
+export const telVoiceDiagClear = () => telCall<{ ok: boolean }>("/api/tel/voice-diag/clear", postJson({}));
+export const telVoiceDiagSwitch = (on: boolean) => telCall<{ ok: boolean; enabled: boolean }>("/api/tel/voice-diag/switch", postJson({ on }));
+/** Fire and forget at the end of a call, only while the server says diagnostics are ON. It never blocks, retries or surfaces an error. */
+export function sendVoiceDiag(report: VoiceReport): void {
+  if (isMockMode()) return;
+  try { void fetch("/api/tel/voice-diag", { ...postJson({ report }), keepalive: true }).catch(() => {}); } catch { /* diagnostics never break anything */ }
+}
 
 // Call history and recordings (owner only). Everything is read from ElevenLabs on demand by the server; the browser never gets a key
 // or a recording link: the audio comes through the server as bytes and plays from a temporary in-memory blob URL (nothing is saved).

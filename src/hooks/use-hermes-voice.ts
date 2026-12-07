@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { probeMicrophone } from "@/lib/mic-probe";
-import { createAudioWatch, createDiagLog, safeName, type AudioState, type DiagEvent, type DiagName, type MicState } from "@/lib/voice-diagnostics";
+import { createAudioWatch, createDiagLog, envOf, safeName, verdictOf, type AudioState, type ChunkMetric, type DiagEvent, type DiagName, type MicState, type VoiceReport } from "@/lib/voice-diagnostics";
 import { ApiError, VOICE_OFF_MESSAGE, endVoiceSession, extendVoiceSession, pingVoiceSession, startVoiceSession } from "@/lib/api";
 
 const PING_EVERY_MS = 15_000;
@@ -9,9 +9,10 @@ const PING_LOST_MS = 45_000; // same grace as the server: no answer this long = 
 export type VoiceStatus = "idle" | "connecting" | "connected" | "error";
 export type VoiceMode = "listening" | "speaking";
 export type VoiceTransport = "webrtc" | "websocket";
-type Live = { endSession: () => Promise<void>; setMicMuted: (m: boolean) => void; getOutputVolume?: () => number; getInputVolume?: () => number };
-export type VoiceDiag = { events: DiagEvent[]; audio: AudioState; mic: MicState; outputs: number | null; visible: boolean; autoplayBlocked: boolean };
-const EMPTY_DIAG: VoiceDiag = { events: [], audio: "off", mic: "off", outputs: null, visible: true, autoplayBlocked: false };
+type Live = { endSession: () => Promise<void>; setMicMuted: (m: boolean) => void; getOutputVolume?: () => number; getInputVolume?: () => number; getId?: () => string };
+export type VoiceDiag = { events: DiagEvent[]; audio: AudioState; mic: MicState; outputs: number | null; visible: boolean; autoplayBlocked: boolean; callId: string; chunkMetric: ChunkMetric };
+const EMPTY_DIAG: VoiceDiag = { events: [], audio: "off", mic: "off", outputs: null, visible: true, autoplayBlocked: false, callId: "", chunkMetric: "none" };
+const CONV_ID = /^conv_[A-Za-z0-9]{8,60}$/;
 const WATCH_EVERY_MS = 500;
 const level = (f?: () => number): number => { try { const v = f ? f() : 0; return typeof v === "number" && Number.isFinite(v) ? v : 0; } catch { return 0; } };
 
@@ -22,7 +23,7 @@ const level = (f?: () => number): number => { try { const v = f ? f() : 0; retur
  * Before anything is reserved, the microphone is opened for real and closed again (probeMicrophone); the SDK then opens its own stream.
  * end() is idempotent and always releases the server slot; the call also ends by itself at maxSeconds.
  */
-export function useHermesVoice() {
+export function useHermesVoice(opts: { onReport?: (r: VoiceReport) => void } = {}) {
   const [status, setStatus] = useState<VoiceStatus>("idle");
   const [mode, setMode] = useState<VoiceMode>("listening");
   const [seconds, setSeconds] = useState(0);
@@ -48,6 +49,15 @@ export function useHermesVoice() {
   const unlisten = useRef<(() => void) | null>(null);
   const modeRef = useRef<VoiceMode>("listening");
   const mutedRef = useRef(false);
+  const chunks = useRef(0); // audio packets handed over by the SDK: a counter only, the audio is never kept
+  const callIdRef = useRef("");
+  const transportRef = useRef<VoiceTransport | null>(null);
+  const viewRef = useRef<{ audio: AudioState; mic: MicState; chunkMetric: ChunkMetric }>({ audio: "off", mic: "off", chunkMetric: "none" });
+  const outputsRef = useRef<number | null>(null);
+  const visibleRef = useRef(true);
+  const startedAtRef = useRef(0);
+  const onReportRef = useRef(opts.onReport);
+  onReportRef.current = opts.onReport;
   const note = useCallback((ev: DiagName, d?: string) => { const events = log.current.add(ev, d); setDiag((p) => ({ ...p, events })); }, []);
   const reserved = useRef(false); // true only after the server granted a session, so a refusal never frees someone else's slot
 
@@ -60,7 +70,12 @@ export function useHermesVoice() {
 
   const end = useCallback(async (next: VoiceStatus = "idle", message: string | null = null) => {
     run.current++;
-    if (active.current) note("end", next);
+    if (active.current) {
+      note("end", next);
+      const events = log.current.list();
+      const report: VoiceReport = { callId: callIdRef.current, transport: transportRef.current ?? "none", verdict: verdictOf(events), ...viewRef.current, outputs: outputsRef.current, visible: visibleRef.current, env: envOf(navigator.userAgent), seconds: Math.max(0, Math.round((Date.now() - startedAtRef.current) / 1000)), events };
+      try { onReportRef.current?.(report); } catch { /* diagnostics never break a call */ }
+    }
     clearTimer();
     const c = live.current; live.current = null;
     const wasReserved = reserved.current; reserved.current = false; active.current = false;
@@ -75,10 +90,13 @@ export function useHermesVoice() {
   const startWatching = useCallback((my: number) => {
     const outputs = () => { void navigator.mediaDevices?.enumerateDevices?.().then((d) => {
       if (run.current !== my) return;
-      const n = d.filter((x) => x.kind === "audiooutput").length; setDiag((p) => ({ ...p, outputs: n })); note("outputs", String(n));
+      const n = d.filter((x) => x.kind === "audiooutput").length; outputsRef.current = n; setDiag((p) => ({ ...p, outputs: n })); note("outputs", String(n));
     }).catch(() => {}); };
     outputs();
-    const onVis = () => { if (run.current !== my) return; const vis = document.visibilityState !== "hidden"; setDiag((p) => ({ ...p, visible: vis })); note(vis ? "page_visible" : "page_hidden"); };
+    // Permission and network class: read-only, both optional (not every browser has them).
+    void navigator.permissions?.query?.({ name: "microphone" as PermissionName }).then((p) => { if (run.current === my) note("perm", `mic=${p.state}`); }).catch(() => {});
+    const net = (navigator as Navigator & { connection?: { effectiveType?: string } }).connection?.effectiveType; if (net && /^[a-z0-9-]{2,10}$/.test(net)) note("net", net);
+    const onVis = () => { if (run.current !== my) return; const vis = document.visibilityState !== "hidden"; visibleRef.current = vis; setDiag((p) => ({ ...p, visible: vis })); note(vis ? "page_visible" : "page_hidden"); };
     const onRej = (ev: PromiseRejectionEvent) => { if (run.current === my && safeName(ev.reason) === "NotAllowedError") { setDiag((p) => ({ ...p, autoplayBlocked: true })); note("autoplay_blocked"); } };
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("unhandledrejection", onRej);
@@ -86,9 +104,10 @@ export function useHermesVoice() {
     unlisten.current = () => { document.removeEventListener("visibilitychange", onVis); window.removeEventListener("unhandledrejection", onRej); navigator.mediaDevices?.removeEventListener?.("devicechange", outputs); };
     watcher.current = window.setInterval(() => {
       const c = live.current; if (!c || run.current !== my) return;
-      const r = watch.current.tick(Date.now(), modeRef.current, level(c.getOutputVolume?.bind(c)), level(c.getInputVolume?.bind(c)), mutedRef.current);
+      const r = watch.current.tick({ now: Date.now(), mode: modeRef.current, out: level(c.getOutputVolume?.bind(c)), inp: level(c.getInputVolume?.bind(c)), muted: mutedRef.current, chunks: chunks.current });
+      viewRef.current = { audio: r.audio, mic: r.mic, chunkMetric: r.chunkMetric };
       if (r.events.length) r.events.forEach((e) => note(e));
-      setDiag((p) => (p.audio === r.audio && p.mic === r.mic ? p : { ...p, audio: r.audio, mic: r.mic }));
+      setDiag((p) => (p.audio === r.audio && p.mic === r.mic && p.chunkMetric === r.chunkMetric ? p : { ...p, audio: r.audio, mic: r.mic, chunkMetric: r.chunkMetric }));
     }, WATCH_EVERY_MS);
   }, [note]);
 
@@ -96,7 +115,7 @@ export function useHermesVoice() {
     if (active.current) return;
     active.current = true;
     const my = ++run.current;
-    log.current.reset(); watch.current = createAudioWatch(); modeRef.current = "listening"; mutedRef.current = false;
+    log.current.reset(); watch.current = createAudioWatch(); chunks.current = 0; callIdRef.current = ""; transportRef.current = null; viewRef.current = { audio: "off", mic: "off", chunkMetric: "none" }; outputsRef.current = null; visibleRef.current = true; startedAtRef.current = Date.now(); modeRef.current = "listening"; mutedRef.current = false;
     setDiag({ ...EMPTY_DIAG, visible: typeof document === "undefined" || document.visibilityState !== "hidden" }); note("start");
     setStatus("connecting"); setOff(false); setError(null); setSeconds(0); setMuted(false); setMode("listening");
     try {
@@ -119,6 +138,8 @@ export function useHermesVoice() {
         onDisconnect: () => { if (run.current === my) note("disconnect"); if (run.current === my && live.current) void end("idle"); },
         onError: () => { if (run.current === my) note("sdk_error"); if (run.current === my && live.current) void end("error", "החיבור נפסק. נסה שוב."); },
         onModeChange: ({ mode: m }: { mode: string }) => { if (run.current === my) { modeRef.current = m === "speaking" ? "speaking" : "listening"; setMode(modeRef.current); } },
+        onAudio: () => { if (run.current === my) chunks.current++; },
+        onMessage: (m: { role?: string }) => { if (run.current !== my) return; if (m?.role === "user") { watch.current.userSpoke(Date.now()); note("msg_user"); } else if (m?.role === "agent") { watch.current.agentReplied(); note("msg_agent"); } },
         onStatusChange: ({ status: st }: { status: string }) => { if (run.current === my) note("status", String(st).slice(0, 20)); },
       };
       let conv: Live | null = null; let used: VoiceTransport | null = null;
@@ -134,7 +155,9 @@ export function useHermesVoice() {
       if (!conv) throw new ApiError(started ? "החיבור נפסק. נסה שוב." : "לא ניתן להתחבר לשירות הקול. נסה שוב.");
       if (run.current !== my) { try { await conv.endSession(); } catch { /* ignore */ } return; }
       live.current = conv; setTransport(used);
+      transportRef.current = used;
       note("connected", used ?? undefined);
+      try { const id = (conv as Live).getId?.(); if (typeof id === "string" && CONV_ID.test(id)) { callIdRef.current = id; setDiag((p) => ({ ...p, callId: id })); note("conversation", id); } } catch { /* no id: the call still works */ }
       setStatus("connected");
       startWatching(my);
       const t0 = Date.now();
@@ -170,7 +193,7 @@ export function useHermesVoice() {
 
   const toggleMute = useCallback(() => {
     const c = live.current; if (!c) return;
-    setMuted((m) => { c.setMicMuted(!m); mutedRef.current = !m; return !m; });
+    setMuted((m) => { c.setMicMuted(!m); mutedRef.current = !m; note(!m ? "mic_muted" : "mic_unmuted"); return !m; });
   }, []);
 
   useEffect(() => {

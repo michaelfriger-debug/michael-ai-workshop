@@ -1,0 +1,4 @@
+      else if (M === "GET" && tp === "/api/tel/voice-diag") r = TEL.voiceDiagList(telDeps(req));
+      else if (M === "POST" && tp === "/api/tel/voice-diag") r = TEL.voiceDiagPost(telDeps(req), await json());
+      else if (M === "POST" && tp === "/api/tel/voice-diag/clear") r = TEL.voiceDiagClear(telDeps(req));
+      else if (M === "POST" && tp === "/api/tel/voice-diag/switch") r = TEL.voiceDiagSwitch(telDeps(req), await json());
