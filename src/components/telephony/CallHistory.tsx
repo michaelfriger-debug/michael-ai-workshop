@@ -205,7 +205,12 @@ function HistoryDetail({ id, deleteEnabled }: { id: string; deleteEnabled: boole
     return <p className="border-t border-border p-3 text-sm text-muted-foreground">טוען…</p>;
   return (
     <div className="space-y-3 border-t border-border p-3">
-      {item.summary && <p className="text-sm">{item.summary}</p>}
+      {item.summary && (
+        <div className="space-y-1">
+          <p className="text-sm">{item.summary}</p>
+          {item.summaryTranslated && <p className="text-xs text-muted-foreground">הסיכום תורגם אוטומטית לעברית; התמלול המקורי למטה ללא שינוי.</p>}
+        </div>
+      )}
       <div>
         {item.hasAudio ? (
           audioUrl ? (

@@ -1128,10 +1128,10 @@ export const telDelete = (kind: "call" | "message" | "all_history", id = "") => 
 
 // Call history and recordings (owner only). Everything is read from ElevenLabs on demand by the server; the browser never gets a key
 // or a recording link: the audio comes through the server as bytes and plays from a temporary in-memory blob URL (nothing is saved).
-export interface TelHistoryRow { id: string; agent: "browser" | "phone"; source: "web" | "phone" | "other"; startedAt: number; durationSec: number; status: string; result: string; title: string; userMessages: number; language: string; costUsd: number; hasMessage: boolean }
+export interface TelHistoryRow { id: string; agent: "browser" | "phone"; source: "web" | "phone" | "other"; startedAt: number; durationSec: number; status: string; result: string; title: string; userMessages: number; language: string; costUsd: number; hasMessage: boolean; titleTranslated?: boolean }
 export interface TelHistoryList { agent: "browser" | "phone"; rows: TelHistoryRow[]; nextCursor: string; hasMore: boolean }
 export interface TelHistoryTurn { role: "user" | "agent"; text: string; t: number }
-export interface TelHistoryItem { id: string; agent: "browser" | "phone"; source: "web" | "phone" | "other"; startedAt: number; durationSec: number; status: string; result: string; terminationReason: string; hasAudio: boolean; audioDeleted: boolean; transcriptDeleted: boolean; hasTranscript: boolean; summary: string; transcript: TelHistoryTurn[] }
+export interface TelHistoryItem { id: string; agent: "browser" | "phone"; source: "web" | "phone" | "other"; startedAt: number; durationSec: number; status: string; result: string; terminationReason: string; hasAudio: boolean; audioDeleted: boolean; transcriptDeleted: boolean; hasTranscript: boolean; summary: string; summaryTranslated?: boolean; transcript: TelHistoryTurn[] }
 export interface TelDeletePlan { dryRun?: boolean; deleted?: boolean; deleteEnabled?: boolean; plan: { elevenlabs: { conversation: string; audio: boolean; transcript: boolean }; local: { calls: number; messages: number } } }
 export const getTelHistory = (agent: "browser" | "phone", cursor = "") => telCall<TelHistoryList>(`/api/tel/history?agent=${agent}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, { cache: "no-store" });
 export const getTelHistoryItem = (id: string) => telCall<TelHistoryItem>(`/api/tel/history/get?id=${encodeURIComponent(id)}`, { cache: "no-store" });

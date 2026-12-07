@@ -110,6 +110,18 @@ describe("call history screen", () => {
     expect(screen.getByText("אין תמלול לשיחה הזו.")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
+  it("a translated summary carries a note; the original-language transcript is shown unchanged", async () => {
+    api.getTelHistoryItem.mockResolvedValue(item({ summaryTranslated: true, summary: "המתקשר השאיר הודעה" }));
+    render(<CallHistory enabled deleteEnabled={false} />);
+    fireEvent.click(await screen.findByRole("button", { name: /השארת הודעה/ }));
+    expect(await screen.findByText("המתקשר השאיר הודעה")).toBeTruthy();
+    expect(screen.getByText(/תורגם אוטומטית לעברית/)).toBeTruthy();
+  });
+  it("a summary that was already Hebrew has no translation note", async () => {
+    api.getTelHistoryItem.mockResolvedValue(item({ summary: "סיכום קצר" }));
+    await open();
+    expect(screen.queryByText(/תורגם אוטומטית/)).toBeNull();
+  });
   it("deleted recording says so; a failed audio fetch shows the server's message and keeps the screen alive", async () => {
     api.getTelHistoryItem.mockResolvedValue(item({ audioDeleted: true, hasAudio: false }));
     await open();
