@@ -139,7 +139,7 @@ function scrubState(s) {
   for (const a of Object.values(s.dials || {})) if (a.purpose) a.purpose = maskText(a.purpose);
 }
 
-function blank() { return { calls: {}, alias: {}, messages: [], contacts: [], settings: { ownerNumber: '', mayaNumber: '', forwardingNumbers: [], phoneAgentId: '', browserAgentId: '', messageNotify: 'urgent' }, dials: {}, seen: {}, usage: { day: '', month: '', callsToday: 0, dialsToday: 0, costMonthUsd: 0, browserMsgsToday: 0, browserTriesToday: 0, pendingToday: 0, pendingTriesToday: 0, translateToday: 0 }, transfers: [], bconv: {}, pending: [], health: blankHealth() }; }
+function blank() { return { calls: {}, alias: {}, messages: [], contacts: [], settings: { ownerNumber: '', mayaNumber: '', forwardingNumbers: [], phoneAgentId: '', browserAgentId: '', messageNotify: 'urgent' }, dials: {}, seen: {}, usage: { day: '', month: '', callsToday: 0, dialsToday: 0, costMonthUsd: 0, browserMsgsToday: 0, browserTriesToday: 0, pendingToday: 0, pendingTriesToday: 0, translateToday: 0, translateCostToday: 0 }, transfers: [], bconv: {}, pending: [], health: blankHealth() }; }
 // A state file that exists but cannot be read must NEVER be treated as empty: the next save would erase every call and
 // message. The server's readState returns null only when the file does not exist and throws on any other error; the
 // error is passed on (the request fails, nothing is written) and the owner gets one alert per hour.
@@ -155,7 +155,7 @@ function load(d) {
   if (s !== null && (typeof s !== 'object' || Array.isArray(s))) { const e = new Error('state_not_object'); log(d, { ev: 'tel_state_unreadable', code: 'not_object' }); throw e; }
   const b = blank(); s = s && typeof s === 'object' ? { ...b, ...s, settings: { ...b.settings, ...(s.settings || {}) }, usage: { ...b.usage, ...(s.usage || {}) }, health: { ...blankHealth(), ...(s.health || {}) } } : b;
   const day = dayOf(d.now), month = day.slice(0, 7);
-  if (s.usage.day !== day) { s.usage.day = day; s.usage.callsToday = 0; s.usage.dialsToday = 0; s.usage.browserMsgsToday = 0; s.usage.browserTriesToday = 0; s.usage.pendingToday = 0; s.usage.pendingTriesToday = 0; s.usage.translateToday = 0; }
+  if (s.usage.day !== day) { s.usage.day = day; s.usage.callsToday = 0; s.usage.dialsToday = 0; s.usage.browserMsgsToday = 0; s.usage.browserTriesToday = 0; s.usage.pendingToday = 0; s.usage.pendingTriesToday = 0; s.usage.translateToday = 0; s.usage.translateCostToday = 0; }
   if (s.usage.month !== month) { s.usage.month = month; s.usage.costMonthUsd = 0; }
   if (!Array.isArray(s.pending)) s.pending = [];
   if (!s.he || typeof s.he !== 'object' || Array.isArray(s.he)) s.he = {};
@@ -760,32 +760,43 @@ function sipAdapter({ placeOutbound } = {}) {
 // ---- Hebrew display of summaries/titles (v3.6). ElevenLabs writes summaries and titles in English; the owner wants Hebrew only. The
 // transcript is never touched. Only text that is already masked is sent out, one batch per request, the result is cached by the hash
 // of the source text (30-day retention like everything else), a daily cap bounds the cost, and any failure just shows the original.
-const HE = Object.freeze({ perDay: 80, maxItems: 40, maxChars: 1500 });
+const HE = Object.freeze({ perDay: 80, maxItems: 40, maxChars: 1500, capUsd: 0.10, estPerItemUsd: 0.001, timeoutMs: 12000, coolOffMs: 300000 });
 const HE_LET = /\p{L}/gu, HE_HEB = /[֐-׿]/g;
 function hebRatio(t) { const l = (String(t).match(HE_LET) || []).length; if (!l) return 1; return (String(t).match(HE_HEB) || []).length / l; }
 const needsHe = (t) => typeof t === 'string' && t.trim().length > 0 && hebRatio(t) < 0.5;
 const heKey = (t) => crypto.createHash('sha256').update(t).digest('hex').slice(0, 32);
+let heCoolUntil = 0; // after a failure the history screen does not wait on the translator again for a few minutes
+// Data minimisation: the translator only ever sees the (already masked) title/summary text. Emails, links and long digit runs (phones, ids) are swapped for
+// placeholders before sending and put back afterwards; if the model drops or duplicates a placeholder the whole result is rejected.
+const SHIELD = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+|https?:\/\/\S+|\+?\d[\d\s().-]{5,}\d/g;
+function shield(t) { const map = []; const s = t.replace(SHIELD, (m) => { map.push(m); return '[#' + map.length + ']'; }); return { s, map }; }
+function unshield(o, map) { for (let i = 1; i <= map.length; i++) if (o.split('[#' + i + ']').length !== 2) return null; if (/\[#\d+\]/.test(o.replace(new RegExp('\\[#[1-' + Math.max(map.length, 1) + ']\\]', 'g'), ''))) return null; return o.replace(/\[#(\d+)\]/g, (_, n) => map[Number(n) - 1]); }
 async function toHebrew(d, texts) {
   const res = new Map(); const want = [...new Set(texts.filter(needsHe))].slice(0, HE.maxItems);
   if (!want.length) return res;
   let s = load(d); const todo = [];
   for (const t of want) { const c = s.he[heKey(t)]; if (c && typeof c.t === 'string') res.set(t, c.t); else todo.push(t); }
-  if (!todo.length || typeof d.translate !== 'function') return res;
-  if ((s.usage.translateToday || 0) + todo.length > HE.perDay) { log(d, { ev: 'tel_translate_cap' }); return res; }
-  s.usage.translateToday = (s.usage.translateToday || 0) + todo.length; save(d, s); // counted BEFORE the call: a crash cannot grant free retries
-  let outp = null; try { outp = await d.translate(todo.map((t) => t.slice(0, HE.maxChars))); } catch { log(d, { ev: 'tel_translate_error' }); return res; }
-  if (!Array.isArray(outp) || outp.length !== todo.length) { log(d, { ev: 'tel_translate_bad' }); return res; }
+  if (!todo.length || typeof d.translate !== 'function' || d.now < heCoolUntil) return res;
+  const spent = s.usage.translateCostToday || 0;
+  if ((s.usage.translateToday || 0) + todo.length > HE.perDay || spent + todo.length * HE.estPerItemUsd > HE.capUsd) { log(d, { ev: 'tel_translate_cap' }); return res; }
+  s.usage.translateToday = (s.usage.translateToday || 0) + todo.length; s.usage.translateCostToday = Math.round((spent + todo.length * HE.estPerItemUsd) * 1e6) / 1e6; save(d, s); // counted BEFORE the call (at the worst-case estimate): a crash cannot grant a free retry
+  const sh = todo.map((t) => shield(t.slice(0, HE.maxChars)));
+  let r = null, timer; try { r = await Promise.race([d.translate(sh.map((x) => x.s)), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('timeout')), HE.timeoutMs); })]); } catch { heCoolUntil = d.now + HE.coolOffMs; log(d, { ev: 'tel_translate_error' }); return res; } finally { clearTimeout(timer); }
+  const outp = Array.isArray(r) ? r : r && Array.isArray(r.texts) ? r.texts : null, cost = r && !Array.isArray(r) && Number.isFinite(r.costUsd) && r.costUsd >= 0 ? r.costUsd : null;
   s = load(d); // state may have changed during the await
+  if (cost !== null) { s.usage.translateCostToday = Math.round(Math.max(0, (s.usage.translateCostToday || 0) - todo.length * HE.estPerItemUsd + cost) * 1e6) / 1e6; } // replace the estimate with the real cost
+  if (!outp || outp.length !== todo.length) { heCoolUntil = d.now + HE.coolOffMs; log(d, { ev: 'tel_translate_bad' }); save(d, s); return res; }
   todo.forEach((t, i) => {
     const o = outp[i]; if (typeof o !== 'string' || !o.trim() || o.length > HE.maxChars * 3 || hebRatio(o) < 0.5) return; // not Hebrew: do not show, do not cache
-    const m = maskText(o.trim()); s.he[heKey(t)] = { t: m, at: d.now }; res.set(t, m);
+    const back = unshield(o.trim(), sh[i].map); if (back === null) return; // a placeholder was lost or invented
+    const m = maskText(back); s.he[heKey(t)] = { t: m, at: d.now }; res.set(t, m);
   });
   save(d, s); return res;
 }
 const HIST = Object.freeze({ pageSize: 30, audioMaxBytes: 30 * 1024 * 1024, listPerHour: 600, detailPerHour: 300, audioPerHour: 60, deletePerHour: 30 });
 const histOff = (d) => { try { return typeof d.historyKilled !== 'function' || typeof d.elFetch !== 'function' || !!d.historyKilled(); } catch { return true; } };
 const histWin = { list: [], detail: [], audio: [], del: [] };
-const _resetHistoryMemory = () => { for (const k of Object.keys(histWin)) histWin[k].length = 0; }; // tests only
+const _resetHistoryMemory = () => { heCoolUntil = 0; for (const k of Object.keys(histWin)) histWin[k].length = 0; }; // tests only
 function histRate(d, kind, max) { const w = histWin[kind]; while (w.length && d.now - w[0] > 3600000) w.shift(); if (w.length >= max) return false; w.push(d.now); return true; }
 const CURSOR = /^[A-Za-z0-9+/=_-]{1,600}$/;
 const HIST_AGENTS = (s) => [['browser', s.settings.browserAgentId], ['phone', s.settings.phoneAgentId]].filter(([, id]) => id);

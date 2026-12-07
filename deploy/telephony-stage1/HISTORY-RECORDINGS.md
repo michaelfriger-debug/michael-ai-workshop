@@ -29,3 +29,11 @@ Frontend: this branch's src/components/telephony/CallHistory.tsx + tab in src/ro
 
 ## Not tested (needs a real call or the real server)
 Real ElevenLabs responses for audio (content type, has_audio on SIP calls), mobile playback on a real phone, real systemd/Caddy.
+
+## v3.6 — summaries and titles in Hebrew
+- ElevenLabs writes summaries/titles in English. The server translates only text that is mostly non-Hebrew, only when the owner opens the history (list: one batch per page; detail: the summary). Transcripts are never translated or changed.
+- Sent to the translator: the already-masked title/summary only. Emails, links and long digit runs become placeholders before sending and are restored after; a lost/duplicated/invented placeholder rejects the result. No ids, no transcript, no metadata. Request asks OpenRouter for providers that do not retain/train on the data.
+- Cost: results cached by text hash for 30 days (same text is never paid twice). Hard stops per day: 80 items and USD 0.10 (real cost from OpenRouter `usage.cost`; worst-case estimate of USD 0.001/item is counted until the real cost is known, and before the call, so a crash cannot grant free retries). `usage.translateToday` / `usage.translateCostToday` in data/telephony.json show the day's use.
+- Failure never breaks history: 12 s timeout, then a 5 minute cool-off; the English original is shown. Works only while `tel-history-on` exists.
+- Install: telephony.js + ONE inserted line in server.js (needs OPENROUTER_URL / OPENROUTER_API_KEY / UTILITY_MODEL constants, refuses otherwise). Rollback restores both. The installer keeps an existing `tel-history-on` as it is and never creates or removes a switch.
+- Not tested without a real call: the real OpenRouter response (field names, `usage.cost`, `data_collection`), key validity/credit, Hebrew quality of the real model.

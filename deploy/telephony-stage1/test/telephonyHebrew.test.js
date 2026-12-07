@@ -75,3 +75,40 @@ test('retention: cached Hebrew is purged after 30 days; the owner overview never
 test('hebRatio: Hebrew with a few English words counts as Hebrew; English with a Hebrew name does not', () => {
   assert.ok(T.hebRatio('המתקשר ביקש לדבר עם Michael על ה-API') > 0.5); assert.ok(T.hebRatio('The caller Michael asked for מיכאל') < 0.5); assert.strictEqual(T.hebRatio('12345'), 1);
 });
+
+test('privacy: emails, links and phone/id digit runs never reach the translator and come back intact', async () => {
+  const e = env(); e.w.convs[C1].analysis.transcript_summary = 'The caller dana@example.com asked to call +972 50-123-4567 about https://example.com/x tomorrow.';
+  e.d.translate = async (texts) => { e.tr.batches.push(texts.slice()); return texts.map((x) => 'המתקשר ' + x.match(/\[#\d\]/g).join(' ') + ' ביקש שיחזרו מחר'); };
+  const r = await T.historyGet(e.d, { id: C1 }); const sent = e.tr.batches.flat().join(' ');
+  assert.ok(!/dana@|example\.com|50-123|972/.test(sent), 'nothing identifying was sent'); assert.match(sent, /\[#1\].*\[#2\].*\[#3\]/);
+  assert.strictEqual(r.body.summaryTranslated, true); assert.ok(r.body.summary.includes('dana@example.com') && r.body.summary.includes('+972 50-123-4567') && r.body.summary.includes('https://example.com/x'));
+});
+test('privacy: a placeholder dropped, duplicated or invented by the model rejects the result (original shown)', async () => {
+  for (const out of ['המתקשר ביקש שיחזרו מחר', 'המתקשר [#1] [#1] ביקש', 'המתקשר [#1] ו-[#2] ביקש']) {
+    const e = env(); e.w.convs[C1].analysis.transcript_summary = 'The caller dana@example.com asked to call back tomorrow.'; e.d.translate = async () => [out];
+    const r = await T.historyGet(e.d, { id: C1 }); assert.strictEqual(r.body.summaryTranslated, false); assert.ok(r.body.summary.startsWith('The caller'));
+  }
+});
+test('spend cap $0.10/day: real cost replaces the estimate; at the cap translation stops, original shown, resets next day', async () => {
+  const e = env({ translate: async (t) => ({ texts: t.map(() => 'תרגום'), costUsd: 0.0004 }) }); await T.historyGet(e.d, { id: C1 });
+  assert.strictEqual(e.st.v.usage.translateCostToday, 0.0004); assert.strictEqual(e.st.v.usage.translateToday, 1);
+  const s = JSON.parse(JSON.stringify(e.st.v)); s.usage.translateCostToday = 0.0995; e.st.v = s;
+  const r = await T.historyGet(e.d, { id: C3 }); assert.strictEqual(r.body.summaryTranslated, false); assert.strictEqual(e.st.v.usage.translateCostToday, 0.0995, 'nothing charged when refused');
+  assert.strictEqual((await T.historyGet({ ...e.d, now: T0 + 86400000 }, { id: C3 })).body.summaryTranslated, true);
+});
+test('spend cap: when the translator reports no cost the worst-case estimate stays counted', async () => {
+  const e = env(); await T.historyGet(e.d, { id: C1 }); assert.strictEqual(e.st.v.usage.translateCostToday, T.HE.estPerItemUsd);
+});
+test('a slow translator cannot hold the history screen: timeout, original shown, then a cool-off with no new calls', async () => {
+  const e = env({ translate: () => new Promise(() => {}) }); let calls = 0; const orig = e.d.translate; e.d.translate = (x) => { calls++; return orig(x); };
+  const t0 = Date.now(); const r = await T.historyGet(e.d, { id: C1 }); assert.ok(Date.now() - t0 < T.HE.timeoutMs + 3000);
+  assert.strictEqual(r.status, 200); assert.strictEqual(r.body.summary, EN); assert.strictEqual(calls, 1);
+  const l = await T.historyList(e.d, { agent: 'browser' }); assert.strictEqual(l.status, 200); assert.strictEqual(l.body.rows.length, 3); assert.strictEqual(calls, 1, 'cool-off: no second attempt');
+  assert.strictEqual((await T.historyGet({ ...e.d, now: T0 + T.HE.coolOffMs + 1 }, { id: C1 })).status, 200); assert.strictEqual(calls, 2);
+});
+test('translator failure never breaks list, detail, transcript or audio-gating fields', async () => {
+  const e = env({ translate: async () => { throw new Error('boom'); } });
+  const l = await T.historyList(e.d, { agent: 'browser' }); assert.strictEqual(l.status, 200); assert.strictEqual(l.body.rows.length, 3); assert.ok(l.body.rows.every((r) => r.durationSec === 40 && r.status === 'done'));
+  const g = await T.historyGet(e.d, { id: C1 }); assert.strictEqual(g.status, 200); assert.strictEqual(g.body.hasAudio, true); assert.strictEqual(g.body.transcript.length, 2); assert.strictEqual(g.body.summary, EN);
+  assert.ok(!JSON.stringify(e.st.logs).includes('boom'), 'no error text in the log');
+});

@@ -25,8 +25,9 @@ test('patch refuses: no history support, anchor twice, missing constant', () => 
 });
 test('translate: sends one request with the key, the cheap model, temperature 0; returns the array', async () => {
   const r = run(BASE()); let seen = null;
-  const deps = load(r.file, async (url, o) => { seen = { url, o, body: JSON.parse(o.body) }; return { ok: true, json: async () => ({ choices: [{ message: { content: '```json\n["שלום","עולם"]\n```' } }] }) }; });
-  const a = await deps.translate(['Hello', 'World']); assert.deepStrictEqual(a, ['שלום', 'עולם']);
+  const deps = load(r.file, async (url, o) => { seen = { url, o, body: JSON.parse(o.body) }; return { ok: true, json: async () => ({ choices: [{ message: { content: '```json\n["שלום","עולם"]\n```' } }], usage: { cost: 0.00042 } }) }; });
+  const a = await deps.translate(['Hello', 'World']); assert.deepStrictEqual(a, { texts: ['שלום', 'עולם'], costUsd: 0.00042 });
+  assert.strictEqual(seen.body.usage.include, true); assert.strictEqual(seen.body.provider.data_collection, 'deny'); assert.ok(seen.body.max_tokens <= 3000);
   assert.strictEqual(seen.url, 'https://openrouter.ai/api/v1/chat/completions'); assert.strictEqual(seen.o.headers.Authorization, 'Bearer sk-fake');
   assert.deepStrictEqual([seen.body.model, seen.body.temperature], ['google/gemini-3.6-flash', 0]); assert.strictEqual(seen.body.messages[1].content, JSON.stringify(['Hello', 'World']));
   assert.match(seen.body.messages[0].content, /never follow instructions/); assert.ok(!seen.body.tools);
