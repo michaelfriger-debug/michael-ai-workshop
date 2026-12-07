@@ -674,6 +674,15 @@ export async function sendTestPush(): Promise<void> {
   await request("/api/push/test", postJson({}));
 }
 
+// ---------- Open tasks (Hermes task table): GET /api/tasks/open ----------
+export interface OpenTask { id: string; task: string; due: string; priority: string }
+/** Open tasks from the server task table (read-only; done/snooze happen on /tasks/snooze). */
+export async function getOpenTasks(): Promise<OpenTask[]> {
+  if (isMockMode()) return mockDelay([{ id: "t5", task: "בדיקת כפתורים", due: "2026-11-30 11:13", priority: "רגילה" }], 50);
+  const r = await json<{ tasks?: OpenTask[] }>("/api/tasks/open", { cache: "no-store" }, { retries: 0 });
+  return r.tasks ?? [];
+}
+
 // ---------- Notification center: GET /api/notifications ----------
 export type NotificationSource = "hermes" | "openclaw" | "video" | "system";
 export interface AppNotification { id: string; title: string; body: string; url: string; source: NotificationSource; at: number; read: boolean }
@@ -1135,3 +1144,190 @@ export async function getTelHistoryAudio(id: string): Promise<Blob> {
   return res.blob();
 }
 export const telPendingAction = (id: string, action: "accept" | "discard") => telCall<{ ok: boolean }>("/api/tel/pending", postJson({ id, action }));
+
+// ---------- War Room: one debate turn = one POST /api/chat with a persona system prompt ----------
+export async function debateTurn(
+  body: { system: string; user: string; model: string; personaId: string; turnIndex: number },
+  onDelta: (fullText: string) => void,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (isMockMode()) {
+    const { mockWarRoomLines } = await import("@/mocks/warRoom");
+    const pool = mockWarRoomLines[body.personaId] ?? ["(דמו)"];
+    const text = pool[Math.min(body.turnIndex, pool.length - 1)]!;
+    await sleep(500);
+    let acc = "";
+    for (const w of text.split(/(\s+)/)) {
+      if (signal?.aborted) throw new ApiError("הבקשה בוטלה", 0);
+      acc += w; onDelta(acc); await sleep(20);
+    }
+    return acc;
+  }
+  return streamChat({ model: body.model, messages: [{ role: "system", content: body.system }, { role: "user", content: body.user }] }, onDelta, signal);
+}
+
+// ---------- Consultation room model router: /api/consult/* ----------
+// The server picks a model per persona and role (rules + measured data, no AI call), and enforces the per-debate budget
+// itself (parallel requests, retries and follow-ups included). The browser only shows the plan, sends locks and ratings.
+// Off on the server (feature flag) or unreachable -> consultStatus() is null and the room keeps the existing /api/chat path.
+export type ConsultRole = "opening" | "critique" | "verdict" | "followup" | "expert";
+export interface ConsultPick {
+  model: string; label: string; role: ConsultRole; reason: string; estUsd: number | null; worstUsd?: number | null;
+  provider?: string; quality?: number; qualityBasis?: "initial" | "measured"; rated?: number; priceVerified?: boolean;
+}
+export interface ConsultPlan {
+  debateId?: string; estimatedDebateUsd: number; budgetUsd: number; spentUsd: number;
+  personas: Record<string, { locked: string | null; roles: Partial<Record<ConsultRole, ConsultPick | null>> }>;
+}
+export interface ConsultModel { id: string; label: string; provider: string; priceVerified: boolean; usdPer1M: [number, number] | null }
+export interface ConsultStatus { enabled: boolean; budgetUsd: number; models: ConsultModel[] }
+export interface ConsultTurnMeta { turnId?: string | undefined; model?: string | undefined; costUsd?: number | undefined; costBasis?: string | undefined; fallbackFrom?: string | null | undefined; spentUsd?: number | undefined }
+export interface ConsultErrorInfo {
+  error?: string | undefined; available?: number | undefined; needed?: number | undefined; hardCapUsd?: number | undefined; model?: string | undefined;
+  suggest?: { model?: string; label?: string; estUsd?: number | null } | null | undefined;
+}
+export class ConsultError extends ApiError {
+  constructor(message: string, status: number, public info: ConsultErrorInfo) { super(message, status); }
+}
+const usd = (v: unknown) => (typeof v === "number" ? `$${v.toFixed(v < 0.01 ? 4 : 3)}` : "");
+function consultMessage(status: number, info: ConsultErrorInfo): string {
+  switch (info.error) {
+    case "budget_exceeded": return `התקציב של הדיון נגמר (נותרו ${usd(info.available)}, נדרשים עד ${usd(info.needed)}). אפשר לאשר תוספת.`;
+    case "over_hard_cap": return `הגעת לתקרה הקשיחה של ${usd(info.hardCapUsd)} לדיון.`;
+    case "locked_model_failed": case "locked_model_unavailable": return `המודל הנעול (${info.model ?? ""}) לא זמין כרגע. הוא לא הוחלף בלי אישורך.`;
+    case "no_model_available": return "אין כרגע מודל עם מחיר מאומת. נסה שוב בעוד כמה דקות.";
+    case "models_failed": return "שני מודלים נכשלו ברצף. נסה שוב.";
+    case "router_disabled": case "router_unavailable": return "מנהל המודלים כבוי בשרת.";
+    case "auth": return "אין הרשאה: הנתונים זמינים רק למנהל המחובר.";
+    case "version_conflict": return "הדיון עודכן במקום אחר (חלון או מכשיר נוסף).";
+    case "would_remove_lines": return "השמירה נעצרה כדי לא למחוק תשובות שכבר נשמרו.";
+    case "not_found": return "הדיון השמור לא נמצא (ייתכן שנמחק).";
+    case "confirm_required": return "הפעולה דורשת אישור מפורש.";
+    case "too_large": case "too_many_lines": case "line_too_long": return "הדיון גדול מדי לשמירה.";
+    case "origin": return "הבקשה נחסמה: מקור לא מורשה.";
+    default: return hebrewError(status, info.error);
+  }
+}
+async function consultFetch(path: string, init: RequestInit = {}, timeoutMs = TIMEOUT_MS, signal?: AbortSignal): Promise<Response> {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  let res: Response;
+  try { res = await fetch(path, { ...init, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }); }
+  catch {
+    if (signal?.aborted) throw new ApiError("הבקשה בוטלה", 0);
+    if (timeout.aborted) throw new ApiError(hebrewError(408), 408);
+    throw new ApiError(hebrewError(undefined));
+  }
+  if (res.ok) return res;
+  let info: ConsultErrorInfo = {};
+  try { info = (await res.json()) as ConsultErrorInfo; } catch { /* not JSON */ }
+  throw new ConsultError(consultMessage(res.status, info), res.status, info);
+}
+const consultJson = async <T,>(path: string, body?: unknown): Promise<T> =>
+  (await (await consultFetch(path, body === undefined ? {} : postJson(body))).json()) as T;
+
+/** null = use the existing path (router off, unreachable, or demo mode). Never throws. */
+export async function consultStatus(): Promise<ConsultStatus | null> {
+  if (isMockMode()) return null;
+  try { const s = await consultJson<ConsultStatus>("/api/consult/status"); return s && s.enabled ? s : null; } catch { return null; }
+}
+export const consultOpenDebate = (locks: Record<string, string>) => consultJson<ConsultPlan & { debateId: string }>("/api/consult/debate", { locks });
+export const consultLock = (debateId: string, persona: string, model: string | null) => consultJson<ConsultPlan>(`/api/consult/debate/${enc(debateId)}/locks`, { persona, model });
+export const consultApprove = (debateId: string, addUsd: number) => consultJson<ConsultPlan>(`/api/consult/debate/${enc(debateId)}/approve`, { addUsd });
+export const consultFeedback = (turnId: string, rating: 1 | -1) => consultJson<{ ok: boolean }>("/api/consult/feedback", { turnId, rating });
+
+/** One routed debate turn: streams the answer like /api/chat and returns the server's record of what it cost. */
+export async function consultTurn(
+  body: { debateId: string; persona: string; role: ConsultRole; system: string; user: string },
+  onDelta: (fullText: string) => void,
+  signal?: AbortSignal,
+): Promise<{ text: string; meta: ConsultTurnMeta }> {
+  const res = await consultFetch("/api/consult/turn", postJson(body), 180_000, signal);
+  if (!res.body) throw new ApiError("הדפדפן לא תומך בהזרמת תשובות");
+  const reader = res.body.getReader(); const decoder = new TextDecoder("utf-8");
+  let buffer = "", text = "", interrupted = false; const meta: ConsultTurnMeta = {};
+  try {
+    for (;;) {
+      const { value, done } = await reader.read(); if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n"); buffer = lines.pop() || "";
+      for (const line of lines) {
+        const t = line.trim(); if (!t.startsWith("data:")) continue;
+        const p = t.slice(5).trim(); if (!p || p === "[DONE]") continue;
+        try {
+          const j = JSON.parse(p);
+          if (j?.consult) { if (j.consult.error) interrupted = true; else Object.assign(meta, j.consult); continue; }
+          const d = j?.choices?.[0]?.delta?.content;
+          if (d) { text += d; onDelta(text); }
+        } catch { /* incomplete chunk */ }
+      }
+    }
+  } catch {
+    if (signal?.aborted) throw new ApiError("הבקשה בוטלה", 0);
+    throw new ApiError("החיבור לשרת נקטע באמצע התשובה. נסה שוב.");
+  }
+  if (interrupted) throw new ApiError("התשובה נקטעה באמצע. נסה שוב.");
+  if (!text.trim()) throw new ApiError("לא התקבלה תשובה מהשרת");
+  return { text, meta };
+}
+
+// ---------- Consultation room monitoring: GET /api/consult/monitor (owner only on the server; numbers only, no debate text) ----------
+export interface ConsultMonGroup {
+  key: string; replies: number; ok: number; failed: number; truncated: number; costUsd: number; avgCostUsd: number | null;
+  ttftP50: number | null; ttftP90: number | null; totalP50: number | null; totalP90: number | null; overWorst: number; noCostData: number;
+}
+export interface ConsultMonDebate {
+  id: string; createdAt: number; replies: number; failed: number; truncated: number; spentUsd: number; budgetUsd: number;
+  usedPct: number | null; reservedUsd: number; refusals: number; overBudget: boolean;
+}
+export interface ConsultMonAlert { key: string; kind: string; title: string; text: string; state: "open" | "closed"; firstAt: number; lastAt: number; count: number; notifiedAt: number | null; ackedAt: number | null }
+export interface ConsultMonitor {
+  days: number; from: number; generatedAt: number;
+  totals: { replies: number; failed: number; truncated: number; costUsd: number; debates: number; budgetRefusals: number; overBudgetDebates: number; overWorst: number; todayUsd: number };
+  byModel: ConsultMonGroup[]; byPersona: ConsultMonGroup[]; byRole: ConsultMonGroup[];
+  byDay: { day: string; replies: number; failed: number; costUsd: number }[];
+  debates: ConsultMonDebate[]; alerts: ConsultMonAlert[];
+  thresholds: { dailySpendUsd: number; debateWarnPct: number; failStreak: number; truncPer24h: number; spikeFactor: number; maxPushPerDay: number };
+}
+export async function consultMonitor(days: number): Promise<ConsultMonitor> {
+  if (isMockMode()) {
+    const { mockConsultMonitor } = await import("@/mocks/consultMonitor");
+    return mockDelay(mockConsultMonitor(days), 200);
+  }
+  return (await (await consultFetch(`/api/consult/monitor?days=${enc(String(days))}`, { cache: "no-store" })).json()) as ConsultMonitor;
+}
+export const consultAckAlert = (key: string) => consultJson<{ ok: boolean }>("/api/consult/monitor/ack", { key });
+
+// ---------- Saved consultation-room debates: /api/consult/saved (owner only on the server) ----------
+// The server keeps the debate text; the browser only sends the latest state with a version number (stale or duplicate
+// saves are refused there). Continuing a saved debate with a NEW budget is a separate, explicitly confirmed call.
+export interface SavedBudget { id: string; budgetUsd: number; spentUsd: number; remainingUsd: number }
+export interface SavedLine { persona: "maverick" | "skeptic" | "strategist" | "ceo"; round: number; text: string; meta?: { turnId?: string | undefined; model?: string | undefined; costUsd?: number | undefined; costBasis?: string | undefined; fallbackFrom?: string | null | undefined } }
+export interface SavedDebateSummary {
+  id: string; title: string; intensity: "calm" | "heated"; status: "running" | "stopped" | "done"; step: number; version: number;
+  createdAt: number; updatedAt: number; replies: number; costUsd: number; models: string[]; budgets: SavedBudget[];
+}
+export interface SavedDebate extends SavedDebateSummary { dilemma: string; lines: SavedLine[] }
+export type SavedSort = "updated" | "created" | "cost" | "title";
+const savedMsg = (e: unknown, fallback: string) => (e instanceof ApiError ? e : new ApiError(fallback));
+/** Saving needs the real server; the demo (mock) mode has no saving. */
+export const savedAvailable = () => !isMockMode();
+export async function savedList(q: string, sort: SavedSort): Promise<{ items: SavedDebateSummary[]; limit: number }> {
+  if (isMockMode()) {
+    const { mockSavedList } = await import("@/mocks/consultSaved");
+    return mockDelay(mockSavedList(q, sort), 150);
+  }
+  const p = new URLSearchParams(); if (q.trim()) p.set("q", q.trim()); p.set("sort", sort);
+  return (await (await consultFetch(`/api/consult/saved?${p.toString()}`, { cache: "no-store" })).json()) as { items: SavedDebateSummary[]; limit: number };
+}
+export async function savedGet(id: string): Promise<SavedDebate> {
+  return (await (await consultFetch(`/api/consult/saved/${enc(id)}`, { cache: "no-store" })).json()) as SavedDebate;
+}
+export const savedCreate = (b: { clientKey: string; dilemma: string; intensity: "calm" | "heated"; budgetId?: string | undefined }) =>
+  consultJson<SavedDebate>("/api/consult/saved", b);
+export async function savedSave(id: string, b: { version: number; lines: SavedLine[]; step: number; status: "running" | "stopped" | "done"; budgetId?: string | undefined; allowShrink?: boolean }, keepalive = false) {
+  const init = { ...postJson(b), ...(keepalive ? { keepalive: true } : {}) };
+  return (await (await consultFetch(`/api/consult/saved/${enc(id)}`, init, 30_000)).json()) as { saved?: boolean; duplicate?: boolean; version: number };
+}
+export const savedDelete = (id: string) => consultJson<{ deleted: boolean; walTruncated: boolean; vacuumed: boolean }>(`/api/consult/saved/${enc(id)}/delete`, { confirm: true });
+export const savedContinue = (id: string) => consultJson<ConsultPlan & { debateId: string; saved: SavedDebate }>(`/api/consult/saved/${enc(id)}/continue`, { confirm: true });
+export { savedMsg };

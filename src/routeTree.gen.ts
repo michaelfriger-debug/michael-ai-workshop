@@ -13,6 +13,8 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AnimateRouteImport } from './routes/animate'
 import { Route as BotsRouteImport } from './routes/bots'
 import { Route as ComputerRouteImport } from './routes/computer'
+import { Route as ConsultHistoryRouteImport } from './routes/consult-history'
+import { Route as ConsultMonitorRouteImport } from './routes/consult-monitor'
 import { Route as GroupsRouteImport } from './routes/groups'
 import { Route as ManagerRouteImport } from './routes/manager'
 import { Route as MemoryRouteImport } from './routes/memory'
@@ -22,6 +24,7 @@ import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StoryRouteImport } from './routes/story'
 import { Route as TelephonyRouteImport } from './routes/telephony'
 import { Route as VideoRouteImport } from './routes/video'
+import { Route as WarRoomRouteImport } from './routes/war-room'
 import { Route as AgentAgentIdRouteImport } from './routes/agent.$agentId'
 import { Route as ChatChatIdRouteImport } from './routes/chat.$chatId'
 import { Route as TasksSnoozeRouteImport } from './routes/tasks.snooze'
@@ -48,6 +51,16 @@ const BotsRoute = BotsRouteImport.update({
 const ComputerRoute = ComputerRouteImport.update({
   id: '/computer',
   path: '/computer',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ConsultHistoryRoute = ConsultHistoryRouteImport.update({
+  id: '/consult-history',
+  path: '/consult-history',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ConsultMonitorRoute = ConsultMonitorRouteImport.update({
+  id: '/consult-monitor',
+  path: '/consult-monitor',
   getParentRoute: () => rootRouteImport,
 } as any)
 const GroupsRoute = GroupsRouteImport.update({
@@ -95,6 +108,11 @@ const VideoRoute = VideoRouteImport.update({
   path: '/video',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WarRoomRoute = WarRoomRouteImport.update({
+  id: '/war-room',
+  path: '/war-room',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AgentAgentIdRoute = AgentAgentIdRouteImport.update({
   id: '/agent/$agentId',
   path: '/agent/$agentId',
@@ -137,6 +155,8 @@ export interface FileRoutesByFullPath {
   '/animate': typeof AnimateRoute
   '/bots': typeof BotsRoute
   '/computer': typeof ComputerRoute
+  '/consult-history': typeof ConsultHistoryRoute
+  '/consult-monitor': typeof ConsultMonitorRoute
   '/groups': typeof GroupsRoute
   '/manager': typeof ManagerRoute
   '/memory': typeof MemoryRoute
@@ -146,6 +166,7 @@ export interface FileRoutesByFullPath {
   '/story': typeof StoryRoute
   '/telephony': typeof TelephonyRoute
   '/video': typeof VideoRoute
+  '/war-room': typeof WarRoomRoute
   '/agent/$agentId': typeof AgentAgentIdRoute
   '/chat/$chatId': typeof ChatChatIdRoute
   '/tasks/snooze': typeof TasksSnoozeRoute
@@ -159,6 +180,8 @@ export interface FileRoutesByTo {
   '/animate': typeof AnimateRoute
   '/bots': typeof BotsRoute
   '/computer': typeof ComputerRoute
+  '/consult-history': typeof ConsultHistoryRoute
+  '/consult-monitor': typeof ConsultMonitorRoute
   '/groups': typeof GroupsRoute
   '/manager': typeof ManagerRoute
   '/memory': typeof MemoryRoute
@@ -168,6 +191,7 @@ export interface FileRoutesByTo {
   '/story': typeof StoryRoute
   '/telephony': typeof TelephonyRoute
   '/video': typeof VideoRoute
+  '/war-room': typeof WarRoomRoute
   '/agent/$agentId': typeof AgentAgentIdRoute
   '/chat/$chatId': typeof ChatChatIdRoute
   '/tasks/snooze': typeof TasksSnoozeRoute
@@ -182,6 +206,8 @@ export interface FileRoutesById {
   '/animate': typeof AnimateRoute
   '/bots': typeof BotsRoute
   '/computer': typeof ComputerRoute
+  '/consult-history': typeof ConsultHistoryRoute
+  '/consult-monitor': typeof ConsultMonitorRoute
   '/groups': typeof GroupsRoute
   '/manager': typeof ManagerRoute
   '/memory': typeof MemoryRoute
@@ -191,6 +217,7 @@ export interface FileRoutesById {
   '/story': typeof StoryRoute
   '/telephony': typeof TelephonyRoute
   '/video': typeof VideoRoute
+  '/war-room': typeof WarRoomRoute
   '/agent/$agentId': typeof AgentAgentIdRoute
   '/chat/$chatId': typeof ChatChatIdRoute
   '/tasks/snooze': typeof TasksSnoozeRoute
@@ -206,6 +233,8 @@ export interface FileRouteTypes {
     | '/animate'
     | '/bots'
     | '/computer'
+    | '/consult-history'
+    | '/consult-monitor'
     | '/groups'
     | '/manager'
     | '/memory'
@@ -215,6 +244,7 @@ export interface FileRouteTypes {
     | '/story'
     | '/telephony'
     | '/video'
+    | '/war-room'
     | '/agent/$agentId'
     | '/chat/$chatId'
     | '/tasks/snooze'
@@ -228,6 +258,8 @@ export interface FileRouteTypes {
     | '/animate'
     | '/bots'
     | '/computer'
+    | '/consult-history'
+    | '/consult-monitor'
     | '/groups'
     | '/manager'
     | '/memory'
@@ -237,6 +269,7 @@ export interface FileRouteTypes {
     | '/story'
     | '/telephony'
     | '/video'
+    | '/war-room'
     | '/agent/$agentId'
     | '/chat/$chatId'
     | '/tasks/snooze'
@@ -250,6 +283,8 @@ export interface FileRouteTypes {
     | '/animate'
     | '/bots'
     | '/computer'
+    | '/consult-history'
+    | '/consult-monitor'
     | '/groups'
     | '/manager'
     | '/memory'
@@ -259,6 +294,7 @@ export interface FileRouteTypes {
     | '/story'
     | '/telephony'
     | '/video'
+    | '/war-room'
     | '/agent/$agentId'
     | '/chat/$chatId'
     | '/tasks/snooze'
@@ -273,6 +309,8 @@ export interface RootRouteChildren {
   AnimateRoute: typeof AnimateRoute
   BotsRoute: typeof BotsRoute
   ComputerRoute: typeof ComputerRoute
+  ConsultHistoryRoute: typeof ConsultHistoryRoute
+  ConsultMonitorRoute: typeof ConsultMonitorRoute
   GroupsRoute: typeof GroupsRoute
   ManagerRoute: typeof ManagerRoute
   MemoryRoute: typeof MemoryRoute
@@ -282,6 +320,7 @@ export interface RootRouteChildren {
   StoryRoute: typeof StoryRoute
   TelephonyRoute: typeof TelephonyRoute
   VideoRoute: typeof VideoRoute
+  WarRoomRoute: typeof WarRoomRoute
   AgentAgentIdRoute: typeof AgentAgentIdRoute
   ChatChatIdRoute: typeof ChatChatIdRoute
   TasksSnoozeRoute: typeof TasksSnoozeRoute
@@ -319,6 +358,20 @@ declare module '@tanstack/react-router' {
       path: '/computer'
       fullPath: '/computer'
       preLoaderRoute: typeof ComputerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/consult-history': {
+      id: '/consult-history'
+      path: '/consult-history'
+      fullPath: '/consult-history'
+      preLoaderRoute: typeof ConsultHistoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/consult-monitor': {
+      id: '/consult-monitor'
+      path: '/consult-monitor'
+      fullPath: '/consult-monitor'
+      preLoaderRoute: typeof ConsultMonitorRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/groups': {
@@ -384,6 +437,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VideoRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/war-room': {
+      id: '/war-room'
+      path: '/war-room'
+      fullPath: '/war-room'
+      preLoaderRoute: typeof WarRoomRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/agent/$agentId': {
       id: '/agent/$agentId'
       path: '/agent/$agentId'
@@ -441,6 +501,8 @@ const rootRouteChildren: RootRouteChildren = {
   AnimateRoute: AnimateRoute,
   BotsRoute: BotsRoute,
   ComputerRoute: ComputerRoute,
+  ConsultHistoryRoute: ConsultHistoryRoute,
+  ConsultMonitorRoute: ConsultMonitorRoute,
   GroupsRoute: GroupsRoute,
   ManagerRoute: ManagerRoute,
   MemoryRoute: MemoryRoute,
@@ -450,6 +512,7 @@ const rootRouteChildren: RootRouteChildren = {
   StoryRoute: StoryRoute,
   TelephonyRoute: TelephonyRoute,
   VideoRoute: VideoRoute,
+  WarRoomRoute: WarRoomRoute,
   AgentAgentIdRoute: AgentAgentIdRoute,
   ChatChatIdRoute: ChatChatIdRoute,
   TasksSnoozeRoute: TasksSnoozeRoute,

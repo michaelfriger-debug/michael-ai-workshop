@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { toast } from "sonner";
-import { prepareServerSpeech, splitServerSpeech } from "@/lib/serverSpeech";
+import { prepareServerSpeech, splitServerSpeech, chunkServerSpeech } from "@/lib/serverSpeech";
 import { speak as browserSpeak, stopSpeaking } from "@/lib/voice";
 
 const TIMEOUT_MS = 20_000;
@@ -41,11 +41,14 @@ export function useServerSpeech() {
     finishRef.current = null; // stopped playback never resolves, so callers don't resume the loop
   }, []);
 
-  const speak = useCallback((md: string): Promise<void> => {
+  /** persona: optional War Room speaker name; the server maps it to a fixed voice (unknown names are refused there). */
+  const speak = useCallback((md: string, opts?: { persona?: string; maxChars?: number }): Promise<void> => {
     stop();
     const run = runRef.current;
-    const text = prepareServerSpeech(md);
-    const parts = splitServerSpeech(text);
+    // Long text (War Room verdict) is read in full: cut into server-sized pieces, played in order.
+    const max = Math.min(Math.max(opts?.maxChars ?? 600, 600), 2000);
+    const text = prepareServerSpeech(md, max);
+    const parts = max > 600 ? chunkServerSpeech(splitServerSpeech(text)) : splitServerSpeech(text);
     return new Promise<void>((resolve) => {
       let done = false;
       const finish = () => { if (done) return; done = true; if (finishRef.current === finish) finishRef.current = null; resolve(); };
@@ -55,7 +58,7 @@ export function useServerSpeech() {
       abortRef.current = ctrl;
       const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
       const fetchPart = async (part: string): Promise<Blob> => {
-        const res = await fetch("/api/tts", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: part }), signal: ctrl.signal });
+        const res = await fetch("/api/tts", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(opts?.persona ? { text: part, persona: opts.persona } : { text: part }), signal: ctrl.signal });
         console.info("[tts] server", res.status);
         if (res.status !== 200) {
           let code = `http_${res.status}`;

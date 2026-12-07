@@ -1,9 +1,9 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Bell, CheckCheck, Check, Mail, Pencil, Plus, Trash2 } from "lucide-react";
+import { Bell, CheckCheck, Check, ListChecks, Mail, Pencil, Plus, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/app/PageHeader";
-import { addNotification, clearNotifications, editNotification, getNotifications, markNotificationsRead, updateNotifications, type AppNotification } from "@/lib/api";
+import { addNotification, clearNotifications, editNotification, getNotifications, getOpenTasks, markNotificationsRead, updateNotifications, type AppNotification } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/notifications")({
@@ -28,6 +28,11 @@ function timeAgo(at: number): string {
 
 const ping = () => window.dispatchEvent(new Event("michael-ai-notifications"));
 
+/** A task reminder (sent by the task system): it opens the task list with done / snooze instead of a chat. */
+export function isTaskReminder(n: Pick<AppNotification, "source" | "title">): boolean {
+  return String(n.source) === "tasks" || /^⏰\uFE0F?\s*תזכורת/u.test(n.title);
+}
+
 function NotificationsPage() {
   const navigate = useNavigate();
   const [items, setItems] = useState<AppNotification[]>([]);
@@ -36,7 +41,9 @@ function NotificationsPage() {
   const [editing, setEditing] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
+  const [openTasks, setOpenTasks] = useState<number | null>(null);
   const load = async () => {
+    getOpenTasks().then((t) => setOpenTasks(t.length), () => setOpenTasks(null));
     try { setItems((await getNotifications()).items); }
     catch (e) { toast.error(e instanceof Error ? e.message : "טעינת ההתראות נכשלה"); }
     finally { setLoading(false); }
@@ -50,6 +57,7 @@ function NotificationsPage() {
   const open = async (n: AppNotification) => {
     if (!n.read) { setItems((p) => p.map((x) => (x.id === n.id ? { ...x, read: true } : x))); void markNotificationsRead(n.id).catch(() => {}); }
     ping();
+    if (isTaskReminder(n)) { void navigate({ to: "/tasks/snooze", search: { ids: "" } }); return; }
     void navigate({ to: n.url || "/" });
   };
   const readAll = async () => {
@@ -174,6 +182,14 @@ function NotificationsPage() {
             </div>
           )}
 
+          {!editing && openTasks !== null && openTasks > 0 && (
+            <button type="button" onClick={() => { void navigate({ to: "/tasks/snooze", search: { ids: "" } }); }}
+              className="mb-3 flex min-h-12 w-full items-center gap-3 rounded-xl border border-border bg-card px-4 text-start hover:bg-accent">
+              <ListChecks className="size-5 shrink-0" />
+              <span className="flex-1 text-sm"><span className="font-medium">{openTasks} משימות פתוחות</span><span className="text-muted-foreground"> · התזכורות עליהן ימשיכו עד שתסמן בוצע או תדחה</span></span>
+              <span className="shrink-0 rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground">טפל</span>
+            </button>
+          )}
           {loading && <p className="text-sm text-muted-foreground">טוען…</p>}
           {!loading && shown.length === 0 && (
             <div className="mt-16 flex flex-col items-center gap-2 text-center text-muted-foreground">
@@ -195,6 +211,7 @@ function NotificationsPage() {
                       <span className="shrink-0 text-xs text-muted-foreground">{timeAgo(n.at)}</span>
                     </span>
                     {n.body && <span className="mt-0.5 line-clamp-3 block text-sm text-muted-foreground">{n.body}</span>}
+                    {isTaskReminder(n) && !editing && <span className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-primary">✅ בוצע · ⏰ דחה ←</span>}
                   </span>
                   {!n.read && <span className="mt-2 size-2 shrink-0 rounded-full bg-sky-500" aria-label="לא נקרא" />}
                 </button>

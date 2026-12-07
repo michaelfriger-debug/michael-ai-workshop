@@ -6,8 +6,13 @@ import { useHermesVoice } from "@/hooks/use-hermes-voice";
 
 const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
-/** "דבר עם מאיה" (the Hermes voice agent, spoken name Maya): real-time voice conversation in a bottom sheet (mobile first). */
-export function HermesVoiceTalk() {
+/**
+ * "דבר עם מאיה" (the Hermes voice agent, spoken name Maya): real-time voice conversation in a bottom sheet (mobile first).
+ * Browser call only (phone mic + speaker, WebRTC first so Chrome cancels the echo). Completely separate from the SIP phone
+ * service: its own server switch (data/voice-on) and limits; it never touches telephony state.
+ * variant="card": a full section with an explanation (telephony page); default: the small pill button.
+ */
+export function HermesVoiceTalk({ variant = "pill" }: { variant?: "pill" | "card" }) {
   const [open, setOpen] = useState(false);
   const v = useHermesVoice();
   const busy = v.status === "connecting" || v.status === "connected";
@@ -16,11 +21,22 @@ export function HermesVoiceTalk() {
 
   return (
     <>
+      {variant === "card" ? (
+        <section aria-label="שיחת דפדפן עם מאיה" className="flex flex-wrap items-center gap-3 rounded-xl border border-border p-3">
+          <Mic className="size-5 text-primary" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">שיחת דפדפן עם מאיה</p>
+            <p className="text-xs text-muted-foreground">מהמיקרופון והרמקול של הטלפון, בלי אוזניות. נפרד משירות הטלפון (SIP), שנשאר כבוי עד שהמספר יאושר.</p>
+          </div>
+          <Btn variant="primary" onClick={() => { setOpen(true); void v.start(); }} className="min-h-11"><Mic className="size-4" aria-hidden /> דבר עם מאיה</Btn>
+        </section>
+      ) : (
       <div className="px-3 pb-1 pt-2">
         <button type="button" onClick={() => { setOpen(true); void v.start(); }} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-border px-4 text-sm font-medium hover:bg-accent">
           <Mic className="size-4" aria-hidden /> דבר עם מאיה
         </button>
       </div>
+      )}
       <Sheet open={open} onOpenChange={(o) => { if (!o) close(); }}>
         <SheetContent side="bottom" dir="rtl" className="rounded-t-2xl px-4 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
           <SheetHeader className="pr-10 text-start">
@@ -39,6 +55,13 @@ export function HermesVoiceTalk() {
               </div>
             )}
             {v.error && !v.off && <p role="alert" className="text-sm text-destructive">{v.error}</p>}
+            {v.status === "connected" && (
+              <p className="text-xs text-muted-foreground">
+                {v.transport === "webrtc" ? "חיבור WebRTC: ביטול הד פעיל, אפשר לדבר דרך הרמקול." : "חיבור גיבוי (WebSocket): ברמקול מאיה עלולה להיקטע. מומלץ אוזניות."}
+                {" "}אפשר לקטוע את מאיה בכל רגע: פשוט מדבר.
+              </p>
+            )}
+            {v.remainingToday !== null && v.status !== "idle" && <p className="text-xs text-muted-foreground">שיחות שנותרו היום: {v.remainingToday}</p>}
           </div>
           <div className="mt-5 flex gap-3">
             {v.status === "connected" && (

@@ -184,3 +184,6 @@
     background-color: color-mix(in oklch, var(--color-foreground) 55%, transparent);
   }
 }
+
+/* war room: speaking equalizer */
+@keyframes wr-eq { 0%, 100% { transform: scaleY(0.3); } 50% { transform: scaleY(1); } }

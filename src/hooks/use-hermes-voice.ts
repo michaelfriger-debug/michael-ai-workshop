@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { probeMicrophone } from "@/lib/mic-probe";
 import { ApiError, VOICE_OFF_MESSAGE, endVoiceSession, extendVoiceSession, pingVoiceSession, startVoiceSession } from "@/lib/api";
 
 const PING_EVERY_MS = 15_000;
@@ -11,21 +12,11 @@ type Live = { endSession: () => Promise<void>; setMicMuted: (m: boolean) => void
 
 /**
  * Real-time voice conversation with the Hermes ElevenLabs agent.
- * Flow: mic permission -> POST /api/voice/session -> WebRTC (conversation token); if WebRTC fails to connect, the SAME server
+ * Flow: mic probe -> POST /api/voice/session -> WebRTC (conversation token); if WebRTC fails to connect, the SAME server
  * session falls back to WebSocket (signed URL), so a fallback costs no extra daily session. No keys in the browser.
- * The microphone is opened by the SDK only; a short permission probe runs only when permission was not granted yet.
+ * Before anything is reserved, the microphone is opened for real and closed again (probeMicrophone); the SDK then opens its own stream.
  * end() is idempotent and always releases the server slot; the call also ends by itself at maxSeconds.
  */
-/** Asks for the microphone only when permission is not granted yet (the SDK opens the real stream itself). */
-async function ensureMicPermission() {
-  let state: string | null = null;
-  try { state = (await navigator.permissions?.query({ name: "microphone" as PermissionName }))?.state ?? null; } catch { state = null; }
-  if (state === "granted") return;
-  if (state === "denied") throw new ApiError("אין הרשאת מיקרופון. אשר אותה בהגדרות הדפדפן ונסה שוב.");
-  try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach((t) => t.stop()); }
-  catch { throw new ApiError("אין הרשאת מיקרופון. אשר אותה בהגדרות הדפדפן ונסה שוב."); }
-}
-
 export function useHermesVoice() {
   const [status, setStatus] = useState<VoiceStatus>("idle");
   const [mode, setMode] = useState<VoiceMode>("listening");
@@ -39,6 +30,7 @@ export function useHermesVoice() {
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [transport, setTransport] = useState<VoiceTransport | null>(null);
+  const [remainingToday, setRemainingToday] = useState<number | null>(null); // sessions left today, as the server reported at the last start
   const live = useRef<Live | null>(null);
   const run = useRef(0);
   const timer = useRef<number | null>(null);
@@ -68,11 +60,11 @@ export function useHermesVoice() {
     setStatus("connecting"); setOff(false); setError(null); setSeconds(0); setMuted(false); setMode("listening");
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new ApiError("הדפדפן לא תומך במיקרופון.");
-      await ensureMicPermission();
+      await probeMicrophone(); // real stream opened and closed BEFORE anything is reserved or billed
       const s = await startVoiceSession();
       if (run.current !== my) { await endVoiceSession(); return; }
       reserved.current = true;
-      setMaxSeconds(s.maxSeconds); maxRef.current = s.maxSeconds; setWarnAfter(s.warnAfterSeconds ?? 1500); setCanExtend(s.canExtend === true);
+      setMaxSeconds(s.maxSeconds); maxRef.current = s.maxSeconds; setWarnAfter(s.warnAfterSeconds ?? 1500); setCanExtend(s.canExtend === true); setRemainingToday(typeof s.remainingToday === "number" ? s.remainingToday : null);
       const { Conversation } = await import("@elevenlabs/client");
       // Callbacks act only once a connection is established (live.current set); a failed attempt is reported by its rejected
       // promise instead, so a failed WebRTC attempt never ends the call before the WebSocket fallback runs.
@@ -141,5 +133,5 @@ export function useHermesVoice() {
   }, [end]);
 
   const warn = status === "connected" && maxSeconds > warnAfter && seconds >= warnAfter;
-  return { status, mode, seconds, maxSeconds, muted, error, start, end: () => end("idle"), toggleMute, warn, canExtend, extending, extend, off, transport };
+  return { status, mode, seconds, maxSeconds, muted, error, start, end: () => end("idle"), toggleMute, warn, canExtend, extending, extend, off, transport, remainingToday };
 }

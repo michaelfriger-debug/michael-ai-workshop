@@ -26,7 +26,7 @@ const base = () => ({
 });
 beforeEach(() => { vi.clearAllMocks(); api.getTelOverview.mockResolvedValue(base()); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
-const ready = async () => { render(<TelephonyPage />); await screen.findByText("השירות פעיל"); };
+const ready = async () => { render(<TelephonyPage />); await screen.findByText("שירות הטלפון (SIP) פעיל"); };
 
 describe("telephony admin screen", () => {
   it("shows the pending caller and sends the owner's decision bound to that decision id", async () => {
@@ -51,7 +51,7 @@ describe("telephony admin screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "כבה" })); await waitFor(() => expect(api.telSetSwitch).toHaveBeenCalledWith(false));
     api.getTelOverview.mockResolvedValue({ ...base(), enabled: false });
     api.telSetSwitch.mockRejectedValueOnce(new ApiError("יש להגדיר את המספר שלך ואת המספר של מאיה לפני ההפעלה.", 409));
-    cleanup(); render(<TelephonyPage />); await screen.findByText("השירות כבוי");
+    cleanup(); render(<TelephonyPage />); await screen.findByText("שירות הטלפון (SIP) כבוי");
     fireEvent.click(screen.getByRole("button", { name: "הפעל" }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("יש להגדיר את המספר שלך ואת המספר של מאיה לפני ההפעלה."));
   });
@@ -67,7 +67,7 @@ describe("telephony admin screen", () => {
   });
   it("dialing is not offered when the service is off", async () => {
     api.getTelOverview.mockResolvedValue({ ...base(), enabled: false });
-    render(<TelephonyPage />); await screen.findByText("השירות כבוי");
+    render(<TelephonyPage />); await screen.findByText("שירות הטלפון (SIP) כבוי");
     fireEvent.click(screen.getByRole("tab", { name: "חיוג" }));
     expect(screen.getByText("החיוג זמין רק כשהשירות פעיל.")).toBeInTheDocument(); expect(screen.queryByLabelText("מספר לחיוג")).toBeNull();
   });
@@ -89,7 +89,7 @@ describe("telephony admin screen", () => {
   });
   it("transfer unavailable (serverTransfer=false): the approve button is disabled and labelled, nothing is sent", async () => {
     api.getTelOverview.mockResolvedValue({ ...base(), capabilities: { serverTransfer: false, outbound: true } });
-    render(<TelephonyPage />); await screen.findByText("השירות פעיל");
+    render(<TelephonyPage />); await screen.findByText("שירות הטלפון (SIP) פעיל");
     expect(screen.queryByRole("button", { name: "העבר אליי" })).toBeNull();
     const b = screen.getByRole("button", { name: "העברה לא זמינה" }); expect(b).toBeDisabled();
     fireEvent.click(b); expect(api.telDecide).not.toHaveBeenCalled();
@@ -98,25 +98,25 @@ describe("telephony admin screen", () => {
   });
   it("cannot be turned on without a provider and both numbers (installed state: provider sip, no numbers)", async () => {
     api.getTelOverview.mockResolvedValue({ ...base(), enabled: false, provider: "sip", capabilities: { serverTransfer: false }, settings: { ownerNumber: "", mayaNumber: "", forwardingNumbers: [] }, calls: [] });
-    render(<TelephonyPage />); await screen.findByText("השירות כבוי");
+    render(<TelephonyPage />); await screen.findByText("שירות הטלפון (SIP) כבוי");
     const on = screen.getByRole("button", { name: "הפעל" }); expect(on).toBeDisabled();
     fireEvent.click(on); expect(api.telSetSwitch).not.toHaveBeenCalled();
     expect(screen.getByText(/חסר: מזהה סוכנת הטלפון, המספר של מאיה/)).toBeInTheDocument();
   });
   it("SIP (Telnyx -> ElevenLabs): can be turned on once the phone agent id and both numbers are set", async () => {
     api.getTelOverview.mockResolvedValue({ ...base(), enabled: false, provider: "sip", capabilities: { serverTransfer: false }, settings: { ...base().settings, phoneAgentId: "agent_phone12345", messageNotify: "urgent" }, calls: [] });
-    render(<TelephonyPage />); await screen.findByText("השירות כבוי");
+    render(<TelephonyPage />); await screen.findByText("שירות הטלפון (SIP) כבוי");
     expect(screen.getByRole("button", { name: "הפעל" })).not.toBeDisabled();
     expect(screen.queryByText(/חסר:/)).not.toBeInTheDocument();
   });
   it("SIP without a personal number can be turned on (Maya answers only her own number)", async () => {
     api.getTelOverview.mockResolvedValue({ ...base(), enabled: false, provider: "sip", capabilities: { serverTransfer: false }, settings: { ...base().settings, ownerNumber: "", phoneAgentId: "agent_phone12345", messageNotify: "urgent" }, calls: [] });
-    render(<TelephonyPage />); await screen.findByText("השירות כבוי");
+    render(<TelephonyPage />); await screen.findByText("שירות הטלפון (SIP) כבוי");
     expect(screen.getByRole("button", { name: "הפעל" })).not.toBeDisabled();
   });
   it("switching Maya's number is a settings change only: the new number is saved with the same agent id", async () => {
     api.getTelOverview.mockResolvedValue({ ...base(), enabled: false, provider: "sip", capabilities: { serverTransfer: false }, settings: { ...base().settings, phoneAgentId: "agent_phone12345", messageNotify: "urgent" }, calls: [] });
-    render(<TelephonyPage />); await screen.findByText("השירות כבוי");
+    render(<TelephonyPage />); await screen.findByText("שירות הטלפון (SIP) כבוי");
     const settingsTab = screen.queryByRole("button", { name: "הגדרות" }) ?? screen.queryByRole("tab", { name: "הגדרות" }); if (settingsTab) fireEvent.click(settingsTab);
     fireEvent.change(await screen.findByLabelText(/המספר של מאיה/), { target: { value: "+972531234567" } });
     fireEvent.click(screen.getByRole("button", { name: "שמור הגדרות" }));
@@ -127,18 +127,18 @@ describe("telephony admin screen", () => {
   it("health card: lists faults and missing server pieces by name, never values; hidden when off and nothing to show", async () => {
     const health = { readiness: { toolToken: false, webhookSecret: true, mayaNumber: true, phoneAgentId: true }, lastOk: {}, issues: [{ kind: "message_lost", count: 2, last: Date.now() }], alertsToday: 1 };
     api.getTelOverview.mockResolvedValue({ ...base(), health });
-    render(<TelephonyPage />); await screen.findByText("השירות פעיל");
+    render(<TelephonyPage />); await screen.findByText("שירות הטלפון (SIP) פעיל");
     expect(screen.getByText(/לא מוכן: טוקן כלים בשרת/)).toBeInTheDocument();
     expect(screen.getByText(/שיחה בלי הודעה · 2 פעמים/)).toBeInTheDocument();
     cleanup();
     api.getTelOverview.mockResolvedValue({ ...base(), enabled: false, health: { ...health, readiness: { toolToken: true, webhookSecret: true, mayaNumber: true, phoneAgentId: true }, issues: [] } });
-    render(<TelephonyPage />); await screen.findByText("השירות כבוי");
+    render(<TelephonyPage />); await screen.findByText("שירות הטלפון (SIP) כבוי");
     expect(screen.queryByLabelText("תקינות")).not.toBeInTheDocument();
   });
   it("recovered messages are labelled; an incomplete one says it needs review", async () => {
     const msg = (id: string, complete: boolean) => ({ id, callId: "c", at: Date.now(), from: "+972504444444", name: "דני", callback: "+972504444444", subject: complete ? "רכב" : "", urgency: "normal", text: "t", read: false, source: "post_call" as const, complete });
     api.getTelOverview.mockResolvedValue({ ...base(), messages: [msg("m1", true), msg("m2", false)] as never[] });
-    render(<TelephonyPage />); await screen.findByText("השירות פעיל");
+    render(<TelephonyPage />); await screen.findByText("שירות הטלפון (SIP) פעיל");
     const tab = screen.getAllByRole("tab").find((t) => /הודעות/.test(t.textContent || "")) ?? screen.getAllByRole("button").find((t) => /הודעות/.test(t.textContent || ""));
     fireEvent.click(tab!);
     expect(await screen.findByText("שוחזרה מסיכום השיחה")).toBeInTheDocument();
@@ -151,7 +151,7 @@ describe("telephony admin screen", () => {
   });
   it("an expired decision disables the buttons", async () => {
     api.getTelOverview.mockResolvedValue({ ...base(), calls: [{ ...base().calls[0]!, decision: { id: "DEC1", expiresAt: Date.now() - 1 } }] });
-    render(<TelephonyPage />); await screen.findByText("השירות פעיל");
+    render(<TelephonyPage />); await screen.findByText("שירות הטלפון (SIP) פעיל");
     expect(screen.getByRole("button", { name: "העבר אליי" })).toBeDisabled();
     await act(async () => {});
   });
