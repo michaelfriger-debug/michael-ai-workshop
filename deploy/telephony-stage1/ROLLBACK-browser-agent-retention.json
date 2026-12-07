@@ -1,0 +1,5 @@
+{
+  "note": "ElevenLabs browser agent agent_2501m8shh0jeetftx3jgemhscsbw, platform_settings.privacy BEFORE the change of 2026-12-07 (retention 30 days). To roll back: agents_update_operations privacy = this object (retention_days -1). Rolling back never needs apply_to_existing_conversations.",
+  "before": { "record_voice": true, "retention_days": -1, "delete_transcript_and_pii": false, "delete_audio": false, "apply_to_existing_conversations": false, "zero_retention_mode": false, "encrypt_conversations": false, "nested_history_redaction": false, "conversation_history_redaction": { "enabled": false, "entities": [], "excluded_data_collection_ids": [] }, "user_memory": { "enabled": false, "scale": "balanced" } },
+  "existing_conversations_checked": { "count": 22, "oldest_start_unix": 1796195149, "oldest_age_days_at_change": 5.2, "all_within_30_days": true }
+}
