@@ -1,0 +1,81 @@
+{
+  "_note": "DRAFT, NOT APPLIED (2026-12-08). Same triage fields for the BROWSER tool take_message_browser (itself still not created in ElevenLabs: it needs the v3.3 install, the Caddy path and tel-browser-on first). Browser agent only; the phone agent is not touched. Separate approval.",
+  "tool_config": {
+    "type": "webhook",
+    "name": "take_message_browser",
+    "description": "שמירת הודעה למיכאל מהשיחה הזו. לקרוא פעם אחת בלבד, בסוף השיחה, אחרי שהמתקשר אישר את הסיכום. אם הכלי נכשל, לומר בכנות שהשמירה נכשלה.",
+    "response_timeout_secs": 15,
+    "pre_tool_speech": "off",
+    "tool_error_handling_mode": "show",
+    "api_schema": {
+      "url": "https://michael1986.com/api/tel/tool/browser-message",
+      "method": "POST",
+      "content_type": "application/json",
+      "request_headers": {
+        "x-tel-tool-token": {
+          "secret_id": "SECRET_ID"
+        }
+      },
+      "request_body_schema": {
+        "type": "object",
+        "required": [
+          "name",
+          "subject",
+          "urgency"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "dynamic_variable": "system__conversation_id"
+          },
+          "name": {
+            "type": "string",
+            "description": "שם המתקשר כפי שנאמר"
+          },
+          "subject": {
+            "type": "string",
+            "description": "נושא קצר של הפנייה"
+          },
+          "callback": {
+            "type": "string",
+            "description": "מספר לחזרה אם נאמר; אחרת ריק"
+          },
+          "urgency": {
+            "type": "string",
+            "enum": [
+              "low",
+              "normal",
+              "high"
+            ],
+            "description": "low = אין שום לחץ. normal = ברירת מחדל. high = רק אם מהתוכן עולה שמשהו לא יכול לחכות (פציעה, חירום, תקלה קריטית, מועד קרוב מאוד), לא רק כי המתקשר אמר \"דחוף\". אם המתקשר אמר שזה לא דחוף, לא high."
+          },
+          "text": {
+            "type": "string",
+            "description": "פרטים נוספים בקצרה, בלי פרטי תשלום, סיסמאות או מספרי זהות"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "personal",
+              "work",
+              "support",
+              "message",
+              "spam"
+            ],
+            "description": "personal=אישי, work=עבודה/עסקים, support=תקלה או תמיכה טכנית, message=הודעה רגילה, spam=הצעת מכירה/סקר/שיחה אוטומטית. זה סוג הפנייה בלבד, לא דחיפות."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "callback",
+              "reply",
+              "review",
+              "info"
+            ],
+            "description": "callback=להתקשר חזרה, reply=מספיק להשיב בהודעה, review=לבדוק בעצמו (תקלה), info=לידיעה בלבד"
+          }
+        }
+      }
+    }
+  }
+}
