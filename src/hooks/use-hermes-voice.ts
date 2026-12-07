@@ -39,6 +39,7 @@ export function useHermesVoice() {
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [transport, setTransport] = useState<VoiceTransport | null>(null);
+  const [remainingToday, setRemainingToday] = useState<number | null>(null); // sessions left today, as the server reported at the last start
   const live = useRef<Live | null>(null);
   const run = useRef(0);
   const timer = useRef<number | null>(null);
@@ -72,7 +73,7 @@ export function useHermesVoice() {
       const s = await startVoiceSession();
       if (run.current !== my) { await endVoiceSession(); return; }
       reserved.current = true;
-      setMaxSeconds(s.maxSeconds); maxRef.current = s.maxSeconds; setWarnAfter(s.warnAfterSeconds ?? 1500); setCanExtend(s.canExtend === true);
+      setMaxSeconds(s.maxSeconds); maxRef.current = s.maxSeconds; setWarnAfter(s.warnAfterSeconds ?? 1500); setCanExtend(s.canExtend === true); setRemainingToday(typeof s.remainingToday === "number" ? s.remainingToday : null);
       const { Conversation } = await import("@elevenlabs/client");
       // Callbacks act only once a connection is established (live.current set); a failed attempt is reported by its rejected
       // promise instead, so a failed WebRTC attempt never ends the call before the WebSocket fallback runs.
@@ -141,5 +142,5 @@ export function useHermesVoice() {
   }, [end]);
 
   const warn = status === "connected" && maxSeconds > warnAfter && seconds >= warnAfter;
-  return { status, mode, seconds, maxSeconds, muted, error, start, end: () => end("idle"), toggleMute, warn, canExtend, extending, extend, off, transport };
+  return { status, mode, seconds, maxSeconds, muted, error, start, end: () => end("idle"), toggleMute, warn, canExtend, extending, extend, off, transport, remainingToday };
 }

@@ -1,7 +1,6 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { Bot, Feather, SquarePen } from "lucide-react";
 import { HermesDailyLife } from "@/components/app/HermesDailyLife";
-import { HermesVoiceTalk } from "@/components/app/HermesVoiceTalk";
 import { ChatView } from "@/components/app/ChatView";
 import { StatusDot, statusLabel } from "@/components/app/StatusDot";
 import { useEffect, useMemo, useState } from "react";
@@ -71,7 +70,7 @@ function AgentChat() {
         </button>
       ) : null}
       compactHeader
-      topSlot={agent.id === "hermes" && available ? <><HermesVoiceTalk /><HermesDailyLife /></> : undefined}
+      topSlot={agent.id === "hermes" && available ? <HermesDailyLife /> : undefined}
       greeting={available && agent.id === "hermes" ? greetingNow() : undefined}
       suggestions={available && agent.id === "hermes" ? hermesSuggestions : undefined}
       empty={available ? undefined : <p role="alert" className="py-20 text-center text-muted-foreground">{agent.name} אינו זמין כרגע</p>}

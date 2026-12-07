@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Phone, PhoneCall, PhoneOff, Star, Ban, Trash2, Plus, ShieldCheck, Power } from "lucide-react";
 import { PageHeader } from "@/components/app/PageHeader";
+import { HermesVoiceTalk } from "@/components/app/HermesVoiceTalk";
 import { Btn } from "@/components/app/ui";
 import { getTelOverview, telDecide, telDelete, telDialConfirm, telDialRequest, telSaveConfig, telSetSwitch, ApiError, isMockMode, type TelCall, type TelContact, type TelContactKind, type TelOverview, type TelHealth } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -58,13 +59,14 @@ export function TelephonyPage() {
       <PageHeader title="טלפוניה · מאיה" />
       <main className="mx-auto w-full max-w-3xl flex-1 space-y-4 overflow-y-auto p-3 md:p-5">
         {isMockMode() && <p className="rounded-lg bg-muted p-3 text-sm">מצב הדגמה: נתונים לדוגמה בלבד, בלי חיבור לשרת.</p>}
+        <HermesVoiceTalk variant="card" />
         {error && <p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{error}</p>}
         {data && (
           <>
             <section aria-label="מצב השירות" className="flex flex-wrap items-center gap-3 rounded-xl border border-border p-3">
               <Power className={cn("size-5", data.enabled ? "text-green-600" : "text-muted-foreground")} aria-hidden />
               <div className="min-w-0 flex-1">
-                <p className="font-medium">{data.enabled ? "השירות פעיל" : "השירות כבוי"}</p>
+                <p className="font-medium">{data.enabled ? "שירות הטלפון (SIP) פעיל" : "שירות הטלפון (SIP) כבוי"}</p>
                 <p className="text-xs text-muted-foreground">ספק: {data.provider} · העברת שיחה: {canTransfer ? "זמינה" : "לא זמינה עד בדיקה אמיתית (רק הודעות)"} · היום: {data.usage.callsToday}/{data.limits.callsPerDay} שיחות · החודש: ${data.usage.costMonthUsd.toFixed(2)} מתוך ${data.limits.monthlyBudgetUsd}</p>
               </div>
               <Btn variant={data.enabled ? "danger" : "primary"} disabled={busy || (!data.enabled && missing.length > 0)} onClick={() => void act(() => telSetSwitch(!data.enabled), data.enabled ? "השירות כובה" : "השירות הופעל")}>
