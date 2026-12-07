@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Lets ElevenLabs reach exactly ONE telephony tool path of michael1986.com (browser-message) WITHOUT the oauth2 login,
+# Needs the telephony v3.3 install first (the app must already have the route), otherwise the live check fails and it rolls back.
+# like the existing /api/facebook/posts exception. Everything else on the site stays behind the login.
+#   adds ONE block to the michael1986.com site (after the facebook exception):
+#     POST /api/tel/tool/browser-message -> app :3001   (the take_message tool of the BROWSER Maya agent; the 5 phone webhook paths are a separate script)
+#     with the gateway/identity headers STRIPPED (the app still demands its own tool token / HMAC signature -> 401 otherwise).
+#   no restart: "caddy reload" (graceful) in the supabase-caddy container. No port, no other site, no app change.
+# Order: read-only checks -> candidate file validated by the container's own caddy -> backup -> typed INSTALL
+#        -> swap + reload -> live checks -> automatic rollback (restore + reload) on any failure.
+# Usage: bash caddy_tel_hooks.txt --check   (validates the candidate, changes nothing)
+#        bash caddy_tel_hooks.txt           (install)
+set -euo pipefail
+MODE="${1:-install}"
+DIR="${CADDY_DIR:-/root/supabase/docker/volumes/proxy/caddy}"; F="$DIR/Caddyfile"
+CT="${CADDY_CONTAINER:-supabase-caddy}"; DOCKER="${DOCKER:-docker}"
+SITE="${SITE_URL:-https://michael1986.com}"
+BK_ROOT="${MAI_BACKUP_ROOT:-/root/agentcore-backups}"; TTY="${MAI_TTY:-/dev/tty}"
+MARK="# telephony browser-message hook v1 (no login; app checks tool token + verifies the conversation)"
+ANCHOR=$'    handle @facebook_status {\n        reverse_proxy 172.17.0.1:3001\n    }\n'
+BLOCK=$'\n    '"$MARK"$'\n    @tel_browser_hook {\n        method POST\n        path /api/tel/tool/browser-message\n    }\n    handle @tel_browser_hook {\n        reverse_proxy 172.17.0.1:3001 {\n            header_up -X-MCP-Token\n            header_up -X-Forwarded-Email\n            header_up -X-Forwarded-User\n            header_up -X-Forwarded-Preferred-Username\n            header_up -Authorization\n        }\n    }\n'
+say() { printf '%s\n' "$*"; }; ok() { say "OK      $*"; }
+die() { rm -f "$DIR/Caddyfile.tel-new"; say "STOP    $*"; say "RESULT: STOPPED. Nothing was changed."; exit 1; }
+sha() { sha256sum "$1" | cut -d' ' -f1; }
+code() { curl -s -m 10 -o "${3:-/dev/null}" -w '%{http_code}' -X "$1" ${4:+-H "$4"} -H 'Content-Type: application/json' --data '{}' "$SITE$2" || true; }
+validate() { "$DOCKER" exec "$CT" caddy validate --config "/etc/caddy/$1" --adapter caddyfile >/tmp/caddy-validate.log 2>&1; }
+
+[ "$MODE" = install ] || [ "$MODE" = --check ] || die "unknown option $MODE"
+[ "$(id -u)" = 0 ] || die "run as root"
+say "== 1. read-only checks"
+[ -f "$F" ] && [ ! -L "$F" ] || die "$F not found"
+[ "$("$DOCKER" inspect -f '{{.State.Running}}' "$CT" 2>/dev/null || true)" = true ] || die "container $CT is not running"
+if grep -qF "$MARK" "$F"; then say "ALREADY INSTALLED: the browser-message exception is in place. Nothing was changed."; exit 0; fi
+grep -q '@tel_browser_hook' "$F" && die "a @tel_browser_hook matcher already exists (different version); not touching it"
+N="$(python3 -c 'import sys;print(open(sys.argv[1]).read().count(sys.argv[2]))' "$F" "$ANCHOR")"
+[ "$N" = 1 ] || die "anchor (the facebook exception block) found $N times, expected 1"
+validate Caddyfile || { cat /tmp/caddy-validate.log | tail -5; die "the CURRENT Caddyfile does not validate; not touching it"; }
+B0="$(code POST /api/tel/tool/browser-message)"; [ "$B0" = 302 ] || die "before: browser-message path answered $B0 (expected 302 to login)"
+M0="$(code POST /api/tel/tool/message)"; H0="$(code GET /)"; ok "file found, anchor once, current config valid, webhook path now redirects to login (302), site / answers $H0"
+
+say "== 2. candidate (validated by the container's own caddy)"
+python3 - "$F" "$DIR/Caddyfile.tel-new" "$ANCHOR" "$BLOCK" <<'PY'
+import sys
+src=open(sys.argv[1]).read(); a=sys.argv[3]; b=sys.argv[4]
+out=src.replace(a, a+b, 1)
+assert out.replace(b,'',1)==src
+open(sys.argv[2],'w').write(out)
+PY
+cmp -s <(diff "$F" "$DIR/Caddyfile.tel-new" | grep '^<' || true) /dev/null || die "candidate removes or changes existing lines"
+validate Caddyfile.tel-new || { tail -5 /tmp/caddy-validate.log; die "candidate does not validate"; }
+ok "candidate = current + $(diff "$F" "$DIR/Caddyfile.tel-new" | grep -c '^>') added lines, validates in $CT"
+if [ "$MODE" = --check ]; then rm -f "$DIR/Caddyfile.tel-new"; say "RESULT: CHECK PASSED. Nothing was changed, Caddy was not reloaded."; exit 0; fi
+
+say "== 3. backup"
+BK="$BK_ROOT/caddy-tel-browser-hook-$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$BK_ROOT"; chmod 700 "$BK_ROOT"; mkdir "$BK"
+cp -p "$F" "$BK/Caddyfile"; [ "$(sha "$BK/Caddyfile")" = "$(sha "$F")" ] || die "backup verification failed"
+cat > "$BK/rollback.sh" <<RB
+#!/usr/bin/env bash
+# Restores the previous Caddyfile and reloads Caddy (graceful, no restart).
+set -euo pipefail
+cd "\$(dirname "\${BASH_SOURCE[0]}")"
+if [ "\${1:-}" != --yes ]; then read -r -p 'Type ROLLBACK to restore the Caddyfile and reload Caddy: ' A < $TTY; [ "\$A" = ROLLBACK ] || { echo "STOP not confirmed"; exit 1; }; fi
+cp -p Caddyfile "$F.rb" && mv -f "$F.rb" "$F"; rm -f "$DIR/Caddyfile.tel-new"
+if "$DOCKER" exec "$CT" caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile; then echo "ROLLED BACK: previous Caddyfile restored and reloaded."
+else echo "FILE RESTORED, but caddy reload failed. Caddy keeps serving its last loaded config. Retry: $DOCKER exec $CT caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile"; exit 1; fi
+RB
+chmod 700 "$BK/rollback.sh"; ok "backup in $BK"
+
+say "== 4. confirmation"
+say "   Adds the login exception for ONE POST path (/api/tel/tool/browser-message) and reloads Caddy (no restart, no downtime expected)."
+read -r -p "Type INSTALL to apply: " ANS < "$TTY" || ANS=""
+[ "$ANS" = INSTALL ] || { rm -rf "$BK"; die "not confirmed"; }
+FAIL=""; rollback() { trap - ERR INT TERM; set +e; say "!! $FAIL: rolling back"; bash "$BK/rollback.sh" --yes && say "RESULT: ROLLED BACK ($FAIL)." || say "RESULT: ROLLBACK DID NOT FINISH. Run: bash $BK/rollback.sh"; exit 1; }
+trap 'FAIL="step failed (line $LINENO)"; rollback' ERR; trap 'FAIL="interrupted"; rollback' INT TERM; trap '' HUP PIPE
+
+say "== 5. apply + reload"
+mv -f "$DIR/Caddyfile.tel-new" "$F"
+"$DOCKER" exec "$CT" caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/tmp/caddy-reload.log 2>&1 || { FAIL="caddy reload failed"; rollback; }
+sleep 2
+
+say "== 6. live checks"
+C1="$(code POST /api/tel/tool/browser-message /tmp/tel1.json)"
+[ "$C1" = 401 ] && grep -q '"auth"' /tmp/tel1.json || { FAIL="browser-message POST without token returned $C1 (expected 401 from the app; is telephony v3.3 installed?)"; rollback; }
+C2="$(code POST /api/tel/tool/browser-message /dev/null 'X-MCP-Token: forged-from-outside')"
+[ "$C2" = 401 ] || { FAIL="browser-message with a forged gateway header returned $C2 (expected 401)"; rollback; }
+C4="$(code GET /api/tel/tool/browser-message)"; [ "$C4" = 302 ] || { FAIL="GET on the path returned $C4 (expected 302: only POST is exempt)"; rollback; }
+C5="$(code GET /api/tel/overview)"; [ "$C5" = 302 ] || { FAIL="owner overview returned $C5 without login (expected 302)"; rollback; }
+C6="$(code POST /api/tel/switch)"; [ "$C6" = 302 ] || { FAIL="owner switch returned $C6 without login (expected 302)"; rollback; }
+C6B="$(code POST /api/tel/tool/message)"; [ "$C6B" = "$M0" ] || { FAIL="the phone tool path changed from $M0 to $C6B"; rollback; }
+C7="$(code POST /api/team)"; [ "$C7" = 302 ] || { FAIL="/api/team returned $C7 without login (expected 302)"; rollback; }
+H1="$(code GET /)"; [ "$H1" = "$H0" ] || { FAIL="site / changed from $H0 to $H1"; rollback; }
+trap - ERR INT TERM
+ok "the tool path reaches the app and is refused without the tool token (401); forged gateway header ignored; GET still needs login;"
+ok "owner routes, /api/team and the site still behind the login (302), / unchanged ($H1)"
+say "RESULT: INSTALLED. Only POST /api/tel/tool/browser-message skips the login (added to whatever was open before); the app protects it. Rollback: bash $BK/rollback.sh"

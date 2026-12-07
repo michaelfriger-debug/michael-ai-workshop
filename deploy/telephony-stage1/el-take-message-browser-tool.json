@@ -1,0 +1,60 @@
+{
+  "_note": "PREPARED 2026-12-07, NOT CREATED in ElevenLabs. Attach ONLY to the browser agent agent_2501m8shh0jeetftx3jgemhscsbw after Michael's separate approval and after the server install (install_telephony.txt v3.3), the Caddy path (caddy_tel_browser_hook.txt) and the switch data/tel-browser-on. Header secret: the existing workspace secret tel_tool_token (look up its secret_id with agents_list_secrets). The phone agent is not touched. tool_error_handling_mode=show so Maya says honestly when saving failed.",
+  "tool_config": {
+    "type": "webhook",
+    "name": "take_message_browser",
+    "description": "שמירת הודעה למיכאל מהשיחה הזו. לקרוא פעם אחת בלבד, בסוף השיחה, אחרי שהמתקשר אישר את הסיכום. אם הכלי נכשל, לומר בכנות שהשמירה נכשלה.",
+    "response_timeout_secs": 15,
+    "pre_tool_speech": "off",
+    "tool_error_handling_mode": "show",
+    "api_schema": {
+      "url": "https://michael1986.com/api/tel/tool/browser-message",
+      "method": "POST",
+      "content_type": "application/json",
+      "request_headers": {
+        "x-tel-tool-token": {
+          "secret_id": "SECRET_ID"
+        }
+      },
+      "request_body_schema": {
+        "type": "object",
+        "required": [
+          "name",
+          "subject",
+          "urgency"
+        ],
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "dynamic_variable": "system__conversation_id"
+          },
+          "name": {
+            "type": "string",
+            "description": "שם המתקשר כפי שנאמר"
+          },
+          "subject": {
+            "type": "string",
+            "description": "נושא קצר של הפנייה"
+          },
+          "callback": {
+            "type": "string",
+            "description": "מספר לחזרה אם נאמר; אחרת ריק"
+          },
+          "urgency": {
+            "type": "string",
+            "enum": [
+              "low",
+              "normal",
+              "high"
+            ],
+            "description": "high רק אם המתקשר אמר שזה דחוף"
+          },
+          "text": {
+            "type": "string",
+            "description": "פרטים נוספים בקצרה, בלי פרטי תשלום, סיסמאות או מספרי זהות"
+          }
+        }
+      }
+    }
+  }
+}

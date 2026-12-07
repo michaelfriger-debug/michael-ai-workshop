@@ -23,6 +23,9 @@ const LIMITS = Object.freeze({
   webhookSkewSec: 300,       // ElevenLabs signature timestamp tolerance
   retentionDays: 30,
   loopWindowMs: 120000,      // a forwarded call arriving this soon after a transfer to the same number is a loop
+  browserMsgsPerDay: 10,     // v3.3: messages stored from browser (non-phone) conversations per day
+  browserTriesPerDay: 40,    // v3.3: verification attempts per day (bounds ElevenLabs lookups even with a leaked tool token)
+  browserConvMaxAgeMs: 20 * 60000, // v3.3: a browser conversation older than this can no longer produce a message
 });
 
 // ---------- helpers ----------
@@ -130,7 +133,7 @@ function scrubState(s) {
   for (const a of Object.values(s.dials || {})) if (a.purpose) a.purpose = maskText(a.purpose);
 }
 
-function blank() { return { calls: {}, alias: {}, messages: [], contacts: [], settings: { ownerNumber: '', mayaNumber: '', forwardingNumbers: [], phoneAgentId: '', messageNotify: 'urgent' }, dials: {}, seen: {}, usage: { day: '', month: '', callsToday: 0, dialsToday: 0, costMonthUsd: 0 }, transfers: [], health: blankHealth() }; }
+function blank() { return { calls: {}, alias: {}, messages: [], contacts: [], settings: { ownerNumber: '', mayaNumber: '', forwardingNumbers: [], phoneAgentId: '', browserAgentId: '', messageNotify: 'urgent' }, dials: {}, seen: {}, usage: { day: '', month: '', callsToday: 0, dialsToday: 0, costMonthUsd: 0, browserMsgsToday: 0, browserTriesToday: 0 }, transfers: [], bconv: {}, health: blankHealth() }; }
 // A state file that exists but cannot be read must NEVER be treated as empty: the next save would erase every call and
 // message. The server's readState returns null only when the file does not exist and throws on any other error; the
 // error is passed on (the request fails, nothing is written) and the owner gets one alert per hour.
@@ -146,7 +149,7 @@ function load(d) {
   if (s !== null && (typeof s !== 'object' || Array.isArray(s))) { const e = new Error('state_not_object'); log(d, { ev: 'tel_state_unreadable', code: 'not_object' }); throw e; }
   const b = blank(); s = s && typeof s === 'object' ? { ...b, ...s, settings: { ...b.settings, ...(s.settings || {}) }, usage: { ...b.usage, ...(s.usage || {}) }, health: { ...blankHealth(), ...(s.health || {}) } } : b;
   const day = dayOf(d.now), month = day.slice(0, 7);
-  if (s.usage.day !== day) { s.usage.day = day; s.usage.callsToday = 0; s.usage.dialsToday = 0; }
+  if (s.usage.day !== day) { s.usage.day = day; s.usage.callsToday = 0; s.usage.dialsToday = 0; s.usage.browserMsgsToday = 0; s.usage.browserTriesToday = 0; }
   if (s.usage.month !== month) { s.usage.month = month; s.usage.costMonthUsd = 0; }
   purge(s, d.now);
   if (s.maskV !== MASK_V) { scrubState(s); s.maskV = MASK_V; }
@@ -166,6 +169,8 @@ function purge(s, now) {
   if (s.health && s.health.events) for (const [k, e] of Object.entries(s.health.events)) if ((e.last || 0) < cut) delete s.health.events[k];
   for (const [k, a] of Object.entries(s.dials)) if ((a.createdAt || 0) < now - 86400000) delete s.dials[k];
   s.transfers = s.transfers.filter((t) => t.at >= now - 86400000);
+  if (!s.bconv || typeof s.bconv !== 'object') s.bconv = {};
+  for (const [k, t] of Object.entries(s.bconv)) if (t < cut) delete s.bconv[k];
 }
 function isOff(d) { try { return !!d.killed(); } catch { return true; } }
 function contactOf(s, number) { const n = e164(number); return n ? s.contacts.find((c) => e164(c.number) === n) || null : null; }
@@ -200,6 +205,7 @@ const HEALTH = Object.freeze({ perKindMs: 6 * 3600000, criticalPerKindMs: 360000
 const ALERT_TEXT = {
   auth_failures: ['⚠️ טלפוניה: ניסיונות גישה שנדחו', 'בקשות לטלפוניה עם טוקן או חתימה שגויים. בדוק את הסודות ב-ElevenLabs.'],
   message_lost: ['⚠️ טלפוניה: שיחה בלי הודעה', 'מתקשר דיבר עם מאיה אבל ההודעה לא נשמרה ולא שוחזרה. בדוק את השיחה.'],
+  browser_verify_error: ['⚠️ טלפוניה: אימות שיחת דפדפן נכשל', 'לא ניתן היה לאמת מול ElevenLabs שיחת דפדפן שביקשה לשמור הודעה. ההודעה לא נשמרה.'],
   tool_unknown_call: ['⚠️ טלפוניה: הכלי לא מזהה את השיחה', 'take_message הגיע לשיחה לא מוכרת. ייתכן ש-webhook הפתיחה לא מוגדר.'],
   post_call_missing: ['⚠️ טלפוניה: לא התקבל דוח סיום', 'שיחה הסתיימה בלי דוח סיום מ-ElevenLabs. בדוק את webhook סיום השיחה.'],
   calls_while_off: ['⚠️ טלפוניה: שיחות כשהשירות כבוי', 'מתקשרים מגיעים למאיה בזמן שהשירות כבוי ושומעים סירוב.'],
@@ -372,6 +378,55 @@ function takeMessage(d, body) {
   return out(200, { ok: true });
 }
 
+// v3.3 - take_message for BROWSER conversations (Maya in the web page; no phone call, no SIP, no call record).
+// The shared tool token alone is NOT enough: the message must belong to a real, recent, non-phone conversation of the configured
+// browser agent, verified server-side with ElevenLabs (d.verifyConversation), stored once per conversation, and capped per day.
+const CONV_ID = /^conv_[A-Za-z0-9]{8,64}$/;
+// Reduces an ElevenLabs "get conversation" response to what the verification needs. Only the web SDK sources count as browser;
+// everything else (Twilio, SIP trunk, WhatsApp, unknown) is treated as "not a browser conversation" and refused here.
+const BROWSER_SOURCES = ['js_sdk', 'react_sdk', 'widget'];
+function parseConversation(j) {
+  if (!j || typeof j !== 'object') return null;
+  const md = j.metadata || {}, ci = (j.conversation_initiation_client_data || {}).source_info || {};
+  const src = String(md.conversation_initiation_source || ci.source || '');
+  return { agentId: String(j.agent_id || ''), startedAt: Number(md.start_time_unix_secs) * 1000, isPhone: !!md.phone_call || !BROWSER_SOURCES.includes(src),
+    userTurns: Array.isArray(j.transcript) ? j.transcript.filter((x) => x && x.role === 'user' && x.message).length : 0 };
+}
+// Its own switch (d.browserKilled, file data/tel-browser-on): the phone/SIP service switch is not involved, so browser messages can be on while phone calls are off.
+const browserOff = (d) => { try { return typeof d.browserKilled !== 'function' || !!d.browserKilled(); } catch { return true; } };
+async function takeBrowserMessage(d, body) {
+  const g = toolOk(d); if (g) return g;
+  if (browserOff(d)) return out(503, { error: 'disabled' });
+  const id = String((body && body.conversation_id) || '');
+  if (!CONV_ID.test(id)) return out(400, { error: 'conversation_id' });
+  let s = load(d);
+  const agent = String(s.settings.browserAgentId || '');
+  if (!agent || typeof d.verifyConversation !== 'function') return out(503, { error: 'not_configured' });
+  if (s.bconv[id]) return out(200, { ok: true, duplicate: true });
+  if ((s.usage.browserMsgsToday || 0) >= LIMITS.browserMsgsPerDay) return out(429, { error: 'daily_limit' });
+  if ((s.usage.browserTriesToday || 0) >= LIMITS.browserTriesPerDay) return out(429, { error: 'daily_limit' });
+  s.usage.browserTriesToday = (s.usage.browserTriesToday || 0) + 1; save(d, s);
+  let v = null, failed = false;
+  try { v = await d.verifyConversation(id); } catch { failed = true; }
+  s = load(d); // the verification awaited: re-read, so a concurrent request for the same conversation cannot store twice
+  if (failed) { healthEvent(d, s, 'browser_verify_error'); save(d, s); return out(502, { error: 'verify_unavailable' }); }
+  if (s.bconv[id]) return out(200, { ok: true, duplicate: true });
+  const startedAt = v && Number(v.startedAt);
+  const ok = v && v.agentId === agent && !v.isPhone && Number.isFinite(startedAt) && startedAt <= d.now + 60000 && d.now - startedAt <= LIMITS.browserConvMaxAgeMs && Number(v.userTurns) >= 1;
+  if (!ok) { log(d, { ev: 'tel_browser_msg_refused' }); return out(403, { error: 'not_verified' }); }
+  if ((s.usage.browserMsgsToday || 0) >= LIMITS.browserMsgsPerDay) return out(429, { error: 'daily_limit' });
+  const m = { id: crypto.randomUUID(), callId: '', convId: id, at: d.now, source: 'browser', complete: true, from: '',
+    name: maskText(String((body && body.name) || '').slice(0, 80)), callback: e164(body && body.callback) || '',
+    subject: maskText(String((body && body.subject) || '').slice(0, 300)), urgency: ['low', 'normal', 'high'].includes(body && body.urgency) ? body.urgency : 'normal',
+    text: maskText(String((body && body.text) || '').slice(0, 2000)), read: false };
+  if (!m.subject && !m.text) return out(400, { error: 'empty_message' });
+  s.messages.push(m); s.bconv[id] = d.now; s.usage.browserMsgsToday = (s.usage.browserMsgsToday || 0) + 1;
+  save(d, s); log(d, { ev: 'tel_message', src: 'browser' });
+  const notify = s.settings.messageNotify === 'all' || m.urgency === 'high';
+  if (notify) Promise.resolve().then(() => d.push({ title: '✉️ הודעה מ' + (m.name || 'מתקשר') + ' (דפדפן)', body: m.subject || 'הודעה חדשה', url: '/telephony?msg=' + m.id, tag: 'telmsg-' + m.id, source: 'telephony' })).catch(() => {});
+  return out(200, { ok: true });
+}
+
 // ---------- owner ----------
 function decide(d, body) {
   const g = ownerOk(d); if (g) return g;
@@ -534,7 +589,7 @@ function overview(d) {
   const g = ownerOk(d, true); if (g) return g;
   const s = load(d); save(d, s);
   const calls = Object.values(s.calls).sort((a, b) => b.startedAt - a.startedAt).map((c) => ({ id: c.id, from: c.from, to: c.to, kind: c.kind, name: c.callerName || c.contactName || '', reason: c.reason || '', state: c.state, startedAt: c.startedAt, durationSec: c.durationSec || 0, costUsd: c.costUsd || 0, summary: c.summary || '', decision: c.decision && c.decision.state === 'pending' && d.now <= c.decision.expiresAt ? { id: c.decision.id, expiresAt: c.decision.expiresAt } : null, transferBlocked: c.transferBlocked || '' }));
-  return out(200, { enabled: !isOff(d), provider: d.adapter && d.adapter.name ? d.adapter.name : 'none', capabilities: d.adapter && d.adapter.capabilities ? d.adapter.capabilities() : {}, limits: LIMITS, usage: s.usage, settings: s.settings, contacts: s.contacts, calls, messages: s.messages.slice().sort((a, b) => b.at - a.at), health: healthView(d, s) });
+  return out(200, { browserMessages: { enabled: !browserOff(d), agentConfigured: !!s.settings.browserAgentId }, enabled: !isOff(d), provider: d.adapter && d.adapter.name ? d.adapter.name : 'none', capabilities: d.adapter && d.adapter.capabilities ? d.adapter.capabilities() : {}, limits: LIMITS, usage: s.usage, settings: s.settings, contacts: s.contacts, calls, messages: s.messages.slice().sort((a, b) => b.at - a.at), health: healthView(d, s) });
 }
 function setConfig(d, body) {
   const g = ownerOk(d); if (g) return g;
@@ -542,6 +597,7 @@ function setConfig(d, body) {
   if (body && body.settings) {
     const st = body.settings;
     if ('messageNotify' in st) { if (!['urgent', 'all'].includes(st.messageNotify)) return out(400, { error: 'messageNotify' }); s.settings.messageNotify = st.messageNotify; }
+    if ('browserAgentId' in st) { const v = String(st.browserAgentId || ''); if (v && !/^agent_[A-Za-z0-9]{8,64}$/.test(v)) return out(400, { error: 'agent_id' }); s.settings.browserAgentId = v; }
     if ('phoneAgentId' in st) { const v = String(st.phoneAgentId || ''); if (v && !/^agent_[A-Za-z0-9]{8,64}$/.test(v)) return out(400, { error: 'agent_id' }); s.settings.phoneAgentId = v; }
     for (const k of ['ownerNumber', 'mayaNumber']) if (k in st) { const n = st[k] ? e164(st[k]) : ''; if (st[k] && !n) return out(400, { error: 'number', field: k }); s.settings[k] = n; }
     if (Array.isArray(st.forwardingNumbers)) { const ns = st.forwardingNumbers.map(e164); if (ns.some((n) => !n)) return out(400, { error: 'number', field: 'forwardingNumbers' }); s.settings.forwardingNumbers = ns.slice(0, 5); }
@@ -614,4 +670,4 @@ function sipAdapter({ placeOutbound } = {}) {
   return { name: 'sip', capabilities: () => ({ serverTransfer: false, serverHangup: false, outbound: typeof placeOutbound === 'function' }), transfer: async () => ({ ok: false }), dial: async ({ to }) => (placeOutbound ? placeOutbound(to) : { ok: false }), hangup: async () => ({ ok: false }) };
 }
 
-module.exports = { maskText, maskTurns, scrubState, HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };
+module.exports = { maskText, maskTurns, scrubState, HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, takeBrowserMessage, parseConversation, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };
