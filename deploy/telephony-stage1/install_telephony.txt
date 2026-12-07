@@ -72,9 +72,9 @@ TELPREV="4db119d2157a221b07e1bb39eefabca667c72f62f2719796ee849ec3f1d61127 95b8f3
 
 # staged files (sha256)
 declare -A WANT=(
-  [telephony.js]=c8967e3d25295de113f64227481b450926eaa397cdb08bff7f941ef23f952ba9
+  [telephony.js]=8140c6a01c75bac640bb32642c37edbdc122208275fadc5c685b18d655ef5849
   [patch_server_triage.js]=217cf1143e6c7a4c5d6a6f12a6fa3dfb3d693411d95d51e21acd934d7e110dc2
-  [telephonyTriage.test.js]=1bc5a338ed5e0a9542c5a1aebe3e9683a1df8c1408653d22d5aaf3cee390983d
+  [telephonyTriage.test.js]=0e2ad68b81edeb73fba00a79e7fa3015748b32470f73e51b4716a80558f1b9b4
   [telephonyTriageText.test.js]=fd6a91d0294ac45c07dbc97b12927ccbbf9d0fe7055df55f9c461c1767037b60
   [telephonyTriagePatch.test.js]=19e852ffda2439d792542226e86d0f49fd34eff4b7cfa10d5c5efcd23f6139f9
   [telephonyMask.test.js]=1a5f76da34be6c967076656ff0e0eb1903144869e97faab40d8a166925381889

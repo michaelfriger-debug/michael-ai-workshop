@@ -744,14 +744,21 @@ function applyTriage(m, input, src) {
 }
 // Push decision for a triaged message. Spam never notifies. Real content urgency always notifies (never silenced by the cap); every other push
 // (a claim, a VIP mark, the "all messages" setting) shares a cap of 5 an hour and 15 a day, so a stranger who types "urgent" in every call cannot flood the owner.
-let triagePushes = [], triageSuppressed = 0, triageDigestAt = 0;
-function _resetTriageMemory() { triagePushes = []; triageSuppressed = 0; triageDigestAt = 0; }
+// The counters live in the state file (s.triageMem), so a server restart does not reset them. Old versions keep the unknown key as it is.
+function _resetTriageMemory() {} // kept for the tests; nothing in memory any more
+function triageMem(s) {
+  const t = s.triageMem && typeof s.triageMem === 'object' ? s.triageMem : (s.triageMem = {});
+  if (!Array.isArray(t.pushes)) t.pushes = [];
+  t.pushes = t.pushes.filter((x) => Number.isFinite(x)).slice(-100);
+  t.held = Number.isFinite(t.held) && t.held > 0 ? Math.min(t.held, 100000) : 0; t.digestAt = Number.isFinite(t.digestAt) ? t.digestAt : 0;
+  return t;
+}
 // Held-back pushes lose nothing (messages are stored); ONE summary push, at most one an hour, says how many came without their own push.
-function triageDigest(d) {
-  if (!triageSuppressed) return;
-  if (!triageDigestAt) { triageDigestAt = d.now; return; } // the hour starts at the first held-back push
-  if (d.now - triageDigestAt < TRIAGE.digestEveryMs) return;
-  const n = triageSuppressed; triageSuppressed = 0; triageDigestAt = 0;
+function triageDigest(d, t) {
+  if (!t.held) return;
+  if (!t.digestAt) { t.digestAt = d.now; return; } // the hour starts at the first held-back push
+  if (d.now - t.digestAt < TRIAGE.digestEveryMs) return;
+  const n = t.held; t.held = 0; t.digestAt = 0;
   Promise.resolve().then(() => d.push({ title: '✉️ הודעות נוספות ממתינות', body: n + ' הודעות נוספות התקבלו בלי התראה נפרדת (הגבלה נגד הצפה). הן שמורות במסך ההודעות.', url: '/telephony', tag: 'telmsg-digest', source: 'telephony' })).catch(() => {});
 }
 function triageNotify(d, s, m, vip) {
@@ -760,9 +767,11 @@ function triageNotify(d, s, m, vip) {
   if (strong) return true;
   const want = s.settings.messageNotify === 'all' || m.urgency === 'high' || vip;
   if (!want) return false;
-  triagePushes = triagePushes.filter((t) => d.now - t < 86400000);
-  if (triagePushes.length >= TRIAGE.pushPerDay || triagePushes.filter((t) => d.now - t < 3600000).length >= TRIAGE.pushPerHour) { log(d, { ev: 'tel_triage_push_capped' }); triageSuppressed += 1; triageDigest(d); return false; }
-  triagePushes.push(d.now); return true;
+  const t = triageMem(s); t.pushes = t.pushes.filter((x) => d.now - x < 86400000);
+  let ok = true;
+  if (t.pushes.length >= TRIAGE.pushPerDay || t.pushes.filter((x) => d.now - x < 3600000).length >= TRIAGE.pushPerHour) { log(d, { ev: 'tel_triage_push_capped' }); t.held += 1; triageDigest(d, t); ok = false; } else t.pushes.push(d.now);
+  save(d, s); // persisted at once: a restart right after cannot hand out a fresh allowance
+  return ok;
 }
 const TRIAGE_RANK = { low: 0, normal: 1, high: 2 };
 const triageAiOff = (d) => { try { return triageOff(d) || typeof d.triageAi !== 'function' || typeof d.triageAiOn !== 'function' || !d.triageAiOn(); } catch { return true; } };

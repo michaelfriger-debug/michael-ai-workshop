@@ -230,3 +230,27 @@ test('masking still applies before triage: card / ID numbers never reach the sto
   const e = env(); phoneMsg(e, { subject: 'שאלה על תשלום', text: 'כרטיס האשראי שלי 4580 1234 5678 9010 ומספר זהות 123456789' });
   const m = e.st.v.messages[0]; assert.ok(!/4580|9010|123456789/.test(JSON.stringify(m)));
 });
+
+test('push caps survive a server restart (state file), and an old-state file without them works', async () => {
+  const e = env();
+  for (let i = 0; i < 5; i++) phoneMsg(e, { subject: 'שאלה ' + i, urgency: 'high' });
+  await flush(); assert.strictEqual(e.st.pushes.length, T.TRIAGE.pushPerHour);
+  assert.strictEqual(e.st.v.triageMem.pushes.length, 5, 'counters are in the stored state');
+  // "restart": a brand-new environment object over the same stored state (nothing kept in memory)
+  const e2 = env({ state: JSON.parse(JSON.stringify(e.st.v)) }); e2.d.now = T0 + 60000;
+  phoneMsg(e2, { subject: 'שאלה אחרי אתחול', urgency: 'high' }); await flush();
+  assert.strictEqual(e2.st.pushes.length, 0, 'the cap still holds after the restart');
+  assert.strictEqual(e2.st.v.triageMem.held, 1); assert.strictEqual(e2.st.v.messages.length, 6, 'the message is stored');
+  phoneMsg(e2, { subject: 'יש שריפה בבניין' }); await flush(); assert.strictEqual(e2.st.pushes.length, 1, 'real urgency is never capped');
+  delete e2.st.v.triageMem; phoneMsg(e2, { subject: 'עוד', urgency: 'high' }); // state from before this version: no counters, no crash
+  assert.ok(e2.st.v.triageMem);
+});
+
+test('overview counts a pending browser message by its state; a record without state is kept and listed, never lost', async () => {
+  const e = env(); await T.takeBrowserMessage(e.d, { conversation_id: 'conv_abcdefghijk1', subject: 'x', text: 'y' }); // creates state
+  const s0 = e.st.v; const legacy = { id: 'pL', at: T0, subject: 'ישן ללא state', text: 't', tries: 0 }; s0.pending = (s0.pending || []).concat([legacy]);
+  const o = T.overview(e.owner).body;
+  assert.strictEqual(o.pendingMessages.length, s0.pending.length, 'every stored pending item is listed');
+  assert.ok(o.pendingMessages.some((p) => p.id === 'pL'));
+  assert.strictEqual(o.browserMessages.pending, s0.pending.filter((p) => p.state === 'pending').length);
+});
