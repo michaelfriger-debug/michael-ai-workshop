@@ -785,7 +785,7 @@ async function toHebrew(d, texts) {
   const outp = Array.isArray(r) ? r : r && Array.isArray(r.texts) ? r.texts : null, cost = r && !Array.isArray(r) && Number.isFinite(r.costUsd) && r.costUsd >= 0 ? r.costUsd : null;
   s = load(d); // state may have changed during the await
   if (cost !== null) { s.usage.translateCostToday = Math.round(Math.max(0, (s.usage.translateCostToday || 0) - todo.length * HE.estPerItemUsd + cost) * 1e6) / 1e6; } // replace the estimate with the real cost
-  if (!outp || outp.length !== todo.length) { heCoolUntil = d.now + HE.coolOffMs; log(d, { ev: 'tel_translate_bad' }); save(d, s); return res; }
+  if (!outp || outp.length !== todo.length) { heCoolUntil = d.now + HE.coolOffMs; log(d, { ev: 'tel_translate_bad', why: /^(http_\d{3}|length|parse|empty|shape)$/.test(String(r && r.why)) ? r.why : outp ? 'count' : 'null', n: todo.length }); save(d, s); return res; } // reason code only: never any text
   todo.forEach((t, i) => {
     const o = outp[i]; if (typeof o !== 'string' || !o.trim() || o.length > HE.maxChars * 3 || hebRatio(o) < 0.5) return; // not Hebrew: do not show, do not cache
     const back = unshield(o.trim(), sh[i].map); if (back === null) return; // a placeholder was lost or invented

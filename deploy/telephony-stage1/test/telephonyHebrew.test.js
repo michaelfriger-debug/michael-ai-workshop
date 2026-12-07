@@ -112,3 +112,10 @@ test('translator failure never breaks list, detail, transcript or audio-gating f
   const g = await T.historyGet(e.d, { id: C1 }); assert.strictEqual(g.status, 200); assert.strictEqual(g.body.hasAudio, true); assert.strictEqual(g.body.transcript.length, 2); assert.strictEqual(g.body.summary, EN);
   assert.ok(!JSON.stringify(e.st.logs).includes('boom'), 'no error text in the log');
 });
+
+test('diagnostics: a bad answer logs a reason code and the batch size, never any text; a truncated answer still counts its real cost', async () => {
+  const e = env({ translate: async () => ({ texts: null, costUsd: 0.002, why: 'length' }) }); const r = await T.historyGet(e.d, { id: C1 });
+  assert.strictEqual(r.body.summary, EN); const ev = e.st.logs.find((x) => x.ev === 'tel_translate_bad'); assert.deepStrictEqual([ev.why, ev.n], ['length', 1]); assert.ok(!JSON.stringify(ev).includes('caller'));
+  assert.strictEqual(e.st.v.usage.translateCostToday, 0.002, 'real cost replaces the estimate even when the answer is unusable');
+  const e2 = env({ translate: async () => ({ texts: null, why: 'attacker text' }) }); await T.historyGet(e2.d, { id: C1 }); assert.strictEqual(e2.st.logs.find((x) => x.ev === 'tel_translate_bad').why, 'null', 'unknown reason codes are not logged verbatim');
+});

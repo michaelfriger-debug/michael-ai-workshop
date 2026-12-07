@@ -37,3 +37,7 @@ Real ElevenLabs responses for audio (content type, has_audio on SIP calls), mobi
 - Failure never breaks history: 12 s timeout, then a 5 minute cool-off; the English original is shown. Works only while `tel-history-on` exists.
 - Install: telephony.js + ONE inserted line in server.js (needs OPENROUTER_URL / OPENROUTER_API_KEY / UTILITY_MODEL constants, refuses otherwise). Rollback restores both. The installer keeps an existing `tel-history-on` as it is and never creates or removes a switch.
 - Not tested without a real call: the real OpenRouter response (field names, `usage.cost`, `data_collection`), key validity/credit, Hebrew quality of the real model.
+
+### v3.6.1 (fix after the first real test)
+- First real use: one long summary got `tel_translate_bad` (answer unusable, most likely cut by the output budget of ~450 tokens per item). Cost so far: 13 items, USD 0.0042.
+- Fix: output budget `1200 + 600 x items` (max 8000), `reasoning: low`, reason code (`length|parse|empty|shape|http_NNN|count|null`, never text) in the log, real cost counted even for unusable answers. The first v3.6 translate line in server.js is replaced in place (exactly one line, proven), nothing else changes.
