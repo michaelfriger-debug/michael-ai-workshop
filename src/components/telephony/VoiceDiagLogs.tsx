@@ -30,7 +30,7 @@ export function VoiceDiagLogs({ enabled, onChanged }: { enabled: boolean; onChan
       <div className="flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1">
           <p className="font-medium">אבחון שיחות דפדפן</p>
-          <p className="text-xs text-muted-foreground">מתי יש שיחה בלי קול. נשמרים רק קודים: בלי הקלטה, תמלול, טוקנים או פרטים אישיים. נשמר עד {list?.retentionDays ?? 3} ימים, עד {list?.maxSessions ?? 30} שיחות. כיבוי מוחק הכול.</p>
+          <p className="text-xs text-muted-foreground">מתי יש שיחה בלי קול. נשמרים רק קודים: בלי הקלטה, תמלול, טוקנים או פרטים אישיים. נשמר עד {list?.retentionDays ?? 3} ימים, עד {list?.maxSessions ?? 30} שיחות. כיבוי מוחק הכול. המדידה נעשית בדפדפן ולא ברמקול עצמו: זו אינדיקציה לחשד, לא הוכחה למה שנשמע.</p>
         </div>
         <Btn disabled={busy} variant={enabled ? "outline" : "primary"} onClick={() => { if (!enabled || window.confirm("לכבות את האבחון ולמחוק את מה שנשמר?")) void run(() => telVoiceDiagSwitch(!enabled), enabled ? "האבחון כובה והנתונים נמחקו" : "האבחון הופעל"); }} className="min-h-11">{enabled ? "כבה אבחון" : "הפעל אבחון"}</Btn>
       </div>

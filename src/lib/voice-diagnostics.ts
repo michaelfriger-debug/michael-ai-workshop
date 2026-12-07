@@ -93,8 +93,8 @@ export function createAudioWatch() {
 
 export type Verdict = "ok" | "browser_playback" | "agent_not_sending" | "no_reply" | "no_audio" | "unknown";
 export const VERDICT_LABEL: Record<Verdict, string> = {
-  ok: "תקין", browser_playback: "אודיו הגיע אבל לא נשמע (דפדפן/מכשיר)", agent_not_sending: "הסוכנת לא שלחה אודיו (שרת/חיבור)",
-  no_reply: "הסוכנת לא ענתה אחרי שדיברת", no_audio: "לא התקבל אודיו בכלל", unknown: "לא ידוע (אודיו לא נשמע, אי אפשר להבדיל)",
+  ok: "לא זוהתה תקלה", browser_playback: "חשד לתקלת השמעה בדפדפן/מכשיר (אודיו התקבל, לא זוהה עוצמה)", agent_not_sending: "חשד שהסוכנת לא שלחה אודיו (שרת/חיבור)",
+  no_reply: "חשד: הסוכנת לא ענתה אחרי שדיברת", no_audio: "חשד: לא התקבל אודיו בכלל", unknown: "לא ידוע (חשד לתקלה, אי אפשר להבדיל)",
 };
 /** One verdict per call, from the events alone. The most specific fault wins; no fault event = "ok". */
 export function verdictOf(events: DiagEvent[]): Verdict {
@@ -116,7 +116,7 @@ export function envOf(ua: string): Env {
 }
 export type VoiceReport = { callId: string; transport: "webrtc" | "websocket" | "none"; verdict: Verdict; audio: AudioState; mic: MicState; chunkMetric: ChunkMetric; outputs: number | null; visible: boolean; env: Env; seconds: number; events: DiagEvent[] };
 
-export const AUDIO_LABEL: Record<AudioState, string> = { off: "—", waiting: "ממתין לאודיו", received: "מתקבל אודיו ממאיה", silent: "לא מתקבל אודיו ממאיה" };
+export const AUDIO_LABEL: Record<AudioState, string> = { off: "—", waiting: "ממתין לאודיו", received: "אודיו התקבל בדפדפן (לא הוכחה שנשמע ברמקול)", silent: "לא זוהה אודיו נכנס" };
 export const MIC_LABEL: Record<MicState, string> = { off: "—", waiting: "ממתין", heard: "קולט קול", quiet: "לא נקלט קול" };
 
 /** Plain text for the "copy" button. Same safe fields as the screen. */

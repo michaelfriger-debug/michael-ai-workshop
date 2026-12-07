@@ -899,7 +899,7 @@ function overview(d) {
   const g = ownerOk(d, true); if (g) return g;
   const s = load(d); save(d, s);
   const calls = Object.values(s.calls).sort((a, b) => b.startedAt - a.startedAt).map((c) => ({ id: c.id, from: c.from, to: c.to, kind: c.kind, name: c.callerName || c.contactName || '', reason: c.reason || '', state: c.state, startedAt: c.startedAt, durationSec: c.durationSec || 0, costUsd: c.costUsd || 0, summary: c.summary || '', decision: c.decision && c.decision.state === 'pending' && d.now <= c.decision.expiresAt ? { id: c.decision.id, expiresAt: c.decision.expiresAt } : null, transferBlocked: c.transferBlocked || '' }));
-  return out(200, { triage: { enabled: !triageOff(d) }, history: { enabled: !histOff(d), deleteEnabled: (() => { try { return typeof d.historyDeleteOn === 'function' && !!d.historyDeleteOn(); } catch { return false; } })() }, browserMessages: { enabled: !browserOff(d), agentConfigured: !!s.settings.browserAgentId, pending: s.pending.filter((p) => p.state === 'pending').length, unverified: s.pending.filter((p) => p.state === 'unverified').length }, pendingMessages: s.pending.slice().sort((a, b) => b.at - a.at).map((p) => ({ id: p.id, at: p.at, name: p.name, callback: p.callback, subject: p.subject, urgency: p.urgency, text: p.text, state: p.state, tries: p.tries, nextAt: p.state === 'pending' ? p.nextAt : 0, deleteAt: p.at + LIMITS.retentionDays * 86400000, lastResult: p.lastResult || '' })), enabled: !isOff(d), provider: d.adapter && d.adapter.name ? d.adapter.name : 'none', capabilities: d.adapter && d.adapter.capabilities ? d.adapter.capabilities() : {}, limits: LIMITS, usage: s.usage, settings: s.settings, contacts: s.contacts, calls, messages: s.messages.slice().sort((a, b) => b.at - a.at).map((m) => (m.category ? m : { ...m, category: 'message', action: m.action || '' })), health: healthView(d, s) });
+  return out(200, { voiceDiag: { enabled: !vdiagOff(d), sessions: Array.isArray(s.vdiag) ? s.vdiag.length : 0 }, triage: { enabled: !triageOff(d) }, history: { enabled: !histOff(d), deleteEnabled: (() => { try { return typeof d.historyDeleteOn === 'function' && !!d.historyDeleteOn(); } catch { return false; } })() }, browserMessages: { enabled: !browserOff(d), agentConfigured: !!s.settings.browserAgentId, pending: s.pending.filter((p) => p.state === 'pending').length, unverified: s.pending.filter((p) => p.state === 'unverified').length }, pendingMessages: s.pending.slice().sort((a, b) => b.at - a.at).map((p) => ({ id: p.id, at: p.at, name: p.name, callback: p.callback, subject: p.subject, urgency: p.urgency, text: p.text, state: p.state, tries: p.tries, nextAt: p.state === 'pending' ? p.nextAt : 0, deleteAt: p.at + LIMITS.retentionDays * 86400000, lastResult: p.lastResult || '' })), enabled: !isOff(d), provider: d.adapter && d.adapter.name ? d.adapter.name : 'none', capabilities: d.adapter && d.adapter.capabilities ? d.adapter.capabilities() : {}, limits: LIMITS, usage: s.usage, settings: s.settings, contacts: s.contacts, calls, messages: s.messages.slice().sort((a, b) => b.at - a.at).map((m) => (m.category ? m : { ...m, category: 'message', action: m.action || '' })), health: healthView(d, s) });
 }
 function setConfig(d, body) {
   const g = ownerOk(d); if (g) return g;
@@ -945,6 +945,71 @@ function setSwitch(d, body) {
   }
   try { d.setSwitch(on); } catch { return out(500, { error: 'switch' }); }
   log(d, { ev: 'tel_switch', on }); return out(200, { ok: true, enabled: on });
+}
+
+// ---------- v3.8 voice diagnostics (browser call with Maya) ----------
+// Short diagnostic reports sent by the browser at the end of a call, for the admin screen. Own switch (file data/tel-voicediag-on,
+// absent = OFF). No audio, no transcript, no tokens, no user data: the server RE-VALIDATES everything against fixed lists
+// (the browser is not trusted). Limited by time (3 days), count (30 calls), size (8 KB a report, 60 KB in total).
+// Nothing here changes how a call works, calls no AI and costs nothing.
+const VDIAG = { maxSessions: 30, maxAgeMs: 3 * 86400000, maxEvents: 60, maxReportBytes: 8192, maxTotalBytes: 61440 };
+const VD_EV = new Set(['start', 'session_granted', 'webrtc_try', 'webrtc_failed', 'websocket_try', 'start_failed', 'connected', 'status', 'disconnect', 'sdk_error', 'audio_received', 'no_audio_while_speaking', 'no_audio_after_10s', 'mic_heard', 'mic_quiet_15s', 'autoplay_blocked', 'page_hidden', 'page_visible', 'outputs', 'end', 'conversation', 'perm', 'net', 'chunks_arriving', 'audio_data_no_sound', 'no_chunks_while_speaking', 'no_reply_8s', 'msg_user', 'msg_agent', 'mic_muted', 'mic_unmuted']);
+const VD_ENUM = {
+  transport: ['webrtc', 'websocket', 'none'], verdict: ['ok', 'browser_playback', 'agent_not_sending', 'no_reply', 'no_audio', 'unknown'],
+  audio: ['off', 'waiting', 'received', 'silent'], mic: ['off', 'waiting', 'heard', 'quiet'], chunkMetric: ['none', 'counted', 'unavailable'],
+  env: ['android-chrome', 'android-other', 'ios', 'desktop-chrome', 'desktop-other'],
+};
+const VD_DETAIL = /^[A-Za-z0-9_:.,= -]{1,40}$/;
+const vdiagOff = (d) => { try { return typeof d.voiceDiagOn !== 'function' || !d.voiceDiagOn(); } catch { return true; } };
+function vdClean(b, now) {
+  if (!b || typeof b !== 'object') return null;
+  const r = { at: now };
+  for (const k of Object.keys(VD_ENUM)) { if (!VD_ENUM[k].includes(b[k])) return null; r[k] = b[k]; }
+  r.callId = typeof b.callId === 'string' && /^conv_[A-Za-z0-9]{8,60}$/.test(b.callId) ? b.callId : '';
+  r.outputs = Number.isInteger(b.outputs) && b.outputs >= 0 && b.outputs <= 50 ? b.outputs : null;
+  r.visible = b.visible === true;
+  r.seconds = Number.isFinite(b.seconds) ? Math.max(0, Math.min(7200, Math.round(b.seconds))) : 0;
+  if (!Array.isArray(b.events)) return null;
+  r.events = [];
+  for (const e of b.events.slice(0, VDIAG.maxEvents)) {
+    if (!e || !VD_EV.has(e.ev) || !Number.isFinite(e.t)) continue;
+    const x = { t: Math.max(0, Math.min(7200, Math.round(e.t * 10) / 10)), ev: e.ev };
+    if (typeof e.d === 'string' && VD_DETAIL.test(e.d)) x.d = e.d;
+    r.events.push(x);
+  }
+  if (JSON.stringify(r).length > VDIAG.maxReportBytes) return null;
+  return r;
+}
+function vdTrim(list, now) {
+  let l = list.filter((x) => now - x.at < VDIAG.maxAgeMs).sort((a, b) => b.at - a.at).slice(0, VDIAG.maxSessions);
+  while (l.length > 1 && JSON.stringify(l).length > VDIAG.maxTotalBytes) l = l.slice(0, -1);
+  return l;
+}
+function voiceDiagPost(d, body) {
+  const g = ownerOk(d); if (g) return g;
+  if (vdiagOff(d)) return out(503, { error: 'voice_diag_off' });
+  const r = vdClean(body && body.report, d.now); if (!r) return out(400, { error: 'report' });
+  const s = load(d);
+  const list = (Array.isArray(s.vdiag) ? s.vdiag : []).filter((x) => !(r.callId && x.callId === r.callId));
+  list.push(r); s.vdiag = vdTrim(list, d.now); save(d, s);
+  return out(200, { ok: true, kept: s.vdiag.length });
+}
+function voiceDiagList(d) {
+  const g = ownerOk(d, true); if (g) return g;
+  const s = load(d), list = vdTrim(Array.isArray(s.vdiag) ? s.vdiag : [], d.now);
+  return out(200, { enabled: !vdiagOff(d), retentionDays: VDIAG.maxAgeMs / 86400000, maxSessions: VDIAG.maxSessions, sessions: list });
+}
+function voiceDiagClear(d) {
+  const g = ownerOk(d); if (g) return g;
+  const s = load(d); s.vdiag = []; save(d, s); return out(200, { ok: true });
+}
+// ON/OFF from the admin screen. OFF also wipes what was stored (nothing lingers once diagnostics are switched off).
+function voiceDiagSwitch(d, body) {
+  const g = ownerOk(d); if (g) return g;
+  const on = body && body.on === true;
+  try { d.setVoiceDiag(on); } catch { return out(500, { error: 'switch' }); }
+  if (!on) { const s = load(d); s.vdiag = []; save(d, s); }
+  log(d, { ev: 'tel_voicediag_switch', on }); return out(200, { ok: true, enabled: on });
 }
 
 // ---------- provider adapters ----------
@@ -1124,4 +1189,4 @@ function historyDelete(d, body) {
   })();
 }
 
-module.exports = { triageAiRefine, TRIAGE_AI, analyzeText, decideUrgency, applyTriage, messageEdit, triageNotify, TRIAGE, TRIAGE_CATS, TRIAGE_ACTIONS, _resetTriageMemory, HE, hebRatio, toHebrew, maskText, maskTurns, scrubState, HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, takeBrowserMessage, pendingAction, sweepPending, classifyConv, parseConversation, historyList, historyGet, historyAudio, historyDelete, HIST, _resetHistoryMemory, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };
+module.exports = { triageAiRefine, TRIAGE_AI, analyzeText, decideUrgency, applyTriage, messageEdit, triageNotify, TRIAGE, TRIAGE_CATS, TRIAGE_ACTIONS, _resetTriageMemory, HE, hebRatio, toHebrew, maskText, maskTurns, scrubState, HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, takeBrowserMessage, pendingAction, sweepPending, classifyConv, parseConversation, historyList, historyGet, historyAudio, historyDelete, HIST, _resetHistoryMemory, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, voiceDiagPost, voiceDiagList, voiceDiagClear, voiceDiagSwitch, VDIAG, mockAdapter, twilioAdapter, sipAdapter };

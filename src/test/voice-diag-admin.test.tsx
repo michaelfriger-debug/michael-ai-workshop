@@ -24,7 +24,7 @@ describe("admin view of voice diagnostics", () => {
   });
   it("ON: shows the verdict in words, the conversation id for ElevenLabs, device class and events", async () => {
     render(<VoiceDiagLogs enabled onChanged={() => {}} />);
-    expect(await screen.findByText(/אודיו הגיע אבל לא נשמע/)).toBeInTheDocument();
+    expect(await screen.findByText(/חשד לתקלת השמעה בדפדפן/)).toBeInTheDocument();
     expect(screen.getByText("conv_demo0000000000000001")).toBeInTheDocument(); expect(screen.getByText(/Chrome באנדרואיד/)).toBeInTheDocument();
   });
   it("switching OFF asks first (it wipes the stored reports); cancelling changes nothing", async () => {

@@ -46,6 +46,12 @@
 #   always wins), pure rules, NO AI call, no cost. New route POST /api/tel/message (owner edit) + one dependency line; own switch data/tel-triage-on
 #   (absent = OFF = messages behave exactly as in v3.6.1); this installer never creates it and refuses to run if it (or the AI-extension
 #   switch data/tel-triage-ai-on) already exists. server.js: +2 lines, proven to be input + exactly those lines. telephony.js is replaced.
+# v3.8: voice diagnostics for the browser call with Maya (admin screen: why a call is running with no sound). Passive: observes, never changes a
+#   call. No AI call, no cost, no recording, no transcript, no tokens. Reports (fixed list of events, device class, call id) are stored only while
+#   the switch data/tel-voicediag-on exists (absent = OFF = reports are refused with 503); limited to 3 days / 30 calls / 8 KB each; OFF wipes them.
+#   New owner-only routes /api/tel/voice-diag[/clear|/switch]. server.js: +6 lines (4 routes, 2 dependencies), proven to be input + exactly those
+#   lines. telephony.js is replaced. This installer never creates the switch and refuses to run if it already exists. Switches that are ALREADY ON
+#   for features installed earlier (history, browser messages, triage) are kept exactly as they are and re-checked in their ON state.
 # Usage: bash install_telephony.txt            (full install, asks to type INSTALL before changing anything)
 #        bash install_telephony.txt --check    (read-only checks and tests only; changes nothing, no restart)
 set -euo pipefail
@@ -68,11 +74,11 @@ TELSEC="${MAI_TEL_SECRETS_DIR:-$APP/telephony}"
 VOICE_OK="f3c741755ac7912d75c05cd9f235ad102f27d0df4514d4033fdc18a18828850b d1c1873cc65884a7df913d632e005531c9a19bffebcb2e617a4b730b5b4d5eec"   # voice-session.js: v3, v3.1 (daily limit)
 BROWSER_AGENT="${MAI_BROWSER_AGENT:-agent_2501m8shh0jeetftx3jgemhscsbw}"
 PHONE_AGENT="${MAI_PHONE_AGENT:-agent_8001m92cek3sea5shenwnwmmemcn}"
-TELPREV="4db119d2157a221b07e1bb39eefabca667c72f62f2719796ee849ec3f1d61127 95b8f3409b90b2f44800b4bfc12f6717c55485615c8bd15d867eedf59fec510f 40cc2190b52af7dbf9ef4b947c68e7bc080566722198648943bdf4a37e3c0413 9c6093b6e7b1a8c541c090661b984d43fa4e26639ed32bb89677ac8c510206e9 39bc5baa84827f3b2715421985d8dbc2b043eb114a32a93838f440502476d741 4522e79203328646669e1a9f045c9377ffe02ad68e012bd1cb0f590e1bebd426 adb92e6fa5efb640fac536cdf1df63ed1a1666a19500c6089aad3a11703508ea 0c21a700cb8ca136061b50626e5f61ab1352e8eaa64e86ff9ef7c940b7ccc2b6 dcab7e1674ca97bd2dea8372b3b4a4f7b9c2514e423cc483727e413ca39bc69a 3261139329e8dd12079771f41a46dcab4c64eeaeb547859c75eca02ef3b3d5c9"   # installed telephony.js versions that are upgraded in place
+TELPREV="4db119d2157a221b07e1bb39eefabca667c72f62f2719796ee849ec3f1d61127 95b8f3409b90b2f44800b4bfc12f6717c55485615c8bd15d867eedf59fec510f 40cc2190b52af7dbf9ef4b947c68e7bc080566722198648943bdf4a37e3c0413 9c6093b6e7b1a8c541c090661b984d43fa4e26639ed32bb89677ac8c510206e9 39bc5baa84827f3b2715421985d8dbc2b043eb114a32a93838f440502476d741 4522e79203328646669e1a9f045c9377ffe02ad68e012bd1cb0f590e1bebd426 adb92e6fa5efb640fac536cdf1df63ed1a1666a19500c6089aad3a11703508ea 0c21a700cb8ca136061b50626e5f61ab1352e8eaa64e86ff9ef7c940b7ccc2b6 dcab7e1674ca97bd2dea8372b3b4a4f7b9c2514e423cc483727e413ca39bc69a 3261139329e8dd12079771f41a46dcab4c64eeaeb547859c75eca02ef3b3d5c9 8140c6a01c75bac640bb32642c37edbdc122208275fadc5c685b18d655ef5849"   # installed telephony.js versions that are upgraded in place
 
 # staged files (sha256)
 declare -A WANT=(
-  [telephony.js]=8140c6a01c75bac640bb32642c37edbdc122208275fadc5c685b18d655ef5849
+  [telephony.js]=42c2b444728b144321ddf69186c7467464b24335dff2c43266006a06a8cef4aa
   [patch_server_triage.js]=217cf1143e6c7a4c5d6a6f12a6fa3dfb3d693411d95d51e21acd934d7e110dc2
   [telephonyTriage.test.js]=0e2ad68b81edeb73fba00a79e7fa3015748b32470f73e51b4716a80558f1b9b4
   [telephonyTriageText.test.js]=fd6a91d0294ac45c07dbc97b12927ccbbf9d0fe7055df55f9c461c1767037b60
@@ -99,6 +105,9 @@ declare -A WANT=(
   [patch_server_tel.js]=a042d16a9bb7438f8c420308cdc96a478a51d7e58459dc5fee778d7111810978
   [server-block-constants.js.txt]=6bdeaf1c1259785691c66b294b92fcd7cd31e885c08ec2135671551d1c81bc15
   [server-block-routes.js.txt]=70d4183c144f8ae0d1add9be731f45750533ac5900f0f0ba119a978a94f31334
+  [patch_server_voicediag.js]=21f666518163b2989d2c6c22af801effb195620d346930c8173e1945e75ff3e0
+  [telephonyVoiceDiag.test.js]=ab4dc8c0cf664eb1cf6e99269ee82cf1bc7516401a65d2d83a55b0b8ea707c0f
+  [telephonyVoiceDiagPatch.test.js]=410d14acd6dd954e4b75128f66a94d2031c478295a3c12e2ecdfc6497e0b3e8b
 )
 
 LOGF=""
@@ -138,7 +147,7 @@ say "== 2. current state (read-only)"
 for f in "$APP/server.js.tel-new" "$APP/telephony.js.tel-new"; do [ ! -e "$f" ] || die "leftover file $f from an earlier attempt; remove it or run the rollback of that attempt"; done
 HT=0; grep -q 'telephony v1' "$APP/server.js" && HT=1
 RS_MARK="telephony v1.1: unreadable state"
-if [ "$HT" = 1 ] && [ -f "$APP/telephony.js" ] && [ "$(sha "$APP/telephony.js")" = "${WANT[telephony.js]}" ] && grep -qF "$RS_MARK" "$APP/server.js" && grep -q "telephony v3.3 browser message" "$APP/server.js" && grep -q "telephony v3.4 history" "$APP/server.js" && grep -q "telephony v3.6 hebrew (v2)" "$APP/server.js" && grep -q "telephony v3.7 triage" "$APP/server.js"; then
+if [ "$HT" = 1 ] && [ -f "$APP/telephony.js" ] && [ "$(sha "$APP/telephony.js")" = "${WANT[telephony.js]}" ] && grep -qF "$RS_MARK" "$APP/server.js" && grep -q "telephony v3.3 browser message" "$APP/server.js" && grep -q "telephony v3.4 history" "$APP/server.js" && grep -q "telephony v3.6 hebrew (v2)" "$APP/server.js" && grep -q "telephony v3.7 triage" "$APP/server.js" && grep -q "telephony v3.8 voicediag" "$APP/server.js"; then
   say "ALREADY INSTALLED: telephony stage 1 is in place. Nothing was changed, no restart."
   exit 0
 fi
@@ -153,10 +162,11 @@ grep -qE '// voice v3$' "$APP/server.js" && [ -f "$APP/voice-session.js" ] && [[
 [ "$UPG" = 1 ] || ok "voice v3 found, no telephony code yet"
 [ "$UPG" = 0 ] || ok "voice v3 found"
 [[ "$BROWSER_AGENT" =~ ^agent_[A-Za-z0-9]{8,64}$ ]] || die "MAI_BROWSER_AGENT is not an agent id"
-[ ! -e "$DATA/tel-browser-on" ] || die "$DATA/tel-browser-on already exists: browser messages would be ON right after the restart. Remove it first (this installer keeps it OFF)"
+BRON=0; if [ -e "$DATA/tel-browser-on" ]; then { [ "$UPG" = 1 ] && grep -q "telephony v3.3 browser message" "$APP/server.js"; } || die "$DATA/tel-browser-on already exists but browser messages are not installed yet: they would be ON right after the restart. Remove it first (this installer keeps it OFF)"; BRON=1; ok "browser-message switch is ON (owner-approved); it is kept as it is, this installer does not create or remove it"; fi
 HISTON=0; if [ -e "$DATA/tel-history-on" ]; then { [ "$UPG" = 1 ] && grep -q "telephony v3.4 history" "$APP/server.js"; } || die "$DATA/tel-history-on already exists but call history is not installed yet: it would be ON right after the restart. Remove it first"; HISTON=1; ok "history switch is ON (owner-approved); it is kept as it is, this installer does not touch it"; fi
 [ ! -e "$DATA/tel-history-delete-on" ] || die "$DATA/tel-history-delete-on already exists: real deletion would be armed. Remove it first"
-[ ! -e "$DATA/tel-triage-on" ] || die "$DATA/tel-triage-on already exists: message triage would be ON right after the restart. Remove it first (this installer keeps it OFF)"
+TRON=0; if [ -e "$DATA/tel-triage-on" ]; then { [ "$UPG" = 1 ] && grep -q "telephony v3.7 triage" "$APP/server.js"; } || die "$DATA/tel-triage-on already exists but message triage is not installed yet: it would be ON right after the restart. Remove it first (this installer keeps it OFF)"; TRON=1; ok "triage switch is ON (owner-approved); it is kept as it is, this installer does not create or remove it"; fi
+[ ! -e "$DATA/tel-voicediag-on" ] || die "$DATA/tel-voicediag-on already exists: voice diagnostics would be ON right after the restart. Remove it first (this installer keeps it OFF)"
 [ ! -e "$DATA/tel-triage-ai-on" ] || die "$DATA/tel-triage-ai-on already exists: remove it first (the AI extension is not part of this install)"
 [[ "$PHONE_AGENT" =~ ^agent_[A-Za-z0-9]{8,64}$ ]] || die "MAI_PHONE_AGENT is not an agent id"
 [ ! -e "$DATA/tel-on" ] || die "$DATA/tel-on already exists: telephony would be ON right after the restart. Remove it first (this installer keeps it OFF)"
@@ -179,7 +189,7 @@ ok "$SVC active and healthy, no active team runs (before: /api/team=$OLD_TEAM /a
 say "== 3. patch a copy of server.js and test on this server (fake provider, no network, no call)"
 mkdir "$TMP/test"
 cp "${AT[patch_server_tel.js]}" "$TMP/patch_server_tel.js"   # run from the temp folder: a package.json with "type":"module" next to the staged files must not matter
-SVCHG=0; BRCHG=0; HRCHG=0; HBCHG=0; TRCHG=0
+SVCHG=0; BRCHG=0; HRCHG=0; HBCHG=0; TRCHG=0; VDCHG=0
 if [ "$UPG" = 1 ]; then cp "$APP/server.js" "$TMP/server.js"
   # exact one-line replacement (fails unless the old line occurs exactly once); already fixed = no server.js change
   if grep -qF "$RS_MARK" "$TMP/server.js"; then ok "server.js already has the readState fix"
@@ -205,16 +215,20 @@ else grep -qF "telephony v3.6 hebrew" "$TMP/server.js" && HBREPL=1   # the first
 cp "${AT[patch_server_triage.js]}" "$TMP/patch_server_triage.js"
 if grep -qF "telephony v3.7 triage" "$TMP/server.js"; then ok "server.js already has the triage route"
 else "$NODE" "$TMP/patch_server_triage.js" "$TMP/server.js" "$TMP/server.r.js" || die "server.js could not be patched for triage; nothing changed"; mv -f "$TMP/server.r.js" "$TMP/server.js"; TRCHG=1; fi
+# v3.8: voice-diagnostics routes + switch dependencies (6 inserted lines; refuses unless the anchors are found exactly once)
+cp "${AT[patch_server_voicediag.js]}" "$TMP/patch_server_voicediag.js"; VDCHG=0
+if grep -qF "telephony v3.8 voicediag" "$TMP/server.js"; then ok "server.js already has the voice-diagnostics routes"
+else "$NODE" "$TMP/patch_server_voicediag.js" "$TMP/server.js" "$TMP/server.v.js" || die "server.js could not be patched for voice diagnostics; nothing changed"; mv -f "$TMP/server.v.js" "$TMP/server.js"; VDCHG=1; fi
 "$NODE" --check "$TMP/server.js" || die "patched copy fails node --check"
-cp "${AT[telephony.js]}" "$TMP/telephony.js"; cp "${AT[telephonyBrowser.test.js]}" "${AT[telephonyBrowserHttp.test.js]}" "${AT[telephonyHistory.test.js]}" "${AT[telephonyHistoryHttp.test.js]}" "${AT[telephonyPending.test.js]}" "${AT[telephonyHebrew.test.js]}" "${AT[telephonyHebrewPatch.test.js]}" "${AT[telephonyTriage.test.js]}" "${AT[telephonyTriageText.test.js]}" "${AT[telephonyTriagePatch.test.js]}" "$TMP/test/"; cp "${AT[telephony.test.js]}" "${AT[telephonyHttp.test.js]}" "${AT[telephonySip.test.js]}" "${AT[telephonyB1.test.js]}" "${AT[telephonyHealth.test.js]}" "${AT[telephonyResilience.test.js]}" "${AT[telephonyState.test.js]}" "${AT[telephonyMask.test.js]}" "$TMP/test/"
+cp "${AT[telephony.js]}" "$TMP/telephony.js"; cp "${AT[telephonyBrowser.test.js]}" "${AT[telephonyBrowserHttp.test.js]}" "${AT[telephonyHistory.test.js]}" "${AT[telephonyHistoryHttp.test.js]}" "${AT[telephonyPending.test.js]}" "${AT[telephonyHebrew.test.js]}" "${AT[telephonyHebrewPatch.test.js]}" "${AT[telephonyTriage.test.js]}" "${AT[telephonyTriageText.test.js]}" "${AT[telephonyTriagePatch.test.js]}" "${AT[telephonyVoiceDiag.test.js]}" "${AT[telephonyVoiceDiagPatch.test.js]}" "$TMP/test/"; cp "${AT[telephony.test.js]}" "${AT[telephonyHttp.test.js]}" "${AT[telephonySip.test.js]}" "${AT[telephonyB1.test.js]}" "${AT[telephonyHealth.test.js]}" "${AT[telephonyResilience.test.js]}" "${AT[telephonyState.test.js]}" "${AT[telephonyMask.test.js]}" "$TMP/test/"
 "$NODE" --check "$TMP/telephony.js" || die "telephony.js fails node --check"
 DEL="$(diff "$APP/server.js" "$TMP/server.js" | grep -c '^<' || true)"; ADD="$(diff "$APP/server.js" "$TMP/server.js" | grep -c '^>' || true)"
-EXP=$(( $(wc -l < "${AT[server-block-constants.js.txt]}") + $(wc -l < "${AT[server-block-routes.js.txt]}") + 3 + 8 + 1 + 2 ))
-if [ "$UPG" = 1 ]; then EXP=$(( SVCHG + 3 * BRCHG + 8 * HRCHG + HBCHG + 2 * TRCHG )); EXPDEL=$(( SVCHG + HBREPL )); else EXPDEL=0; fi
-SRVCHG=0; { [ "$UPG" = 0 ] || [ "$SVCHG" = 1 ] || [ "$BRCHG" = 1 ] || [ "$HRCHG" = 1 ] || [ "$HBCHG" = 1 ] || [ "$TRCHG" = 1 ]; } && SRVCHG=1
+EXP=$(( $(wc -l < "${AT[server-block-constants.js.txt]}") + $(wc -l < "${AT[server-block-routes.js.txt]}") + 3 + 8 + 1 + 2 + 6 ))
+if [ "$UPG" = 1 ]; then EXP=$(( SVCHG + 3 * BRCHG + 8 * HRCHG + HBCHG + 2 * TRCHG + 6 * VDCHG )); EXPDEL=$(( SVCHG + HBREPL )); else EXPDEL=0; fi
+SRVCHG=0; { [ "$UPG" = 0 ] || [ "$SVCHG" = 1 ] || [ "$BRCHG" = 1 ] || [ "$HRCHG" = 1 ] || [ "$HBCHG" = 1 ] || [ "$TRCHG" = 1 ] || [ "$VDCHG" = 1 ]; } && SRVCHG=1
 [ "$DEL" = "$EXPDEL" ] && [ "$ADD" = "$EXP" ] || die "unexpected server.js change ($DEL lines removed/changed, $ADD added, expected $EXPDEL and $EXP)"
 if [ "$SVCHG" = 1 ]; then SVDIFF="$(diff "$APP/server.js" "$TMP/server.js" || true)"; grep '^>' <<< "$SVDIFF" | grep -F "$RS_MARK" > /dev/null || die "the changed server.js line is not the readState fix"; ok "server.js: exactly one line changes (readState fix)"; fi
-if ! (cd "$TMP" && TMPDIR="$TMP" "$NODE" --test --test-timeout=60000 test/telephony.test.js test/telephonyHttp.test.js test/telephonySip.test.js test/telephonyB1.test.js test/telephonyHealth.test.js test/telephonyResilience.test.js test/telephonyState.test.js test/telephonyMask.test.js test/telephonyBrowser.test.js test/telephonyBrowserHttp.test.js test/telephonyHistory.test.js test/telephonyHistoryHttp.test.js test/telephonyPending.test.js test/telephonyHebrew.test.js test/telephonyHebrewPatch.test.js test/telephonyTriage.test.js test/telephonyTriageText.test.js test/telephonyTriagePatch.test.js > "$TMP/unit.log" 2>&1); then { grep -E '^(not ok|✖)|error:|expected|actual' "$TMP/unit.log" | head -30; } || true; die "module tests failed on this server"; fi
+if ! (cd "$TMP" && TMPDIR="$TMP" "$NODE" --test --test-timeout=60000 test/telephony.test.js test/telephonyHttp.test.js test/telephonySip.test.js test/telephonyB1.test.js test/telephonyHealth.test.js test/telephonyResilience.test.js test/telephonyState.test.js test/telephonyMask.test.js test/telephonyBrowser.test.js test/telephonyBrowserHttp.test.js test/telephonyHistory.test.js test/telephonyHistoryHttp.test.js test/telephonyPending.test.js test/telephonyHebrew.test.js test/telephonyHebrewPatch.test.js test/telephonyTriage.test.js test/telephonyTriageText.test.js test/telephonyTriagePatch.test.js test/telephonyVoiceDiag.test.js test/telephonyVoiceDiagPatch.test.js > "$TMP/unit.log" 2>&1); then { grep -E '^(not ok|✖)|error:|expected|actual' "$TMP/unit.log" | head -30; } || true; die "module tests failed on this server"; fi
 PASS="$(sed -nE 's/^(# |ℹ )pass ([0-9]+).*/\2/p' "$TMP/unit.log" | tail -n 1)"; SKIP="$(sed -nE 's/^(# |ℹ )skipped ([0-9]+).*/\2/p' "$TMP/unit.log" | tail -n 1)"
 [ "${SKIP:-1}" = 0 ] || die "some tests were skipped ($SKIP): the wiring and HTTP tests must run on the real patched server.js here"
 ok "patched copy passes node --check, server.js lines added/changed: $ADD (removed/changed: $DEL); $PASS tests passed here, 0 skipped (wiring + HTTP tests ran on the real patched server.js)"
@@ -362,18 +376,32 @@ unset TOK
 [ ! -e "$DATA/tel-history-delete-on" ] || { FAILWHY="the history-delete switch file appeared during the install"; rollback; }
 if [ "$HISTON" = 0 ]; then [ ! -e "$DATA/tel-history-on" ] || { FAILWHY="the history switch file appeared during the install"; rollback; }; else [ -e "$DATA/tel-history-on" ] || { FAILWHY="the history switch file disappeared during the install"; rollback; }; fi
 grep -q "telephony v3.6 hebrew (v2)" "$APP/server.js" || { FAILWHY="the Hebrew translator line is not in the installed server.js"; rollback; }
-[ "$CB" = 200 ] && [ "$CB2" = 200 ] && grep -q '"browserMessages":{"enabled":false,"agentConfigured":true,"pending":[0-9]*,"unverified":[0-9]*}' "$TMP/ov2.json" || { FAILWHY="browser agent setting failed (config HTTP $CB, overview HTTP $CB2) or browser messages are not OFF"; rollback; }
+BREXP=false; [ "$BRON" = 1 ] && BREXP=true
+[ "$CB" = 200 ] && [ "$CB2" = 200 ] && grep -q '"browserMessages":{"enabled":'"$BREXP"',"agentConfigured":true,"pending":[0-9]*,"unverified":[0-9]*}' "$TMP/ov2.json" || { FAILWHY="browser agent setting failed (config HTTP $CB, overview HTTP $CB2) or browser messages are not in the expected state (enabled=$BREXP)"; rollback; }
 C7="$(code /api/tel/tool/browser-message /dev/null -X POST -H 'Content-Type: application/json' --data '{"conversation_id":"conv_installcheck000"}')"
 [ "$C7" = 401 ] || { FAILWHY="browser-message without the tool token returned HTTP $C7 (expected 401)"; rollback; }
-[ ! -e "$DATA/tel-browser-on" ] || { FAILWHY="the browser switch file appeared during the install"; rollback; }
+if [ "$BRON" = 0 ]; then [ ! -e "$DATA/tel-browser-on" ] || { FAILWHY="the browser switch file appeared during the install"; rollback; }; else [ -e "$DATA/tel-browser-on" ] || { FAILWHY="the browser switch file disappeared during the install"; rollback; }; fi
 # v3.7: triage is OFF: the edit route refuses (401 without the secret, 503 with it while the switch is absent), the overview says so, no switch file was created
 TOK="$(tr -d '[:space:]' < "$TOKF")"
 T1="$(code /api/tel/message /dev/null -X POST -H 'Content-Type: application/json' --data '{"id":"x","urgency":"low"}')"
 T2="$(code /api/tel/message /dev/null -X POST -H "X-MCP-Token: $TOK" -H "Origin: $URL" -H 'Content-Type: application/json' --data '{"id":"x","urgency":"low"}')"
 unset TOK
-[ "$T1" = 401 ] && [ "$T2" = 503 ] && grep -qF '"triage":{"enabled":false}' "$TMP/ov2.json" || { FAILWHY="triage is not in the expected OFF state (no secret $T1, with secret $T2)"; rollback; }
-[ ! -e "$DATA/tel-triage-on" ] && [ ! -e "$DATA/tel-triage-ai-on" ] || { FAILWHY="a triage switch file appeared during the install"; rollback; }
+TREXPC=503; TREXP=false; [ "$TRON" = 1 ] && { TREXPC=404; TREXP=true; }   # ON: the owner edit route answers 404 for the unknown test id
+[ "$T1" = 401 ] && [ "$T2" = "$TREXPC" ] && grep -qF '"triage":{"enabled":'"$TREXP"'}' "$TMP/ov2.json" || { FAILWHY="triage is not in the expected state (enabled=$TREXP; no secret $T1, with secret $T2)"; rollback; }
+[ ! -e "$DATA/tel-triage-ai-on" ] || { FAILWHY="the triage AI-extension switch file appeared during the install"; rollback; }
+if [ "$TRON" = 0 ]; then [ ! -e "$DATA/tel-triage-on" ] || { FAILWHY="the triage switch file appeared during the install"; rollback; }; else [ -e "$DATA/tel-triage-on" ] || { FAILWHY="the triage switch file disappeared during the install"; rollback; }; fi
 grep -q "telephony v3.7 triage" "$APP/server.js" || { FAILWHY="the triage route line is not in the installed server.js"; rollback; }
+# v3.8: voice diagnostics are OFF: every route is owner-only (401 without the secret), a report is refused (503) while the switch is absent, the overview says so
+TOK="$(tr -d '[:space:]' < "$TOKF")"
+V1="$(code /api/tel/voice-diag /dev/null)"; V1P="$(code /api/tel/voice-diag /dev/null -X POST -H 'Content-Type: application/json' --data '{}')"
+V2="$(code /api/tel/voice-diag "$TMP/vd.json" -H "X-MCP-Token: $TOK" -H 'Sec-Fetch-Site: same-origin')"
+V3="$(code /api/tel/voice-diag /dev/null -X POST -H "X-MCP-Token: $TOK" -H "Origin: $URL" -H 'Content-Type: application/json' --data '{"report":{}}')"
+V4="$(code /api/tel/voice-diag/switch /dev/null -X POST -H "X-MCP-Token: $TOK" -H 'Content-Type: application/json' --data '{"on":true}')"
+V5="$(code /api/tel/voice-diag/clear /dev/null -X POST -H 'Content-Type: application/json' --data '{}')"
+unset TOK
+[ "$V1" = 401 ] && [ "$V1P" = 401 ] && [ "$V5" = 401 ] && [ "$V2" = 200 ] && [ "$V3" = 503 ] && [ "$V4" = 403 ] && grep -qF '"enabled":false' "$TMP/vd.json" && grep -qF '"voiceDiag":{"enabled":false,' "$TMP/ov2.json" || { FAILWHY="voice diagnostics are not in the expected OFF state (list: no secret $V1, with secret $V2; report no secret $V1P, with secret $V3; switch without Origin $V4; clear no secret $V5)"; rollback; }
+[ ! -e "$DATA/tel-voicediag-on" ] || { FAILWHY="the voice-diagnostics switch file appeared during the install"; rollback; }
+grep -q "telephony v3.8 voicediag" "$APP/server.js" || { FAILWHY="the voice-diagnostics route lines are not in the installed server.js"; rollback; }
 [ "$C3" = 200 ] && grep -q '"enabled":false' "$TMP/ov.json" && grep -q '"serverTransfer":false' "$TMP/ov.json" || { FAILWHY="overview returned HTTP $C3, or telephony is not OFF, or transfer is not marked unavailable"; rollback; }
 grep -q '"health":{"readiness":{' "$TMP/ov.json" || { FAILWHY="overview has no health block (new version not active?)"; rollback; }
 CNT1="$(tcount)"; [ "$CNT0" = "$CNT1" ] || [ "$CNT0" = none ] || { FAILWHY="calls/messages changed during the upgrade ($CNT0 -> $CNT1)"; rollback; }
@@ -393,8 +421,9 @@ trap - ERR INT TERM
 say "        state kept: calls/messages $CNT0 -> $CNT1; health monitoring active (alerts only while telephony is ON or a webhook is hit)"
 if [ -e "$TELSEC" ]; then SECNOTE="secrets folder present, not read or changed"; else SECNOTE="no secrets folder"; fi
 say "RESULT: INSTALLED. The telephony routes are live but telephony is OFF (no data/tel-on, $SECNOTE). No number, no call, no transfer."
-say "        Browser messages: route live, switch data/tel-browser-on absent = OFF, agent id stored. Turning them on is a separate approval."
+say "        Browser messages: route live, agent id stored; switch data/tel-browser-on $([ "$BRON" = 1 ] && echo "was ON and is kept ON" || echo "absent = OFF (turning it on is a separate approval)")."
 say "        Call history: routes live, switches data/tel-history-on and data/tel-history-delete-on absent = OFF, deletion is dry-run only. Turning it on is a separate approval."
 say "        Hebrew summaries: translator line live; works only while call history is ON; capped at 80 items and USD 0.10 per day; failure shows the original."
-say "        Message triage: route live, switch data/tel-triage-on absent = OFF (messages behave as before); rules only, no AI call, no cost. Turning it on is a separate approval."
-say "        Turning anything on later is a separate approval. Rollback if ever needed: bash $BK/rollback.sh"
+say "        Message triage: route live; switch data/tel-triage-on $([ "$TRON" = 1 ] && echo "was ON and is kept ON" || echo "absent = OFF (turning it on is a separate approval)"); rules only, no AI call, no cost."
+say "        Voice diagnostics: routes live, switch data/tel-voicediag-on absent = OFF (reports refused, nothing stored); no AI call, no cost, no recording. Turning it on is a separate approval."
+say "        Switches that were ON before (history, browser messages, triage) were kept as they are. Turning anything else on later is a separate approval. Rollback if ever needed: bash $BK/rollback.sh"

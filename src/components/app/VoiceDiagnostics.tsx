@@ -29,6 +29,7 @@ export function VoiceDiagnostics({ diag, transport }: { diag: VoiceDiag; transpo
         <dt className="text-muted-foreground">התקני פלט</dt><dd>{diag.outputs === null ? "—" : diag.outputs}</dd>
         <dt className="text-muted-foreground">העמוד</dt><dd className={tone(!diag.visible, false)}>{diag.visible ? "גלוי" : "ברקע (האודיו עלול להיעצר)"}</dd>
       </dl>
+      <p className="mt-2 text-xs text-muted-foreground">המדידה בדפדפן בלבד, לא ברמקול. זו אינדיקציה לחשד, לא הוכחה שנשמע או לא נשמע.</p>
       {diag.autoplayBlocked && <p role="alert" className="mt-2 text-destructive">הדפדפן חסם השמעה. גע במסך ונסה שוב.</p>}
       {diag.audio === "silent" && <p role="alert" className="mt-2 text-destructive">לא מגיע אודיו ממאיה. בדוק עוצמת שיחה (לא מדיה), התקן פלט ואוזניות.</p>}
       <ol className="mt-2 max-h-40 space-y-0.5 overflow-auto rounded bg-muted p-2 text-xs" dir="ltr" aria-label="אירועי שיחה">
