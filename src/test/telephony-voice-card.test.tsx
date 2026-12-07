@@ -47,7 +47,7 @@ describe("browser voice card on the telephony page", () => {
     expect(sdk.startSession).toHaveBeenCalledTimes(1);
     expect(sdk.startSession.mock.calls[0]![0].connectionType).toBe("webrtc");
     expect(screen.getByText(/אפשר לקטוע את מאיה בכל רגע/)).toBeTruthy();
-    expect(screen.getByText("שיחות שנותרו היום: 7")).toBeTruthy();
+    expect(screen.queryByText(/שיחות שנותרו היום/)).toBeNull();
     for (const f of [api.telSetSwitch, api.telDecide, api.telSaveConfig, api.telDialRequest, api.telDialConfirm, api.telDelete]) expect(f).not.toHaveBeenCalled();
   });
 

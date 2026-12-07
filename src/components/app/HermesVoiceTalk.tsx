@@ -61,7 +61,6 @@ export function HermesVoiceTalk({ variant = "pill" }: { variant?: "pill" | "card
                 {" "}אפשר לקטוע את מאיה בכל רגע: פשוט מדבר.
               </p>
             )}
-            {v.remainingToday !== null && v.status !== "idle" && <p className="text-xs text-muted-foreground">שיחות שנותרו היום: {v.remainingToday}</p>}
           </div>
           <div className="mt-5 flex gap-3">
             {v.status === "connected" && (
