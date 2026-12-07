@@ -5,11 +5,12 @@ import { Phone, PhoneCall, PhoneOff, Star, Ban, Trash2, Plus, ShieldCheck, Power
 import { PageHeader } from "@/components/app/PageHeader";
 import { HermesVoiceTalk } from "@/components/app/HermesVoiceTalk";
 import { Btn } from "@/components/app/ui";
-import { getTelOverview, telDecide, telDelete, telPendingAction, telDialConfirm, telDialRequest, telSaveConfig, telSetSwitch, ApiError, isMockMode, type TelCall, type TelContact, type TelContactKind, type TelOverview, type TelHealth } from "@/lib/api";
+import { getTelOverview, telDecide, telDelete, telMessageEdit, telPendingAction, telDialConfirm, telDialRequest, telSaveConfig, telSetSwitch, ApiError, isMockMode, type TelCall, type TelContact, type TelContactKind, type TelOverview, type TelHealth } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { CallHistory } from "@/components/telephony/CallHistory";
 import { QuickWhispers } from "@/components/telephony/QuickWhispers";
 import { DEFAULT_QUICK_WHISPERS } from "@/lib/telephonyWhispers";
+import { MessageList } from "@/components/telephony/MessageList";
 
 export const Route = createFileRoute("/telephony")({
   head: () => ({ meta: [{ title: "טלפוניה · Michael AI" }, { name: "description", content: "מאיה עונה לטלפון: שיחות, הודעות ואנשי קשר" }, { property: "og:title", content: "טלפוניה · Michael AI" }, { property: "og:description", content: "ניהול שיחות מאיה והכנת הנחיות מותאמות אישית" }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" }] }),
@@ -112,22 +113,13 @@ export function TelephonyPage() {
               </section>
             )}
             {tab === "messages" && (
-              <ul className="space-y-2">
-                {data.messages.length === 0 && <li className="text-sm text-muted-foreground">אין הודעות.</li>}
-                {data.messages.map((m) => (
-                  <li key={m.id} className="rounded-xl border border-border p-3">
-                    <div className="flex items-start gap-2">
-                      <div className="min-w-0 flex-1">
-                        <p className="font-medium">{m.name || "מתקשר"} <span className="text-xs text-muted-foreground" dir="ltr">{m.callback}</span>{m.urgency === "high" && <span className="ms-2 text-xs text-destructive">דחוף</span>}{m.source === "post_call" && <span className="ms-2 text-xs text-muted-foreground">{m.complete ? "שוחזרה מסיכום השיחה" : "לבדיקה: חסרים פרטים"}</span>}</p>
-                        <p className="text-sm">{m.subject}</p>
-                        {m.text && <p className="text-sm text-muted-foreground">{m.text}</p>}
-                        <p className="text-xs text-muted-foreground">{fmtTime(m.at)}</p>
-                      </div>
-                      <Btn variant="ghost" aria-label="מחק הודעה" disabled={busy} onClick={() => { if (window.confirm("למחוק את ההודעה? לא ניתן לשחזר.")) void act(() => telDelete("message", m.id), "ההודעה נמחקה"); }}><Trash2 className="size-4" /></Btn>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              <MessageList
+                messages={data.messages}
+                triage={!!data.triage?.enabled}
+                busy={busy}
+                onEdit={(id, change) => void act(() => telMessageEdit(id, change), "ההודעה עודכנה")}
+                onDelete={(id) => { if (window.confirm("למחוק את ההודעה? לא ניתן לשחזר.")) void act(() => telDelete("message", id), "ההודעה נמחקה"); }}
+              />
             )}
             {tab === "history" && <CallHistory enabled={!!data.history?.enabled} deleteEnabled={!!data.history?.deleteEnabled} />}
             {tab === "contacts" && <Contacts initial={data.contacts} busy={busy} onSave={(list) => void act(() => telSaveConfig({ contacts: list }), "אנשי הקשר נשמרו")} />}
