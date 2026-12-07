@@ -381,10 +381,11 @@ function takeMessage(d, body) {
   if (c.messageId) return out(200, { ok: true, duplicate: true });
   markOk(d, s, 'tool');
   const m = { id: crypto.randomUUID(), callId: c.id, at: d.now, source: 'tool', complete: true, from: c.from, name: maskText(String((body && body.name) || c.callerName || '').slice(0, 80)), callback: e164(body && body.callback) || c.from || '', subject: maskText(String((body && body.subject) || c.reason || '').slice(0, 300)), urgency: ['low', 'normal', 'high'].includes(body && body.urgency) ? body.urgency : 'normal', text: maskText(String((body && body.text) || '').slice(0, 2000)), read: false };
+  const tri = triageOff(d) ? null : applyTriage(m, body, 'phone'); // v3.7: switch OFF = stored exactly as before
   s.messages.push(m); c.messageId = m.id; c.state = 'message_taken';
-  save(d, s); log(d, { ev: 'tel_message' });
+  save(d, s); log(d, tri ? { ev: 'tel_message', cat: m.category, urg: m.urgency } : { ev: 'tel_message' });
   // Spec: no routine notification per call. Push only urgent messages (or VIP callers) unless the owner chose "all".
-  const notify = s.settings.messageNotify === 'all' || m.urgency === 'high' || c.kind === 'vip';
+  const notify = tri ? triageNotify(d, s, m, c.kind === 'vip') : s.settings.messageNotify === 'all' || m.urgency === 'high' || c.kind === 'vip';
   if (notify) Promise.resolve().then(() => d.push({ title: '✉️ הודעה מ' + (m.name || 'מתקשר'), body: m.subject || 'הודעה חדשה', url: '/telephony?msg=' + m.id, tag: 'telmsg-' + m.id, source: 'telephony' })).catch(() => {});
   return out(200, { ok: true });
 }
@@ -431,6 +432,7 @@ async function takeBrowserMessage(d, body) {
     subject: maskText(String((body && body.subject) || '').slice(0, 300)), urgency: ['low', 'normal', 'high'].includes(body && body.urgency) ? body.urgency : 'normal',
     text: maskText(String((body && body.text) || '').slice(0, 2000)), read: false };
   if (!m.subject && !m.text) { save(d, s); return out(400, { error: 'empty_message' }); }
+  if (!triageOff(d)) applyTriage(m, body, 'browser'); // v3.7: the browser path never sees phone numbers or contacts; pending copies keep these fields
   if (verdict === 'ok') {
     if ((s.usage.browserMsgsToday || 0) >= LIMITS.browserMsgsPerDay) { save(d, s); return out(429, { error: 'daily_limit' }); }
     s.messages.push(m); s.bconv[id] = d.now; s.usage.browserMsgsToday = (s.usage.browserMsgsToday || 0) + 1;
@@ -455,7 +457,7 @@ function classifyConv(v, agent, refNow) {
   return Number(v.userTurns) >= 1 ? 'ok' : 'temp';
 }
 function notifyMessage(d, s, m) {
-  const notify = s.settings.messageNotify === 'all' || m.urgency === 'high';
+  const notify = m.triage && !triageOff(d) ? triageNotify(d, s, m, false) : s.settings.messageNotify === 'all' || m.urgency === 'high';
   if (notify) Promise.resolve().then(() => d.push({ title: '✉️ הודעה מ' + (m.name || 'מתקשר') + ' (דפדפן)', body: m.subject || 'הודעה חדשה', url: '/telephony?msg=' + m.id, tag: 'telmsg-' + m.id, source: 'telephony' })).catch(() => {});
 }
 // Background verification of PENDING browser messages (called from sweep, once a minute; independent of the phone/SIP switch).
@@ -579,11 +581,195 @@ function recoverMessage(d, s, c, data) {
   const m = { id: crypto.randomUUID(), callId: c.id, at: d.now, from: c.from || '', name: maskText(dcValue(data, DC_FIELDS.name).slice(0, 80)),
     callback, subject, urgency: ['low', 'normal', 'high'].includes(urg) ? urg : 'normal',
     text: maskText((dcValue(data, DC_FIELDS.text) || summary).slice(0, 2000)), read: false, source: 'post_call', complete: !!(subject && callback) };
+  const tri = triageOff(d) ? null : applyTriage(m, { urgency: m.urgency }, 'phone');
   s.messages.push(m); c.messageId = m.id; c.recovered = true;
   log(d, { ev: 'tel_message_recovered', complete: m.complete });
-  const notify = s.settings.messageNotify === 'all' || m.urgency === 'high' || c.kind === 'vip';
+  const notify = tri ? triageNotify(d, s, m, c.kind === 'vip') : s.settings.messageNotify === 'all' || m.urgency === 'high' || c.kind === 'vip';
   if (notify) Promise.resolve().then(() => d.push({ title: '✉️ הודעה' + (m.complete ? '' : ' (לבדיקה)') + ' מ' + (m.name || 'מתקשר'), body: m.subject || 'הודעה ששוחזרה מסיכום השיחה', url: '/telephony?msg=' + m.id, tag: 'telmsg-' + m.id, source: 'telephony' })).catch(() => {});
   return m;
+}
+
+// ---------- v3.7 triage: category / urgency / action for messages ----------
+// Pure rules, NO AI call, NO cost. Own switch (d.triageKilled, file data/tel-triage-on, absent = OFF): OFF means every function below is
+// skipped and messages are stored and notified exactly as in v3.6.1 (the extra fields of older messages are simply ignored).
+// Category and urgency are SEPARATE: category = what the message is about (personal / work / support / message / spam); urgency = how fast the
+// owner must act (low / normal / high). "Urgent" is never a category.
+// Urgency comes from the CONTENT (meaning, negation, context), not from the caller's claim alone; automatic values can only be raised by content,
+// and a manual change by the owner ALWAYS wins and is never overwritten (m.manual).
+// The caller's phone number is never a means of identification: nothing here (category, urgency, notification) trusts a number, a contact name or a
+// VIP mark as proof of who is calling. A VIP mark only keeps its old meaning "notify me", and it is subject to the same daily push cap.
+const TRIAGE_CATS = Object.freeze(['personal', 'work', 'support', 'message', 'spam']);
+const TRIAGE_ACTIONS = Object.freeze(['callback', 'reply', 'review', 'info']);
+const TRIAGE_URG = Object.freeze(['low', 'normal', 'high']);
+const TRIAGE = Object.freeze({ pushPerDay: 15, textMax: 2600 });
+const triageOff = (d) => { try { return typeof d.triageKilled !== 'function' || !!d.triageKilled(); } catch { return true; } };
+const trNorm = (t) => String(t || '').normalize('NFKC').replace(/[֑-ׇ]/g, '').replace(/[׳’`´]/g, "'").replace(/[״“”]/g, '"').toLowerCase().replace(/\s+/g, ' ');
+
+// Evidence of urgency. strong = enough alone; weak = needs a second, different weak signal or an explicit claim. Every pattern is
+// checked per clause, and dropped when negated, hypothetical, hedged, about a topic (an article, a movie), in the distant past, or resolved.
+const UR_STRONG = [
+  ['life', hw('פיקוח\\s+נפש|סכנת\\s+חיים|מסכן\\s+(?:את\\s+)?חיים|מצב\\s+חירום|חירום|אמבולנס|התקף\\s+לב|איבד(?:ה|ו)?\\s+הכרה|התעלף(?:ה)?|לא\\s+נושמ(?:ת|ים)?|מאיים\\s+להתאבד')],
+  ['injury', hw('נפצע(?:ה|ו|תי|ת)?|פצוע(?:ה|ים)?|נפגע(?:ה|ו)?\\s+(?:קשה|בתאונה|ברכב)|תאונת\\s+דרכים|תאונה|דקירה|דקרו|ירו')],
+  ['fire_flood', hw('שריפה|שריפות|שרפה|דליפת\\s+גז|ריח\\s+גז|הצפה|פריצה\\s+(?:לבית|לדירה|לרכב)|פרצו|פורצים')],
+  ['hospital_now', '(?<![' + HEB + '])(?:אני|אנחנו|אנו|הוא|היא|אבא|אמא|אימא|אחי|אחותי|אשתי|בעלי|הילד|הילדה)\\s+(?:נמצא(?:ת|ים)?\\s+|הגענו\\s+|הגיע(?:ה)?\\s+|הובא(?:ה)?\\s+|בדרך\\s+)?(?:ב|ל)(?:בית\\s+(?:ה)?חולים|מיון|חדר\\s+(?:ה)?מיון)(?![' + HEB + '])|' + hw('אושפז(?:ה|ו)?|מאושפז(?:ת|ים)?')],
+  ['system_down', hw('(?:השרת|האתר|המערכת|האפליקציה|הדומיין|בסיס\\s+הנתונים|הפרודקשן)\\s+(?:נפל|נפלה|קרס|קרסה|למטה)|(?:נפל|קרס)\\s+(?:ה)?(?:שרת|אתר|מערכת|פרודקשן)|פרודקשן\\s+למטה')],
+  ['arrest', hw('נעצר(?:ה|תי)?|עצרו\\s+אות(?:י|ו|ה)|מעצר')],
+  ['child_missing', hw('(?:הילד|הילדה|הבן|הבת)\\s+(?:נעלם|נעלמה|אבד|אבדה)|ילד\\s+נעלם')],
+];
+const UR_WEAK = [
+  ['hospital', hw('בית\\s+(?:ה)?חולים|מיון|מד"א|מדא')],
+  ['police', hw('משטרה|שוטר|שוטרים|חקירה|זימון\\s+לחקירה|בית\\s+(?:ה)?משפט')],
+  ['deadline', hw('(?:עד|תוך)\\s+(?:הערב|היום|הבוקר|הצהריים|שעה|שעתיים|חצי\\s+שעה|\\d+\\s+(?:דקות|שעות))|עד\\s+סוף\\s+(?:ה)?יום|הדדליין\\s+(?:היום|מחר)|המועד\\s+(?:האחרון\\s+)?(?:הוא\\s+)?(?:היום|מחר)|פג\\s+תוקף')],
+  ['immediate', hw('עכשיו|כרגע|ברגע\\s+זה|באופן\\s+מיידי|מיד')],
+  ['theft', hw('גנבו|נגנב(?:ה)?|שדדו|איומים|מאיים')],
+  ['money_risk', hw('עיקול|הוצאה\\s+לפועל|החשבון\\s+נחסם|נפרץ|נפרצה|הונאה|הונו\\s+אותי')],
+];
+const UR_CLAIM = hw('דחוף|דחופה|דחופים|בדחיפות|בהול|בהולה|חשוב\\s+מאוד|ממש\\s+חשוב|לא\\s+יכול(?:ה)?\\s+לחכות');
+const UR_LOW = new RegExp('אין\\s+(?:שום\\s+)?(?:לחץ|בהילות|דחיפות|מהירות)|בלי\\s+לחץ|כשיהיה\\s+לך\\s+זמן|כשתוכל|כשנוח\\s+לך|לא\\s+חייב(?:ת)?\\s+להיות\\s+(?:היום|מיד)|לידיעה\\s+בלבד|סתם\\s+לעדכן|לא\\s+(?:דחוף|בהול|מיידי)|אין\\s+שום\\s+דבר\\s+דחוף');
+const UR_NEG = /(?:^|\s)(?:לא|אין|אינו|אינה|אינם|אינן|בלי|ללא|שום|אל|אף|כמעט|אולי|ייתכן|נדמה|חשבתי|פחדתי|הלוואי|נניח|אם|במקרה|למקרה|אילו|חששתי)((?:\s+\S+){0,3})\s*$/;
+const UR_NEG_STOP = /(?:^|\s)(?:כי|בגלל|מפני|שכן|אז)(?:\s|$)/;
+const UR_NEG_AFTER = /^\s*(?:לא\s+(?:היה|היתה|הייתה|קרה|קרתה)|בכלל\s+לא|כבר\s+לא)/;
+const UR_TOPIC = new RegExp(hw('מאמר|כתבה|סרט|סדרה|פרויקט\\s+על|מחקר|הרצאה|תחקיר|משחק|תרגיל|סימולציה|ספר|פודקאסט|קורס|ידיעה'));
+const UR_PAST = /לפני\s+(?:\S+\s+)?(?:שנה|שנים|חודשים|חודש|שבועות|שבוע)|שנה\s+שעברה|בעבר|בילדות|\bפעם\b/;
+const UR_RESOLVED = /אין\s+נפגעים|אף\s+אחד\s+לא\s+נפגע|הכ(?:ו)?ל\s+בסדר|הסתדר(?:ה)?|טופל(?:ה)?|נפתר(?:ה)?|בוטל(?:ה)?|אין\s+צורך|אין\s+בעיה|לא\s+חמור|שום\s+דבר\s+חמור|שלום\s+ושלמה|חזר\s+לעבוד|עובד\s+שוב|חזר\s+לפעול/;
+
+const SPAM_MARKS = [
+  ['promo', hw('מבצע|הטבה|הנחה\\s+(?:מיוחדת|בלעדית)|הצעה\\s+(?:מיוחדת|בלעדית|משתלמת)|הצעה\\s+לזמן\\s+מוגבל|בלעדי')],
+  ['prize', hw('זכית|זכאי(?:ם)?\\s+ל|הגרלה|פרס\\s+כספי|מתנה\\s+חינם')],
+  ['finance', hw('הלוואה|הלוואות|ריבית\\s+(?:נמוכה|מיוחדת)|גיוס\\s+הון|השקעה\\s+(?:בטוחה|מובטחת)|תשואה\\s+מובטחת|קריפטו|הלוואה')],
+  ['survey', hw('סקר|שאלון|סקר\\s+שביעות\\s+רצון')],
+  ['telemarketing', hw('נציג(?:ת)?\\s+(?:מכירות|שיווק)|חברת\\s+(?:ביטוח|סלולר|חשמל|תקשורת|אינטרנט)|חבילת\\s+(?:סלולר|גלישה|אינטרנט)|מעבר\\s+ספק|שיחת\\s+שיווק|קמפיין')],
+  ['pitch', hw('אנחנו\\s+(?:מציעים|מזמינים)|רציתי\\s+להציע\\s+לך|הזדמנות\\s+(?:אחרונה|מיוחדת|חד\\s+פעמית)|רק\\s+היום|אל\\s+תפספס')],
+  ['robocall', hw('הודעה\\s+מוקלטת|(?:לחץ|הקש)\\s+\\d')],
+];
+const CAT_MARKS = {
+  support: hw('תקלה|תקלות|לא\\s+עובד(?:ת)?|לא\\s+נטען|שגיאה|באג|להתחבר|התחברות|נתקע|קרס|תמיכה|עזרה\\s+טכנית|איפוס\\s+סיסמה'),
+  work: hw('פגישה|לקוח|לקוחה|הצעת\\s+מחיר|פרויקט|חשבונית|ספק|משרה|ראיון|חוזה|עסק|שותפות|הזמנה|משלוח|סטארט?אפ|חברה|מנהל'),
+  personal: hw('אמא|אימא|אבא|אחי|אחותי|סבתא|סבא|דוד|דודה|בן\\s+זוג|בת\\s+זוג|אשתי|בעלי|הילד|הילדה|יום\\s+הולדת|חתונה|ארוחה|סוף\\s+שבוע|שבת|משפחה|חבר\\s+שלך|חבר\\s+שלי'),
+};
+
+// Splits into clauses at sentence marks, commas and contrast words; a clause that follows "but" is independent of the one before it.
+function trClauses(text) {
+  const out = [];
+  for (const seg of trNorm(text).split(/[.!?;\n]+|,/)) {
+    const parts = seg.split(/\s(?:אבל|אך|אולם)\s/);
+    parts.forEach((p, i) => { const t = p.trim(); if (t) out.push({ t, but: i > 0 }); });
+  }
+  return out;
+}
+function trNegated(clause, idx, len) {
+  const before = clause.slice(0, idx), after = clause.slice(idx + len);
+  const m = UR_NEG.exec(before);
+  if (m && !UR_NEG_STOP.test(m[1] || '')) return true;
+  return UR_NEG_AFTER.test(after);
+}
+// Reads the meaning of the message text. Returns evidence codes only (never text).
+function analyzeText(text) {
+  const clauses = trClauses(String(text || '').slice(0, TRIAGE.textMax));
+  const ev = [], resolvedAt = new Set(); let claim = false, claimNeg = false, lowHint = false, discarded = 0, salesClaim = false, spamHits = 0;
+  const spam = new Set();
+  clauses.forEach((c, i) => {
+    if (UR_RESOLVED.test(c.t)) resolvedAt.add(i);
+    if (UR_LOW.test(c.t)) lowHint = true;
+    for (const [id, src] of SPAM_MARKS) { const n = (c.t.match(new RegExp(src, 'g')) || []).length; if (n) { spam.add(id); spamHits += n; } }
+    const skip = UR_TOPIC.test(c.t) || UR_PAST.test(c.t);
+    for (const [kind, list] of [['strong', UR_STRONG], ['weak', UR_WEAK]]) for (const [id, src] of list) {
+      const m = new RegExp(src).exec(c.t); if (!m) continue;
+      if (skip || trNegated(c.t, m.index, m[0].length)) { discarded++; continue; }
+      ev.push({ id, kind, i, but: c.but });
+    }
+    const cm = new RegExp(UR_CLAIM).exec(c.t);
+    if (cm) {
+      const sales = SPAM_MARKS.some(([, src]) => new RegExp(src).test(c.t));
+      if (sales) { discarded++; salesClaim = true; } else if (trNegated(c.t, cm.index, cm[0].length)) { claimNeg = true; lowHint = true; } else claim = true;
+    }
+  });
+  // "all is fine / handled" in the same clause or the next one cancels the event it describes ("the server fell, but it works again");
+  // in the previous clause it cancels it only when this clause is not a contrast ("all is fine, but I was injured" stays urgent).
+  const live = ev.filter((e) => !(resolvedAt.has(e.i) || resolvedAt.has(e.i + 1) || (!e.but && resolvedAt.has(e.i - 1))));
+  const resolved = live.length < ev.length;
+  const strong = [...new Set(live.filter((e) => e.kind === 'strong').map((e) => e.id))];
+  const weak = [...new Set(live.filter((e) => e.kind === 'weak').map((e) => e.id))];
+  return { strong, weak, claim, claimNeg, lowHint, resolved, discarded, salesClaim, spam: [...spam], spamHits };
+}
+// Urgency = content first. A claim ("it is urgent") counts only when it is not negated and not part of a sales pitch.
+function decideUrgency(a, declared, category) {
+  const reasons = [...a.strong.map((x) => 'c:' + x), ...a.weak.map((x) => 'w:' + x)];
+  if (a.strong.length || a.weak.length >= 2) return { urgency: 'high', source: 'content', reasons };
+  const claim = (a.claim || declared === 'high') && !a.claimNeg && !a.lowHint && !a.salesClaim && category !== 'spam';
+  if (a.weak.length === 1 && claim) return { urgency: 'high', source: 'content', reasons: [...reasons, 'claim'] };
+  if (claim) return { urgency: 'high', source: 'claimed', reasons: ['claim'] };
+  if (a.weak.length === 1) return { urgency: 'normal', source: 'weak', reasons };
+  if (a.lowHint || declared === 'low') return { urgency: 'low', source: 'low_hint', reasons: a.resolved ? ['resolved'] : [] };
+  return { urgency: 'normal', source: 'default', reasons: a.resolved ? ['resolved'] : [] };
+}
+function deriveCategory(a, text) {
+  const t = trNorm(text);
+  if ((a.spam.length >= 2 || a.spamHits >= 2) && !a.strong.length && a.weak.length < 2) return 'spam';
+  let best = '', bn = 0;
+  for (const k of ['support', 'work', 'personal']) { const n = (t.match(new RegExp(CAT_MARKS[k], 'g')) || []).length; if (n > bn) { bn = n; best = k; } }
+  return best || 'message';
+}
+function deriveAction(category, urgency, hasCallback) {
+  if (category === 'spam') return 'info';
+  if (urgency === 'high') return hasCallback ? 'callback' : 'review';
+  if (category === 'support') return 'review';
+  return hasCallback ? 'callback' : 'info';
+}
+// Applies triage to a freshly built message m (before it is stored). input = the tool body (the agent's own proposal for category / urgency / action).
+function applyTriage(m, input, src) {
+  const text = [m.subject, m.text].filter(Boolean).join('. ');
+  const a = analyzeText(text);
+  const inCat = String((input && input.category) || '').toLowerCase(), inAct = String((input && input.action) || '').toLowerCase();
+  const declared = ['low', 'normal', 'high'].includes(input && input.urgency) ? input.urgency : '';
+  let category, catBy;
+  const agentCat = TRIAGE_CATS.includes(inCat) ? inCat : '';
+  if (agentCat) { category = agentCat; catBy = 'agent'; } else { category = deriveCategory(a, text); catBy = 'server'; }
+  if (category === 'message' && catBy === 'agent') { const dc = deriveCategory(a, text); if (dc === 'spam') { category = 'spam'; catBy = 'server'; } }
+  const u = decideUrgency(a, declared, category);
+  // A message with real urgent evidence is never filed as spam, whoever proposed it (it stays visible and notifies).
+  if (category === 'spam' && u.source === 'content') category = deriveCategory({ ...a, spam: [] }, text);
+  const urg = category === 'spam' ? { urgency: u.urgency === 'high' && u.source !== 'content' ? 'normal' : u.urgency, source: u.source, reasons: u.reasons } : u;
+  const action = TRIAGE_ACTIONS.includes(inAct) ? inAct : deriveAction(category, urg.urgency, !!m.callback);
+  m.category = category; m.urgency = urg.urgency; m.action = action;
+  m.triage = { v: 1, src, catBy, urgSource: urg.source, reasons: urg.reasons.slice(0, 8), resolved: !!a.resolved, autoCategory: category, autoUrgency: urg.urgency, autoAction: action, catInvalid: !!inCat && !agentCat };
+  return m;
+}
+// Push decision for a triaged message. Spam never notifies. Real content urgency always notifies (never silenced by the cap); every other push
+// (a claim, a VIP mark, the "all messages" setting) shares a daily cap, so a stranger who types "urgent" in every call cannot flood the owner.
+let triagePushes = [];
+function _resetTriageMemory() { triagePushes = []; }
+function triageNotify(d, s, m, vip) {
+  if (m.category === 'spam') return false;
+  const strong = m.urgency === 'high' && m.triage && m.triage.urgSource === 'content';
+  if (strong) return true;
+  const want = s.settings.messageNotify === 'all' || m.urgency === 'high' || vip;
+  if (!want) return false;
+  triagePushes = triagePushes.filter((t) => d.now - t < 86400000);
+  if (triagePushes.length >= TRIAGE.pushPerDay) { log(d, { ev: 'tel_triage_push_capped' }); return false; }
+  triagePushes.push(d.now); return true;
+}
+// Owner edit: category / urgency / action, or reset to the automatic values. Manual values always win and are never overwritten.
+function messageEdit(d, body) {
+  const g = ownerOk(d); if (g) return g;
+  if (triageOff(d)) return out(503, { error: 'disabled' });
+  const s = load(d), id = String((body && body.id) || ''), m = s.messages.find((x) => x.id === id);
+  if (!m) return out(404, { error: 'not_found' });
+  const b = body || {};
+  for (const k of Object.keys(b)) if (!['id', 'category', 'urgency', 'action', 'reset'].includes(k)) return out(400, { error: 'field', field: k });
+  if ('category' in b && !TRIAGE_CATS.includes(b.category)) return out(400, { error: 'category' });
+  if ('urgency' in b && !TRIAGE_URG.includes(b.urgency)) return out(400, { error: 'urgency' });
+  if ('action' in b && !TRIAGE_ACTIONS.includes(b.action)) return out(400, { error: 'action' });
+  if (!m.triage) m.triage = { v: 1, src: 'legacy', catBy: 'legacy', urgSource: 'legacy', reasons: [], resolved: false, autoCategory: 'message', autoUrgency: TRIAGE_URG.includes(m.urgency) ? m.urgency : 'normal', autoAction: '', catInvalid: false };
+  if (b.reset === true) { m.category = m.triage.autoCategory; m.urgency = m.triage.autoUrgency; m.action = m.triage.autoAction; delete m.manual; }
+  else {
+    const man = { ...(m.manual || {}), at: d.now };
+    for (const k of ['category', 'urgency', 'action']) if (k in b) { m[k] = b[k]; man[k] = true; }
+    if (!man.category && !man.urgency && !man.action) return out(400, { error: 'nothing' });
+    m.manual = man;
+  }
+  save(d, s); log(d, { ev: 'tel_triage_edit', reset: b.reset === true });
+  return out(200, { ok: true, message: m });
 }
 
 // ---------- webhooks ----------
@@ -671,7 +857,7 @@ function overview(d) {
   const g = ownerOk(d, true); if (g) return g;
   const s = load(d); save(d, s);
   const calls = Object.values(s.calls).sort((a, b) => b.startedAt - a.startedAt).map((c) => ({ id: c.id, from: c.from, to: c.to, kind: c.kind, name: c.callerName || c.contactName || '', reason: c.reason || '', state: c.state, startedAt: c.startedAt, durationSec: c.durationSec || 0, costUsd: c.costUsd || 0, summary: c.summary || '', decision: c.decision && c.decision.state === 'pending' && d.now <= c.decision.expiresAt ? { id: c.decision.id, expiresAt: c.decision.expiresAt } : null, transferBlocked: c.transferBlocked || '' }));
-  return out(200, { history: { enabled: !histOff(d), deleteEnabled: (() => { try { return typeof d.historyDeleteOn === 'function' && !!d.historyDeleteOn(); } catch { return false; } })() }, browserMessages: { enabled: !browserOff(d), agentConfigured: !!s.settings.browserAgentId, pending: s.pending.filter((p) => p.state === 'pending').length, unverified: s.pending.filter((p) => p.state === 'unverified').length }, pendingMessages: s.pending.slice().sort((a, b) => b.at - a.at).map((p) => ({ id: p.id, at: p.at, name: p.name, callback: p.callback, subject: p.subject, urgency: p.urgency, text: p.text, state: p.state, tries: p.tries, nextAt: p.state === 'pending' ? p.nextAt : 0, deleteAt: p.at + LIMITS.retentionDays * 86400000, lastResult: p.lastResult || '' })), enabled: !isOff(d), provider: d.adapter && d.adapter.name ? d.adapter.name : 'none', capabilities: d.adapter && d.adapter.capabilities ? d.adapter.capabilities() : {}, limits: LIMITS, usage: s.usage, settings: s.settings, contacts: s.contacts, calls, messages: s.messages.slice().sort((a, b) => b.at - a.at), health: healthView(d, s) });
+  return out(200, { triage: { enabled: !triageOff(d) }, history: { enabled: !histOff(d), deleteEnabled: (() => { try { return typeof d.historyDeleteOn === 'function' && !!d.historyDeleteOn(); } catch { return false; } })() }, browserMessages: { enabled: !browserOff(d), agentConfigured: !!s.settings.browserAgentId, pending: s.pending.filter((p) => p.state === 'pending').length, unverified: s.pending.filter((p) => p.state === 'unverified').length }, pendingMessages: s.pending.slice().sort((a, b) => b.at - a.at).map((p) => ({ id: p.id, at: p.at, name: p.name, callback: p.callback, subject: p.subject, urgency: p.urgency, text: p.text, state: p.state, tries: p.tries, nextAt: p.state === 'pending' ? p.nextAt : 0, deleteAt: p.at + LIMITS.retentionDays * 86400000, lastResult: p.lastResult || '' })), enabled: !isOff(d), provider: d.adapter && d.adapter.name ? d.adapter.name : 'none', capabilities: d.adapter && d.adapter.capabilities ? d.adapter.capabilities() : {}, limits: LIMITS, usage: s.usage, settings: s.settings, contacts: s.contacts, calls, messages: s.messages.slice().sort((a, b) => b.at - a.at).map((m) => (m.category ? m : { ...m, category: 'message', action: m.action || '' })), health: healthView(d, s) });
 }
 function setConfig(d, body) {
   const g = ownerOk(d); if (g) return g;
@@ -896,4 +1082,4 @@ function historyDelete(d, body) {
   })();
 }
 
-module.exports = { HE, hebRatio, toHebrew, maskText, maskTurns, scrubState, HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, takeBrowserMessage, pendingAction, sweepPending, classifyConv, parseConversation, historyList, historyGet, historyAudio, historyDelete, HIST, _resetHistoryMemory, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };
+module.exports = { analyzeText, decideUrgency, applyTriage, messageEdit, triageNotify, TRIAGE, TRIAGE_CATS, TRIAGE_ACTIONS, _resetTriageMemory, HE, hebRatio, toHebrew, maskText, maskTurns, scrubState, HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, takeBrowserMessage, pendingAction, sweepPending, classifyConv, parseConversation, historyList, historyGet, historyAudio, historyDelete, HIST, _resetHistoryMemory, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, mockAdapter, twilioAdapter, sipAdapter };

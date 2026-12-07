@@ -1083,7 +1083,12 @@ export async function extendVoiceSession(): Promise<number> {
 export type TelContactKind = "vip" | "allowed" | "blocked";
 export interface TelContact { number: string; name: string; kind: TelContactKind }
 export interface TelCall { id: string; from: string; to: string; kind: string; name: string; reason: string; state: string; startedAt: number; durationSec: number; costUsd: number; summary: string; decision: { id: string; expiresAt: number } | null; transferBlocked: string }
-export interface TelMessage { id: string; callId: string; at: number; from: string; name: string; callback: string; subject: string; urgency: string; text: string; read: boolean; source?: "tool" | "post_call"; complete?: boolean }
+// Triage (server v3.7, own switch): category and urgency are separate. Older messages have neither field (the server reports category "message" for them).
+export type TelCategory = "personal" | "work" | "support" | "message" | "spam";
+export type TelUrgency = "low" | "normal" | "high";
+export type TelAction = "callback" | "reply" | "review" | "info";
+export interface TelTriageInfo { urgSource?: string; autoCategory?: TelCategory; autoUrgency?: TelUrgency; autoAction?: TelAction | ""; reasons?: string[] }
+export interface TelMessage { id: string; callId: string; at: number; from: string; name: string; callback: string; subject: string; urgency: string; text: string; read: boolean; source?: "tool" | "post_call" | "browser"; complete?: boolean; category?: TelCategory; action?: TelAction | ""; triage?: TelTriageInfo; manual?: { category?: boolean; urgency?: boolean; action?: boolean; at?: number } }
 export interface TelHealth { readiness: { toolToken: boolean; webhookSecret: boolean; mayaNumber: boolean; phoneAgentId: boolean }; lastOk: { init?: number; tool?: number; post?: number }; issues: { kind: string; count: number; last: number }[]; alertsToday: number }
 /** A browser message ElevenLabs could not confirm yet (pending) or not within 24 h (unverified). Not a confirmed message. */
 export interface TelPendingMessage { id: string; at: number; name: string; callback: string; subject: string; urgency: string; text: string; state: "pending" | "unverified"; tries: number; nextAt: number; deleteAt: number; lastResult: string }
@@ -1096,6 +1101,7 @@ export interface TelOverview {
   history?: { enabled: boolean; deleteEnabled: boolean };
   browserMessages?: { enabled: boolean; agentConfigured: boolean; pending: number; unverified: number };
   pendingMessages?: TelPendingMessage[];
+  triage?: { enabled: boolean };
 }
 const TEL_ERRORS: Record<string, string> = {
   disabled: "שירות הטלפוניה כבוי.", not_configured: "יש להגדיר את המספר של מאיה (ואת המספר שלך אם יש העברת שיחות) לפני ההפעלה.",
@@ -1104,6 +1110,7 @@ const TEL_ERRORS: Record<string, string> = {
   loop_dial_self: "אי אפשר לחייג למספר של מאיה.", blocked_number: "המספר חסום.", dial_limit: "הגעת למגבלת החיוגים היומית.",
   budget: "הגעת לתקציב החודשי.", number_mismatch: "המספר לא תואם לאישור.", used: "האישור כבר נוצל.", busy: "יש שיחה פעילה.",
   history_unavailable: "אי אפשר לטעון את ההיסטוריה מ-ElevenLabs כרגע.", no_audio: "אין הקלטה לשיחה הזו.", not_found: "השיחה לא נמצאה.", rate: "יותר מדי בקשות. נסה שוב מאוחר יותר.", too_large: "ההקלטה גדולה מדי להשמעה.", delete_failed: "המחיקה ב-ElevenLabs נכשלה, לא נמחק דבר.", conversation_id: "מזהה שיחה לא תקין.", cursor: "בקשת עמוד לא תקינה.", agent: "סוג שיחות לא תקין.",
+  category: "קטגוריה לא תקינה.", urgency: "רמת דחיפות לא תקינה.", action: "פעולה לא תקינה.", field: "שדה לא נתמך.", nothing: "אין מה לשנות.",
   provider: "ספק הטלפוניה לא הצליח לחייג.", active: "אי אפשר למחוק שיחה פעילה.", auth: "אין הרשאה.", origin: "הבקשה נדחתה.",
 };
 async function telCall<T>(path: string, init?: RequestInit): Promise<T> {
@@ -1143,6 +1150,7 @@ export async function getTelHistoryAudio(id: string): Promise<Blob> {
   if (!res.ok) { let b: Record<string, unknown> = {}; try { b = await res.json(); } catch { /* keep empty */ } throw new ApiError(TEL_ERRORS[String(b["error"] ?? "")] ?? hebrewError(res.status), res.status); }
   return res.blob();
 }
+export const telMessageEdit = (id: string, change: { category?: TelCategory; urgency?: TelUrgency; action?: TelAction } | { reset: true }) => telCall<{ ok: boolean }>("/api/tel/message", postJson({ id, ...change }));
 export const telPendingAction = (id: string, action: "accept" | "discard") => telCall<{ ok: boolean }>("/api/tel/pending", postJson({ id, action }));
 
 // ---------- War Room: one debate turn = one POST /api/chat with a persona system prompt ----------
