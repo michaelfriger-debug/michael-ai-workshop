@@ -7,7 +7,7 @@ State on 2026-12-05: workspace has no webhooks; both agents have the call-start 
 ## A. End-of-call report (post-call)
 1. Michael, ElevenLabs UI: Agents > Settings > Webhooks > Create webhook
    - name `maya-phone-post-call`, URL `https://michael1986.com/api/tel/el/post`, authentication HMAC
-   - copy the signing secret shown once (starts with `whsec_`); do NOT paste it in a chat
+   - copy the signing secret shown once (starts with `wsec_`, older format `whsec_`); do NOT paste it in a chat
    - do NOT select it as the workspace post-call webhook (leave the workspace setting empty)
 2. Michael, server: `bash setup_tel_secrets.txt webhook` and paste the secret (hidden)
 3. Claude: phone agent only -> `workspace_overrides.webhooks = { post_call_webhook_id: <id>, events: ["transcript"], send_audio: false }`
