@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   getTelOverview: vi.fn(), telDecide: vi.fn(async () => ({ ok: true, state: "approved" })), telSetSwitch: vi.fn(async () => ({ ok: true, enabled: true })),
-  telSaveConfig: vi.fn(async () => ({ ok: true })), telDialRequest: vi.fn(), telDialConfirm: vi.fn(async () => ({ ok: true, call_id: "X" })), telDelete: vi.fn(async () => ({ ok: true })), telPendingAction: vi.fn(async () => ({ ok: true })),
+  telSaveConfig: vi.fn(async () => ({ ok: true })), telDialRequest: vi.fn(), telDialResolve: vi.fn(), telSetOutSwitch: vi.fn(async () => ({ ok: true, enabled: true })), telDialConfirm: vi.fn(async () => ({ ok: true, call_id: "X" })), telDelete: vi.fn(async () => ({ ok: true })), telPendingAction: vi.fn(async () => ({ ok: true })),
 }));
 vi.mock("@/lib/api", async (orig) => ({ ...(await orig<typeof import("@/lib/api")>()), ...api, isMockMode: () => false }));
 vi.mock("@/components/app/PageHeader", () => ({ PageHeader: ({ title }: { title: string }) => <h1>{title}</h1> }));

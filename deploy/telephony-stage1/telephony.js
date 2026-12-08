@@ -18,6 +18,9 @@ const LIMITS = Object.freeze({
   maxCallSec: 300,          // = the phone agent's max_duration_seconds (ElevenLabs ends the call there)
   monthlyBudgetUsd: 20,
   dialsPerDay: 5,
+  outMonthlyBudgetUsd: 10,   // v3.9: outbound calls have their own monthly budget on top of the overall one
+  outCallReserveUsd: 1,      // v3.9: reserved against the budgets from the moment a call is dialed until its real cost arrives (24 h at most)
+  redialGuardMs: 600000,     // v3.9: no second dial to the same number this soon (retries, double taps, an unknown first result)
   decisionTtlMs: 120000,     // an owner decision request is valid this long
   dialApprovalTtlMs: 120000, // an outbound dial approval is valid this long
   webhookSkewSec: 300,       // ElevenLabs signature timestamp tolerance
@@ -156,7 +159,7 @@ function load(d) {
   const b = blank(); s = s && typeof s === 'object' ? { ...b, ...s, settings: { ...b.settings, ...(s.settings || {}) }, usage: { ...b.usage, ...(s.usage || {}) }, health: { ...blankHealth(), ...(s.health || {}) } } : b;
   const day = dayOf(d.now), month = day.slice(0, 7);
   if (s.usage.day !== day) { s.usage.day = day; s.usage.callsToday = 0; s.usage.dialsToday = 0; s.usage.browserMsgsToday = 0; s.usage.browserTriesToday = 0; s.usage.pendingToday = 0; s.usage.pendingTriesToday = 0; s.usage.translateToday = 0; s.usage.translateCostToday = 0; s.usage.triageAiToday = 0; s.usage.triageAiCostToday = 0; }
-  if (s.usage.month !== month) { s.usage.month = month; s.usage.costMonthUsd = 0; }
+  if (s.usage.month !== month) { s.usage.month = month; s.usage.costMonthUsd = 0; s.usage.outCostMonthUsd = 0; }
   if (!Array.isArray(s.pending)) s.pending = [];
   if (!s.he || typeof s.he !== 'object' || Array.isArray(s.he)) s.he = {};
   purge(s, d.now);
@@ -528,38 +531,145 @@ function decide(d, body) {
   return out(200, { ok: true, state: dec.state });
 }
 
+// ---------- outbound dialing (owner only; v3.9) ----------
+// Maya never dials by herself and never on a caller's say-so: the ONLY way a call is placed is dialConfirm, which needs the owner's
+// gateway secret + same origin (no agent or caller has either) and a single-use approval bound to the exact number and valid 2 minutes.
+// Gates: service switch (tel-on) AND the separate outbound switch (tel-out-on); both absent = OFF. Limits: dials per day, monthly
+// budgets (overall + outbound), one call at a time, no second dial to the same number within 10 minutes. The call's length is capped by
+// the outbound agent's own max duration at ElevenLabs. An unclear provider answer is "unknown": never retried automatically.
+function outOff(d) { try { return typeof d.outKilled === 'function' ? !!d.outKilled() : true; } catch { return true; } }
+function outCfg(d) {
+  try {
+    const raw = typeof d.readOutboundCfg === 'function' ? d.readOutboundCfg() : null, j = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (j && /^agent_[A-Za-z0-9]{8,64}$/.test(String(j.agentId || '')) && /^phnum_[A-Za-z0-9]{8,64}$/.test(String(j.agentPhoneNumberId || ''))) return { agentId: j.agentId, agentPhoneNumberId: j.agentPhoneNumberId };
+  } catch { /* unreadable = not configured */ }
+  return null;
+}
+const adapterCaps = (d) => { try { return (d.adapter && d.adapter.capabilities && d.adapter.capabilities()) || {}; } catch { return {}; } };
+const canPlace = (d) => !!adapterCaps(d).outbound || !!outCfg(d);
+// ElevenLabs SIP-trunk outbound call. The purpose is masked and capped; only the dial target and two plain variables are sent.
+async function elevenSipOutbound(d, a) {
+  const cfg = outCfg(d); if (!cfg) return { ok: false };
+  let key = ''; try { key = String(d.readElevenKey() || '').trim(); } catch { key = ''; }
+  if (!key) return { ok: false };
+  const f = d.fetch || globalThis.fetch, ctrl = typeof AbortController === 'function' ? new AbortController() : null, t = ctrl ? setTimeout(() => ctrl.abort(), 45000) : null;
+  try {
+    const r = await f('https://api.elevenlabs.io/v1/convai/sip-trunk/outbound-call', {
+      method: 'POST', headers: { 'xi-api-key': key, 'Content-Type': 'application/json' }, signal: ctrl ? ctrl.signal : undefined,
+      body: JSON.stringify({ agent_id: cfg.agentId, agent_phone_number_id: cfg.agentPhoneNumberId, to_number: a.to, conversation_initiation_client_data: { dynamic_variables: { call_purpose: maskText(String(a.purpose || '')).slice(0, 300), recipient_name: String(a.name || '').slice(0, 80) } } }),
+    });
+    if (!r.ok) return { ok: false };
+    const j = await r.json();
+    if (!j || j.success === false) return { ok: false };
+    const id = String(j.conversation_id || ''); // success without an id: the call may exist, so it is "unknown", not "failed"
+    return id ? { ok: true, callId: id } : { ok: false, unknown: true };
+  } finally { if (t) clearTimeout(t); }
+}
+const NAME_NOISE = /[֑-ׇ"'׳״.,!?]/g;
+const normName = (x) => String(x || '').normalize('NFC').replace(NAME_NOISE, '').replace(/\s+/g, ' ').trim().toLowerCase();
+const DIAL_CMD = /^(?:(?:היי|הי)\s+)?(?:מאיה[,\s]+)?(?:תתקשרי|תתקשר|התקשרי|התקשר|תחייגי|תחייג|חייגי|חייג|תצלצלי|תצלצל|צלצלי|צלצל)\s+(?:אל\s+)?(.+)$/u;
+const PHONE_RUN = /\+?\d[\d\s\-().]{6,}\d/;
+// "מאיה, תתקשרי לדני" -> {kind:'name', value:'דני'}; "תחייגי למספר 050-1234567" -> {kind:'number', value:'050-1234567'}; anything else -> null.
+function parseDialCommand(text) {
+  const t = String(text || '').normalize('NFC').trim().slice(0, 200).replace(/\s*(?:בבקשה|בבקשה רבה)\s*[.!]?$/u, '').trim();
+  const m = t.match(DIAL_CMD); if (!m) return null;
+  let rest = m[1].trim();
+  const num = rest.match(PHONE_RUN); if (num) return { kind: 'number', value: num[0].trim() };
+  if (/^ל?מספר(?=\s|$)/u.test(rest)) return null; // "to a number" without a number
+  if (/^ל/.test(rest)) rest = rest.slice(1); // the Hebrew preposition ל attached to the name
+  rest = rest.trim(); return rest ? { kind: 'name', value: rest } : null;
+}
+// Finds who to call. Read-only: nothing is stored, nothing is dialed. Duplicate names are never guessed: the caller gets the choices.
+function dialResolve(d, body) {
+  const g = ownerOk(d); if (g) return g;
+  const s = load(d), ctOf = (n) => contactOf(s, n);
+  const fromNumber = (n, raw) => { const to = e164(n); if (!to) return out(200, { status: 'invalid_number' }); const ct = ctOf(to); if (ct && ct.kind === 'blocked') return out(200, { status: 'blocked', name: ct.name || '' }); return out(200, { status: 'number', to, name: ct ? ct.name : '', known: !!ct }); };
+  if (body && body.number) return fromNumber(body.number);
+  const cmd = body && body.name ? { kind: 'name', value: String(body.name).slice(0, 80) } : parseDialCommand(body && body.text);
+  if (!cmd) return out(200, { status: 'unrecognized' });
+  if (cmd.kind === 'number') return fromNumber(cmd.value);
+  const q = normName(cmd.value), qt = q.split(' ').filter(Boolean); if (!qt.length) return out(200, { status: 'unrecognized' });
+  const list = s.contacts.map((c) => ({ c, n: normName(c.name) })).filter((x) => x.n);
+  let hit = list.filter((x) => x.n === q);
+  if (!hit.length) hit = list.filter((x) => { const w = x.n.split(' '); return qt.every((t) => w.includes(t)); });
+  if (!hit.length) hit = list.filter((x) => { const w = x.n.split(' '); return qt.every((t) => w.some((u) => u.startsWith(t))); });
+  const ok = hit.filter((x) => x.c.kind !== 'blocked'), blocked = hit.filter((x) => x.c.kind === 'blocked');
+  if (!ok.length) return out(200, blocked.length ? { status: 'blocked', name: blocked[0].c.name || '' } : { status: 'none', name: cmd.value });
+  if (ok.length === 1) return out(200, { status: 'ok', to: e164(ok[0].c.number), name: ok[0].c.name, known: true });
+  return out(200, { status: 'ambiguous', options: ok.slice(0, 6).map((x) => ({ to: e164(x.c.number), name: x.c.name })) });
+}
+// Budget guard that does not wait for the provider's final cost: every dial that is not settled yet reserves outCallReserveUsd.
+function reservedUsd(s, now) { return Object.values(s.dials || {}).filter((x) => ['dialing', 'placed', 'unknown'].includes(x.state) && !x.settled && now - (x.dialedAt || 0) < 86400000).length * LIMITS.outCallReserveUsd; }
+function budgetLeft(s, now) { const r = reservedUsd(s, now); return s.usage.costMonthUsd + r + LIMITS.outCallReserveUsd <= LIMITS.monthlyBudgetUsd && (s.usage.outCostMonthUsd || 0) + r + LIMITS.outCallReserveUsd <= LIMITS.outMonthlyBudgetUsd; }
+// The call length is enforced by the outbound agent's own max duration at ElevenLabs (SIP has no server hang-up). Before every dial the
+// server READS that setting and refuses unless it is a number within the limit: unreadable, missing or too long = no call (fail closed).
+async function verifyOutboundDuration(d) {
+  const cfg = outCfg(d); if (!cfg) return false;
+  let key = ''; try { key = String(d.readElevenKey() || '').trim(); } catch { return false; }
+  if (!key) return false;
+  const f = d.fetch || globalThis.fetch, ctrl = typeof AbortController === 'function' ? new AbortController() : null, t = ctrl ? setTimeout(() => ctrl.abort(), 15000) : null;
+  try {
+    const r = await f('https://api.elevenlabs.io/v1/convai/agents/' + encodeURIComponent(cfg.agentId), { headers: { 'xi-api-key': key }, signal: ctrl ? ctrl.signal : undefined });
+    if (!r.ok) return false;
+    const j = await r.json(), m = Number(j && j.conversation_config && j.conversation_config.conversation && j.conversation_config.conversation.max_duration_seconds);
+    return Number.isFinite(m) && m > 0 && m <= LIMITS.maxCallSec;
+  } catch { return false; } finally { if (t) clearTimeout(t); }
+}
 function dialRequest(d, body) {
   const g = ownerOk(d); if (g) return g;
   if (isOff(d)) return out(503, { error: 'disabled' });
+  if (outOff(d)) return out(503, { error: 'outbound_disabled' });
   const s = load(d), to = e164(body && body.to);
   if (!to) return out(400, { error: 'number' });
   const maya = e164(s.settings.mayaNumber);
   if (to === maya) return out(400, { error: 'loop_dial_self' });
   const ct = contactOf(s, to); if (ct && ct.kind === 'blocked') return out(403, { error: 'blocked_number' });
+  if (!canPlace(d)) return out(409, { error: 'outbound_not_configured' });
   if (s.usage.dialsToday >= LIMITS.dialsPerDay) return out(429, { error: 'dial_limit' });
-  if (s.usage.costMonthUsd >= LIMITS.monthlyBudgetUsd) return out(429, { error: 'budget' });
+  if (!budgetLeft(s, d.now)) return out(429, { error: 'budget' });
   const id = crypto.randomUUID();
-  s.dials[id] = { id, toHash: sha(to), to, purpose: maskText(String((body && body.purpose) || '').slice(0, 300)), createdAt: d.now, expiresAt: d.now + LIMITS.dialApprovalTtlMs, state: 'awaiting_confirm' };
+  s.dials[id] = { id, toHash: sha(to), to, name: ct ? String(ct.name || '').slice(0, 80) : '', purpose: maskText(String((body && body.purpose) || '').slice(0, 300)), createdAt: d.now, expiresAt: d.now + LIMITS.dialApprovalTtlMs, state: 'awaiting_confirm' };
   save(d, s);
-  return out(200, { approval_id: id, to, expires_in: LIMITS.dialApprovalTtlMs / 1000 });
+  return out(200, { approval_id: id, to, name: ct ? ct.name || '' : '', known: !!ct, expires_in: LIMITS.dialApprovalTtlMs / 1000 });
 }
 async function dialConfirm(d, body) {
   const g = ownerOk(d); if (g) return g;
   if (isOff(d)) return out(503, { error: 'disabled' });
+  if (outOff(d)) return out(503, { error: 'outbound_disabled' });
   const s = load(d), a = s.dials[String(body && body.approval_id || '')];
   if (!a) return out(404, { error: 'no_approval' });
   if (a.state !== 'awaiting_confirm') return out(409, { error: 'used' });
   if (d.now > a.expiresAt) { a.state = 'expired'; save(d, s); return out(410, { error: 'expired' }); }
   if (sha(e164(body && body.to)) !== a.toHash) return out(409, { error: 'number_mismatch' });
+  if (!canPlace(d)) return out(409, { error: 'outbound_not_configured' });
   if (s.usage.dialsToday >= LIMITS.dialsPerDay) return out(429, { error: 'dial_limit' });
+  if (!budgetLeft(s, d.now)) return out(429, { error: 'budget' });
   if (active(s).length >= LIMITS.maxConcurrent) return out(409, { error: 'busy' });
-  a.state = 'dialing'; s.usage.dialsToday += 1; save(d, s); // consume BEFORE the provider call: a double click cannot dial twice
-  let r = null; try { r = await d.adapter.dial({ to: a.to, purpose: a.purpose }); } catch { r = null; }
-  if (!r || !r.ok || !r.callId) { a.state = 'failed'; save(d, s); return out(502, { error: 'provider' }); }
-  a.state = 'placed'; a.callId = r.callId;
-  s.calls[r.callId] = { id: r.callId, to: a.to, from: e164(s.settings.mayaNumber), kind: 'outbound', state: 'outbound', startedAt: d.now, transfers: 0, reason: a.purpose };
-  save(d, s); log(d, { ev: 'tel_dial' });
+  if (!adapterCaps(d).outbound && !(await verifyOutboundDuration(d))) return out(409, { error: 'duration_unverified' });
+  if (Object.values(s.dials).some((x) => x.id !== a.id && x.toHash === a.toHash && ['dialing', 'placed', 'unknown'].includes(x.state) && d.now - (x.dialedAt || 0) < LIMITS.redialGuardMs)) return out(409, { error: 'recent_dial' });
+  { const f2 = load(d), a3 = f2.dials[a.id]; // the verification above awaited: decide again on the CURRENT state
+    if (!a3 || a3.state !== 'awaiting_confirm') return out(409, { error: 'used' });
+    if (f2.usage.dialsToday >= LIMITS.dialsPerDay) return out(429, { error: 'dial_limit' });
+    if (!budgetLeft(f2, d.now)) return out(429, { error: 'budget' });
+    if (active(f2).length >= LIMITS.maxConcurrent) return out(409, { error: 'busy' });
+    a3.state = 'dialing'; a3.dialedAt = d.now; f2.usage.dialsToday += 1; save(d, f2); } // consume BEFORE the provider call: a double click cannot dial twice
+  let r = null, threw = false;
+  try { r = adapterCaps(d).outbound ? await d.adapter.dial({ to: a.to, purpose: a.purpose, name: a.name }) : await elevenSipOutbound(d, a); } catch { threw = true; }
+  const s2 = load(d), a2 = s2.dials[a.id] || a; // the state may have changed while the provider call was open
+  if (threw || (r && r.unknown)) { a2.state = 'unknown'; save(d, s2); log(d, { ev: 'tel_dial_unknown' }); return out(502, { error: 'provider_unknown' }); }
+  if (!r || !r.ok || !r.callId) { a2.state = 'failed'; save(d, s2); return out(502, { error: 'provider' }); }
+  a2.state = 'placed'; a2.callId = r.callId;
+  s2.calls[r.callId] = { id: r.callId, to: a2.to, from: e164(s2.settings.mayaNumber), kind: 'outbound', contactName: a2.name || '', state: 'outbound', startedAt: d.now, transfers: 0, reason: a2.purpose };
+  save(d, s2); log(d, { ev: 'tel_dial' });
   return out(200, { ok: true, call_id: r.callId });
+}
+// The outbound switch (file data/tel-out-on, absent = OFF). OFF always works; ON needs Maya's number and a way to place calls.
+function setOutSwitch(d, body) {
+  const g = ownerOk(d); if (g) return g;
+  const on = body && body.on === true;
+  if (on) { const s = load(d); if (!e164(s.settings.mayaNumber) || !canPlace(d)) return out(409, { error: 'not_configured' }); }
+  try { d.setOutSwitch(on); } catch { return out(500, { error: 'switch' }); }
+  log(d, { ev: 'tel_out_switch', on }); return out(200, { ok: true, enabled: on });
 }
 
 // ---------- backup message (take_message failed or was never called) ----------
@@ -829,8 +939,9 @@ function postCall(d, raw, headers) {
   // Only phone conversations of the configured phone agent may create or close a call record (never the browser Maya).
   const known = callOf(s, phone.call_sid) || callOf(s, data.conversation_id);
   const phoneAgent = String(s.settings.phoneAgentId || '');
-  if (!known && (!meta.phone_call || (phoneAgent && String(data.agent_id || '') !== phoneAgent))) { save(d, s); return out(200, { ok: true, ignored: 'not_a_phone_call' }); }
-  const c = known || (id ? (s.calls[id] = { id, from: e164(phone.external_number), kind: 'unknown', startedAt: d.now, transfers: 0 }) : null);
+  const outAgent = (outCfg(d) || {}).agentId || '', fromOutAgent = !!outAgent && String(data.agent_id || '') === outAgent;
+  if (!known && (!meta.phone_call || (phoneAgent && String(data.agent_id || '') !== phoneAgent && !fromOutAgent))) { save(d, s); return out(200, { ok: true, ignored: 'not_a_phone_call' }); }
+  const c = known || (id ? (s.calls[id] = fromOutAgent ? { id, to: e164(phone.external_number), from: e164(s.settings.mayaNumber), kind: 'outbound', startedAt: d.now, transfers: 0 } : { id, from: e164(phone.external_number), kind: 'unknown', startedAt: d.now, transfers: 0 }) : null);
   if (!c) { save(d, s); return out(200, { ok: true, ignored: true }); }
   // A retried delivery is re-signed with a new timestamp, so the replay key differs: dedupe per call as well,
   // otherwise the cost would be counted twice.
@@ -840,11 +951,12 @@ function postCall(d, raw, headers) {
   c.durationSec = Number(meta.call_duration_secs) || c.durationSec || 0;
   const cost = Number(meta.cost_fiat ?? meta.cost_usd); c.costUsd = Number.isFinite(cost) && cost >= 0 ? cost : (c.costUsd || 0);
   s.usage.costMonthUsd += c.costUsd || 0;
+  if (c.kind === 'outbound') { s.usage.outCostMonthUsd = (s.usage.outCostMonthUsd || 0) + (c.costUsd || 0); for (const x of Object.values(s.dials || {})) if (x.callId === c.id) x.settled = true; }
   c.summary = maskText(String((data.analysis && data.analysis.transcript_summary) || '').slice(0, 2000));
   c.transcript = Array.isArray(data.transcript) ? maskTurns(data.transcript.slice(0, 200).map((t) => ({ role: t.role === 'agent' ? 'agent' : 'user', text: String(t.message || '').slice(0, 1000) }))) : [];
   c.conversationId = data.conversation_id || '';
   markOk(d, s, 'post');
-  if (!c.messageId) recoverMessage(d, s, c, data);
+  if (!c.messageId && c.kind !== 'outbound') recoverMessage(d, s, c, data);
   save(d, s); log(d, { ev: 'tel_post_call', sec: c.durationSec });
   return out(200, { ok: true });
 }
@@ -880,6 +992,7 @@ async function sweep(d) {
     } else if (age > LIMITS.maxCallSec * 1000 + HANGUP_GRACE_MS) {
       c.state = 'ended'; c.endedAt = d.now; c.endReason = 'agent_limit'; log(d, { ev: 'tel_overrun_agent_limit' });
       healthEvent(d, s, 'post_call_missing'); // a working post-call webhook would have closed this call long ago
+      if (c.kind === 'outbound') { try { await d.push({ title: '⚠️ שיחה יוצאת חרגה ממגבלת הזמן', body: 'בדוק בספק הטלפוניה ובהיסטוריה.', url: '/telephony', tag: 'tel-out-overrun-' + String(c.id).slice(-8) }); } catch { /* alert is best effort */ } }
     }
   }
   if (!isOff(d)) { const r = readiness(d, s); if (!(r.toolToken && r.webhookSecret && r.mayaNumber && r.phoneAgentId)) healthEvent(d, s, 'config_broken'); }
@@ -899,7 +1012,7 @@ function overview(d) {
   const g = ownerOk(d, true); if (g) return g;
   const s = load(d); save(d, s);
   const calls = Object.values(s.calls).sort((a, b) => b.startedAt - a.startedAt).map((c) => ({ id: c.id, from: c.from, to: c.to, kind: c.kind, name: c.callerName || c.contactName || '', reason: c.reason || '', state: c.state, startedAt: c.startedAt, durationSec: c.durationSec || 0, costUsd: c.costUsd || 0, summary: c.summary || '', decision: c.decision && c.decision.state === 'pending' && d.now <= c.decision.expiresAt ? { id: c.decision.id, expiresAt: c.decision.expiresAt } : null, transferBlocked: c.transferBlocked || '' }));
-  return out(200, { voiceDiag: { enabled: !vdiagOff(d), sessions: Array.isArray(s.vdiag) ? s.vdiag.length : 0 }, triage: { enabled: !triageOff(d) }, history: { enabled: !histOff(d), deleteEnabled: (() => { try { return typeof d.historyDeleteOn === 'function' && !!d.historyDeleteOn(); } catch { return false; } })() }, browserMessages: { enabled: !browserOff(d), agentConfigured: !!s.settings.browserAgentId, pending: s.pending.filter((p) => p.state === 'pending').length, unverified: s.pending.filter((p) => p.state === 'unverified').length }, pendingMessages: s.pending.slice().sort((a, b) => b.at - a.at).map((p) => ({ id: p.id, at: p.at, name: p.name, callback: p.callback, subject: p.subject, urgency: p.urgency, text: p.text, state: p.state, tries: p.tries, nextAt: p.state === 'pending' ? p.nextAt : 0, deleteAt: p.at + LIMITS.retentionDays * 86400000, lastResult: p.lastResult || '' })), enabled: !isOff(d), provider: d.adapter && d.adapter.name ? d.adapter.name : 'none', capabilities: d.adapter && d.adapter.capabilities ? d.adapter.capabilities() : {}, limits: LIMITS, usage: s.usage, settings: s.settings, contacts: s.contacts, calls, messages: s.messages.slice().sort((a, b) => b.at - a.at).map((m) => (m.category ? m : { ...m, category: 'message', action: m.action || '' })), health: healthView(d, s) });
+  return out(200, { outbound: { enabled: !outOff(d), configured: canPlace(d), monthSpentUsd: Number(((s.usage.outCostMonthUsd || 0)).toFixed(4)), monthlyBudgetUsd: LIMITS.outMonthlyBudgetUsd }, voiceDiag: { enabled: !vdiagOff(d), sessions: Array.isArray(s.vdiag) ? s.vdiag.length : 0 }, triage: { enabled: !triageOff(d) }, history: { enabled: !histOff(d), deleteEnabled: (() => { try { return typeof d.historyDeleteOn === 'function' && !!d.historyDeleteOn(); } catch { return false; } })() }, browserMessages: { enabled: !browserOff(d), agentConfigured: !!s.settings.browserAgentId, pending: s.pending.filter((p) => p.state === 'pending').length, unverified: s.pending.filter((p) => p.state === 'unverified').length }, pendingMessages: s.pending.slice().sort((a, b) => b.at - a.at).map((p) => ({ id: p.id, at: p.at, name: p.name, callback: p.callback, subject: p.subject, urgency: p.urgency, text: p.text, state: p.state, tries: p.tries, nextAt: p.state === 'pending' ? p.nextAt : 0, deleteAt: p.at + LIMITS.retentionDays * 86400000, lastResult: p.lastResult || '' })), enabled: !isOff(d), provider: d.adapter && d.adapter.name ? d.adapter.name : 'none', capabilities: d.adapter && d.adapter.capabilities ? d.adapter.capabilities() : {}, limits: LIMITS, usage: s.usage, settings: s.settings, contacts: s.contacts, calls, messages: s.messages.slice().sort((a, b) => b.at - a.at).map((m) => (m.category ? m : { ...m, category: 'message', action: m.action || '' })), health: healthView(d, s) });
 }
 function setConfig(d, body) {
   const g = ownerOk(d); if (g) return g;
@@ -1189,4 +1302,4 @@ function historyDelete(d, body) {
   })();
 }
 
-module.exports = { triageAiRefine, TRIAGE_AI, analyzeText, decideUrgency, applyTriage, messageEdit, triageNotify, TRIAGE, TRIAGE_CATS, TRIAGE_ACTIONS, _resetTriageMemory, HE, hebRatio, toHebrew, maskText, maskTurns, scrubState, HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, takeBrowserMessage, pendingAction, sweepPending, classifyConv, parseConversation, historyList, historyGet, historyAudio, historyDelete, HIST, _resetHistoryMemory, decide, dialRequest, dialConfirm, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, voiceDiagPost, voiceDiagList, voiceDiagClear, voiceDiagSwitch, VDIAG, mockAdapter, twilioAdapter, sipAdapter };
+module.exports = { triageAiRefine, TRIAGE_AI, analyzeText, decideUrgency, applyTriage, messageEdit, triageNotify, TRIAGE, TRIAGE_CATS, TRIAGE_ACTIONS, _resetTriageMemory, HE, hebRatio, toHebrew, maskText, maskTurns, scrubState, HEALTH, _resetHealthMemory, LIMITS, e164, twilioSignature, init, screen, checkDecision, takeMessage, takeBrowserMessage, pendingAction, sweepPending, classifyConv, parseConversation, historyList, historyGet, historyAudio, historyDelete, HIST, _resetHistoryMemory, decide, dialRequest, dialConfirm, dialResolve, parseDialCommand, setOutSwitch, elevenSipOutbound, outCfg, postCall, twilioStatus, sweep, overview, setConfig, remove, setSwitch, voiceDiagPost, voiceDiagList, voiceDiagClear, voiceDiagSwitch, VDIAG, mockAdapter, twilioAdapter, sipAdapter };
