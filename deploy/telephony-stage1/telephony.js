@@ -19,6 +19,7 @@ const LIMITS = Object.freeze({
   monthlyBudgetUsd: 20,
   dialsPerDay: 5,
   outMonthlyBudgetUsd: 10,   // v3.9: outbound calls have their own monthly budget on top of the overall one
+  outCallReserveUsd: 1,      // v3.9: reserved against the budgets from the moment a call is dialed until its real cost arrives (24 h at most)
   redialGuardMs: 600000,     // v3.9: no second dial to the same number this soon (retries, double taps, an unknown first result)
   decisionTtlMs: 120000,     // an owner decision request is valid this long
   dialApprovalTtlMs: 120000, // an outbound dial approval is valid this long
@@ -597,6 +598,23 @@ function dialResolve(d, body) {
   if (ok.length === 1) return out(200, { status: 'ok', to: e164(ok[0].c.number), name: ok[0].c.name, known: true });
   return out(200, { status: 'ambiguous', options: ok.slice(0, 6).map((x) => ({ to: e164(x.c.number), name: x.c.name })) });
 }
+// Budget guard that does not wait for the provider's final cost: every dial that is not settled yet reserves outCallReserveUsd.
+function reservedUsd(s, now) { return Object.values(s.dials || {}).filter((x) => ['dialing', 'placed', 'unknown'].includes(x.state) && !x.settled && now - (x.dialedAt || 0) < 86400000).length * LIMITS.outCallReserveUsd; }
+function budgetLeft(s, now) { const r = reservedUsd(s, now); return s.usage.costMonthUsd + r + LIMITS.outCallReserveUsd <= LIMITS.monthlyBudgetUsd && (s.usage.outCostMonthUsd || 0) + r + LIMITS.outCallReserveUsd <= LIMITS.outMonthlyBudgetUsd; }
+// The call length is enforced by the outbound agent's own max duration at ElevenLabs (SIP has no server hang-up). Before every dial the
+// server READS that setting and refuses unless it is a number within the limit: unreadable, missing or too long = no call (fail closed).
+async function verifyOutboundDuration(d) {
+  const cfg = outCfg(d); if (!cfg) return false;
+  let key = ''; try { key = String(d.readElevenKey() || '').trim(); } catch { return false; }
+  if (!key) return false;
+  const f = d.fetch || globalThis.fetch, ctrl = typeof AbortController === 'function' ? new AbortController() : null, t = ctrl ? setTimeout(() => ctrl.abort(), 15000) : null;
+  try {
+    const r = await f('https://api.elevenlabs.io/v1/convai/agents/' + encodeURIComponent(cfg.agentId), { headers: { 'xi-api-key': key }, signal: ctrl ? ctrl.signal : undefined });
+    if (!r.ok) return false;
+    const j = await r.json(), m = Number(j && j.conversation_config && j.conversation_config.conversation && j.conversation_config.conversation.max_duration_seconds);
+    return Number.isFinite(m) && m > 0 && m <= LIMITS.maxCallSec;
+  } catch { return false; } finally { if (t) clearTimeout(t); }
+}
 function dialRequest(d, body) {
   const g = ownerOk(d); if (g) return g;
   if (isOff(d)) return out(503, { error: 'disabled' });
@@ -608,7 +626,7 @@ function dialRequest(d, body) {
   const ct = contactOf(s, to); if (ct && ct.kind === 'blocked') return out(403, { error: 'blocked_number' });
   if (!canPlace(d)) return out(409, { error: 'outbound_not_configured' });
   if (s.usage.dialsToday >= LIMITS.dialsPerDay) return out(429, { error: 'dial_limit' });
-  if (s.usage.costMonthUsd >= LIMITS.monthlyBudgetUsd || (s.usage.outCostMonthUsd || 0) >= LIMITS.outMonthlyBudgetUsd) return out(429, { error: 'budget' });
+  if (!budgetLeft(s, d.now)) return out(429, { error: 'budget' });
   const id = crypto.randomUUID();
   s.dials[id] = { id, toHash: sha(to), to, name: ct ? String(ct.name || '').slice(0, 80) : '', purpose: maskText(String((body && body.purpose) || '').slice(0, 300)), createdAt: d.now, expiresAt: d.now + LIMITS.dialApprovalTtlMs, state: 'awaiting_confirm' };
   save(d, s);
@@ -625,10 +643,16 @@ async function dialConfirm(d, body) {
   if (sha(e164(body && body.to)) !== a.toHash) return out(409, { error: 'number_mismatch' });
   if (!canPlace(d)) return out(409, { error: 'outbound_not_configured' });
   if (s.usage.dialsToday >= LIMITS.dialsPerDay) return out(429, { error: 'dial_limit' });
-  if (s.usage.costMonthUsd >= LIMITS.monthlyBudgetUsd || (s.usage.outCostMonthUsd || 0) >= LIMITS.outMonthlyBudgetUsd) return out(429, { error: 'budget' });
+  if (!budgetLeft(s, d.now)) return out(429, { error: 'budget' });
   if (active(s).length >= LIMITS.maxConcurrent) return out(409, { error: 'busy' });
+  if (!adapterCaps(d).outbound && !(await verifyOutboundDuration(d))) return out(409, { error: 'duration_unverified' });
   if (Object.values(s.dials).some((x) => x.id !== a.id && x.toHash === a.toHash && ['dialing', 'placed', 'unknown'].includes(x.state) && d.now - (x.dialedAt || 0) < LIMITS.redialGuardMs)) return out(409, { error: 'recent_dial' });
-  a.state = 'dialing'; a.dialedAt = d.now; s.usage.dialsToday += 1; save(d, s); // consume BEFORE the provider call: a double click cannot dial twice
+  { const f2 = load(d), a3 = f2.dials[a.id]; // the verification above awaited: decide again on the CURRENT state
+    if (!a3 || a3.state !== 'awaiting_confirm') return out(409, { error: 'used' });
+    if (f2.usage.dialsToday >= LIMITS.dialsPerDay) return out(429, { error: 'dial_limit' });
+    if (!budgetLeft(f2, d.now)) return out(429, { error: 'budget' });
+    if (active(f2).length >= LIMITS.maxConcurrent) return out(409, { error: 'busy' });
+    a3.state = 'dialing'; a3.dialedAt = d.now; f2.usage.dialsToday += 1; save(d, f2); } // consume BEFORE the provider call: a double click cannot dial twice
   let r = null, threw = false;
   try { r = adapterCaps(d).outbound ? await d.adapter.dial({ to: a.to, purpose: a.purpose, name: a.name }) : await elevenSipOutbound(d, a); } catch { threw = true; }
   const s2 = load(d), a2 = s2.dials[a.id] || a; // the state may have changed while the provider call was open
@@ -927,7 +951,7 @@ function postCall(d, raw, headers) {
   c.durationSec = Number(meta.call_duration_secs) || c.durationSec || 0;
   const cost = Number(meta.cost_fiat ?? meta.cost_usd); c.costUsd = Number.isFinite(cost) && cost >= 0 ? cost : (c.costUsd || 0);
   s.usage.costMonthUsd += c.costUsd || 0;
-  if (c.kind === 'outbound') s.usage.outCostMonthUsd = (s.usage.outCostMonthUsd || 0) + (c.costUsd || 0);
+  if (c.kind === 'outbound') { s.usage.outCostMonthUsd = (s.usage.outCostMonthUsd || 0) + (c.costUsd || 0); for (const x of Object.values(s.dials || {})) if (x.callId === c.id) x.settled = true; }
   c.summary = maskText(String((data.analysis && data.analysis.transcript_summary) || '').slice(0, 2000));
   c.transcript = Array.isArray(data.transcript) ? maskTurns(data.transcript.slice(0, 200).map((t) => ({ role: t.role === 'agent' ? 'agent' : 'user', text: String(t.message || '').slice(0, 1000) }))) : [];
   c.conversationId = data.conversation_id || '';
@@ -968,6 +992,7 @@ async function sweep(d) {
     } else if (age > LIMITS.maxCallSec * 1000 + HANGUP_GRACE_MS) {
       c.state = 'ended'; c.endedAt = d.now; c.endReason = 'agent_limit'; log(d, { ev: 'tel_overrun_agent_limit' });
       healthEvent(d, s, 'post_call_missing'); // a working post-call webhook would have closed this call long ago
+      if (c.kind === 'outbound') { try { await d.push({ title: '⚠️ שיחה יוצאת חרגה ממגבלת הזמן', body: 'בדוק בספק הטלפוניה ובהיסטוריה.', url: '/telephony', tag: 'tel-out-overrun-' + String(c.id).slice(-8) }); } catch { /* alert is best effort */ } }
     }
   }
   if (!isOff(d)) { const r = readiness(d, s); if (!(r.toolToken && r.webhookSecret && r.mayaNumber && r.phoneAgentId)) healthEvent(d, s, 'config_broken'); }

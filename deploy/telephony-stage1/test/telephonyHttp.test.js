@@ -106,6 +106,8 @@ test('HTTP: telephony routes of the real server.js over HTTP (off by default, au
     assert.strictEqual((await req(port, 'POST', '/api/tel/twilio/status', { headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-twilio-signature': 'forged' }, body: form })).status, 401);
     assert.strictEqual((await req(port, 'POST', '/api/tel/twilio/status', { headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-twilio-signature': tsig }, body: form })).status, 200);
     // outbound dial over HTTP: two steps, bound to the number, goes to ElevenLabs outbound API with the server key (never returned)
+    assert.strictEqual((await req(port, 'POST', '/api/tel/dial/request', { headers: OWNER(port), body: J({ to: '050-6666666' }) })).body.error, 'outbound_disabled', 'v3.9: outbound has its own switch (absent = OFF)');
+    fs.writeFileSync(path.join(h.data, 'tel-out-on'), '');
     const rq = await req(port, 'POST', '/api/tel/dial/request', { headers: OWNER(port), body: J({ to: '050-6666666', purpose: 'תור' }) });
     assert.strictEqual(rq.status, 200);
     assert.strictEqual((await req(port, 'POST', '/api/tel/dial/confirm', { headers: OWNER(port), body: J({ approval_id: rq.body.approval_id, to: '050-7777777' }) })).body.error, 'number_mismatch');

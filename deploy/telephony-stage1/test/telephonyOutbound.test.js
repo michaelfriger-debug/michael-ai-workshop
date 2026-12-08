@@ -7,7 +7,7 @@ const T0 = Date.UTC(2026, 11, 8, 9, 0, 0);
 const CFG = { agentId: 'agent_outbound1234', agentPhoneNumberId: 'phnum_abcdef123456' };
 function env(over = {}) {
   const st = { v: null, logs: [], fetches: [], out: !!over.outOn, sw: [] };
-  const fetch = over.fetch || (async (url, o) => { st.fetches.push({ url, o, body: JSON.parse(o.body) }); return { ok: true, json: async () => ({ success: true, conversation_id: 'conv_' + st.fetches.length, sip_call_id: 'sip1' }) }; });
+  const fetch = over.fetch || (async (url, o) => { if (o && !o.body) { st.checks = (st.checks || 0) + 1; return { ok: true, json: async () => ({ conversation_config: { conversation: { max_duration_seconds: st.maxDur ?? 120 } } }) }; } st.fetches.push({ url, o, body: JSON.parse(o.body) }); return { ok: true, json: async () => ({ success: true, conversation_id: 'conv_' + st.fetches.length, sip_call_id: 'sip1' }) }; });
   const d = { now: T0, headers: {}, readGatewayToken: () => GW, readToolToken: () => 't'.repeat(40), readWebhookSecret: () => 'whsec_' + 'w'.repeat(30),
     killed: () => false, outKilled: () => !st.out, setOutSwitch: (on) => { st.out = on; st.sw.push(on); },
     readOutboundCfg: () => ('cfg' in over ? over.cfg : CFG), readElevenKey: () => 'xi-key', fetch,
@@ -90,13 +90,14 @@ test('refusals: blocked, Maya herself, bad number, not configured, daily limit, 
   assert.strictEqual(e.st.fetches.length + nc.st.fetches.length + b.st.fetches.length, 0);
 });
 test('provider failure consumes the approval, no automatic retry; same number blocked for 10 minutes', async () => {
-  const e = env({ outOn: true, fetch: async (u, o) => { e.st.fetches.push(1); return { ok: false, json: async () => ({}) }; } }); conf(e); const o = own(e.d);
+  const e = env({ outOn: true, fetch: async (u, o) => { if (!o.body) return { ok: true, json: async () => ({ conversation_config: { conversation: { max_duration_seconds: 120 } } }) }; e.st.fetches.push(1); return { ok: false, json: async () => ({}) }; } }); conf(e); const o = own(e.d);
   const id = T.dialRequest(o, { to: '0504444444' }).body.approval_id;
   assert.strictEqual((await T.dialConfirm(o, { approval_id: id, to: '0504444444' })).status, 502);
   assert.strictEqual((await T.dialConfirm(o, { approval_id: id, to: '0504444444' })).body.error, 'used'); assert.strictEqual(e.st.fetches.length, 1);
 });
 test('unknown result (network error / success without id): state unknown, 502, a new approval for the same number is refused for 10 minutes', async () => {
-  for (const f of [async () => { throw new Error('socket hang up'); }, async () => ({ ok: true, json: async () => ({ success: true }) })]) {
+  const okGet = { ok: true, json: async () => ({ conversation_config: { conversation: { max_duration_seconds: 120 } } }) };
+  for (const f of [async (u, o) => { if (!o.body) return okGet; throw new Error('socket hang up'); }, async (u, o) => (!o.body ? okGet : { ok: true, json: async () => ({ success: true }) })]) {
     const e = env({ outOn: true, fetch: f }); conf(e); const o = own(e.d);
     const id = T.dialRequest(o, { to: '0504444444' }).body.approval_id;
     const r = await T.dialConfirm(o, { approval_id: id, to: '0504444444' }); assert.strictEqual(r.body.error, r.status === 502 && 'provider_unknown'); 
@@ -125,4 +126,34 @@ test('setOutSwitch: off always works; on needs Maya number and a way to dial', (
   assert.strictEqual(T.setOutSwitch(o, { on: false }).status, 200); assert.strictEqual(e.st.out, false);
   const nc = env({ cfg: null }); conf(nc); assert.strictEqual(T.setOutSwitch(own(nc.d), { on: true }).body.error, 'not_configured');
   assert.strictEqual(T.overview(own(e.d)).body.outbound.enabled, false);
+});
+
+test('call length is enforced fail-closed: the agent max duration is read before every dial; missing, too long, error or unreadable = no call and the approval is not spent', async () => {
+  for (const mode of ['missing', 'long', 'http', 'throw']) {
+    const e = env({ outOn: true, fetch: async (u, o) => { if (!o.body) { if (mode === 'throw') throw new Error('net'); if (mode === 'http') return { ok: false, json: async () => ({}) }; return { ok: true, json: async () => ({ conversation_config: { conversation: mode === 'long' ? { max_duration_seconds: 900 } : {} } }) }; } e.st.fetches.push(1); return { ok: true, json: async () => ({ success: true, conversation_id: 'c' }) }; } });
+    conf(e); const o = own(e.d), id = T.dialRequest(o, { to: '0504444444' }).body.approval_id;
+    const r = await T.dialConfirm(o, { approval_id: id, to: '0504444444' });
+    assert.strictEqual(r.body.error, 'duration_unverified', mode); assert.strictEqual(e.st.fetches.length, 0, mode); assert.strictEqual(e.st.v.usage.dialsToday, 0); assert.strictEqual(e.st.v.dials[id].state, 'awaiting_confirm');
+  }
+  const ok = env({ outOn: true }); ok.st.maxDur = 300; conf(ok); const o2 = own(ok.d), id2 = T.dialRequest(o2, { to: '0504444444' }).body.approval_id;
+  assert.strictEqual((await T.dialConfirm(o2, { approval_id: id2, to: '0504444444' })).status, 200); assert.strictEqual(ok.st.checks, 1);
+});
+test('budget holds before the real cost arrives: each unsettled dial reserves $1, so an unreported call cannot be followed by an overspend', async () => {
+  const e = env({ outOn: true }); conf(e); const o = own(e.d); e.st.v.usage.month = '2026-12'; e.st.v.usage.outCostMonthUsd = 8.5; e.st.v.usage.costMonthUsd = 8.5; e.st.v.usage.day = '2026-12-08';
+  const a = T.dialRequest(o, { to: '0504444444' }).body.approval_id; assert.strictEqual((await T.dialConfirm(o, { approval_id: a, to: '0504444444' })).status, 200);
+  e.st.v.calls = {}; // the call ended without any post-call report (cost unknown)
+  assert.strictEqual(T.dialRequest(own(e.d), { to: '0525555555' }).body.error, 'budget', '8.5 + 1 reserved + 1 for the next = 10.5 > 10');
+  e.d.now += 25 * 3600000; e.st.v.usage.day = '2026-12-09'; e.st.v.usage.month = '2026-12'; // reservation expires after 24 h
+  assert.strictEqual(T.dialRequest(own(e.d), { to: '0525555555' }).status, 200);
+});
+test('a provider-unknown dial is never retried by the system (sweep, overview and later requests dial nothing); an overrunning outbound call raises an alert', async () => {
+  const pushes = [];
+  const e = env({ outOn: true, d: { push: async (p) => { pushes.push(p); } }, fetch: async (u, o) => { if (!o.body) return { ok: true, json: async () => ({ conversation_config: { conversation: { max_duration_seconds: 120 } } }) }; e.st.fetches.push(1); throw new Error('timeout'); } });
+  conf(e); const o = own(e.d), id = T.dialRequest(o, { to: '0504444444' }).body.approval_id;
+  assert.strictEqual((await T.dialConfirm(o, { approval_id: id, to: '0504444444' })).body.error, 'provider_unknown');
+  await T.sweep(e.d); T.overview(o); e.d.now += 700000; await T.sweep(e.d); T.overview(own(e.d));
+  assert.strictEqual(e.st.fetches.length, 1, 'exactly one dial attempt, ever');
+  const e2 = env({ outOn: true, d: { push: async (p) => { pushes.push(p); } } }); conf(e2); const o2 = own(e2.d);
+  const id2 = T.dialRequest(o2, { to: '0504444444' }).body.approval_id; await T.dialConfirm(o2, { approval_id: id2, to: '0504444444' });
+  e2.d.now += (300 + 100) * 1000; await T.sweep(e2.d); assert.ok(pushes.some((p) => /חרגה/.test(p.title))); assert.ok(Object.values(e2.st.v.calls).every((c) => c.state === 'ended'));
 });
