@@ -27,3 +27,4 @@
 - Voice-call avatar (components/app/VoiceAvatar) is an inline SVG face above the composer driven only by existing voice phase; mouth motion is a rhythm, not audio analysis — no extra cost or API and keeps calls inside chat.
 - Telephony quick whispers use page-memory preparation only; selecting a preset fills an unsent draft. Live whisper, transcript, takeover and durable preset storage stay disconnected until VPS contracts are verified; never invent endpoints or reuse transfer approval as barge-in.
 - SiteCheck is a user-supplied standalone component at /site-check; its same-origin /api/site-check calls are an explicit API-boundary exception to preserve the supplied implementation without mocks or changes to existing API modules.
+- Telephony call simulator (components/telephony/CallSimulator) is a labelled browser-only practice call scripted from src/mocks/telephonySimulator.ts; it never calls the API, so it cannot be mistaken for live whisper/barge-in.

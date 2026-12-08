@@ -9,6 +9,7 @@ import { getTelOverview, telDecide, telDelete, telMessageEdit, telPendingAction,
 import { cn } from "@/lib/utils";
 import { CallHistory } from "@/components/telephony/CallHistory";
 import { QuickWhispers } from "@/components/telephony/QuickWhispers";
+import { CallSimulator } from "@/components/telephony/CallSimulator";
 import { DEFAULT_QUICK_WHISPERS } from "@/lib/telephonyWhispers";
 import { MessageList } from "@/components/telephony/MessageList";
 import { VoiceDiagLogs } from "@/components/telephony/VoiceDiagLogs";
@@ -92,6 +93,7 @@ export function TelephonyPage() {
               ))}
             </nav>
 
+            {tab === "calls" && <CallSimulator whispers={whispers} />}
             {tab === "calls" && <QuickWhispers whispers={whispers} onChange={setWhispers} />}
             {tab === "calls" && <CallsList calls={data.calls} busy={busy} onDelete={(id) => void act(() => telDelete("call", id), "השיחה נמחקה")} onDeleteAll={() => { if (window.confirm("למחוק את כל ההיסטוריה וההודעות? אי אפשר לשחזר.")) void act(() => telDelete("all_history"), "ההיסטוריה נמחקה"); }} retentionDays={data.limits.retentionDays} />}
             {tab === "messages" && (data.pendingMessages?.length ?? 0) > 0 && (
