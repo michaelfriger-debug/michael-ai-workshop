@@ -11,7 +11,7 @@ function env(over = {}) {
   const d = {
     now: T0, headers: { 'x-tel-tool-token': TOOL },
     readGatewayToken: () => GW, readToolToken: () => TOOL, readWebhookSecret: () => WH, readTwilioAuth: () => TW,
-    killed: () => false, readState: () => (st.v ? JSON.parse(JSON.stringify(st.v)) : null), writeState: (s) => { st.v = JSON.parse(JSON.stringify(s)); },
+    killed: () => false, outKilled: () => false, readState: () => (st.v ? JSON.parse(JSON.stringify(st.v)) : null), writeState: (s) => { st.v = JSON.parse(JSON.stringify(s)); },
     push: async (p) => { st.pushes.push(p); }, log: (e) => st.logs.push(e), adapter, ...over.d,
   };
   return { d, st, adapter };
