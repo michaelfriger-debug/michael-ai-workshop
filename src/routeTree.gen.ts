@@ -21,6 +21,7 @@ import { Route as MemoryRouteImport } from './routes/memory'
 import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as PodcastRouteImport } from './routes/podcast'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as SiteCheckRouteImport } from './routes/site-check'
 import { Route as StoryRouteImport } from './routes/story'
 import { Route as TelephonyRouteImport } from './routes/telephony'
 import { Route as VideoRouteImport } from './routes/video'
@@ -93,6 +94,11 @@ const SettingsRoute = SettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SiteCheckRoute = SiteCheckRouteImport.update({
+  id: '/site-check',
+  path: '/site-check',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const StoryRoute = StoryRouteImport.update({
   id: '/story',
   path: '/story',
@@ -163,6 +169,7 @@ export interface FileRoutesByFullPath {
   '/notifications': typeof NotificationsRoute
   '/podcast': typeof PodcastRoute
   '/settings': typeof SettingsRoute
+  '/site-check': typeof SiteCheckRoute
   '/story': typeof StoryRoute
   '/telephony': typeof TelephonyRoute
   '/video': typeof VideoRoute
@@ -188,6 +195,7 @@ export interface FileRoutesByTo {
   '/notifications': typeof NotificationsRoute
   '/podcast': typeof PodcastRoute
   '/settings': typeof SettingsRoute
+  '/site-check': typeof SiteCheckRoute
   '/story': typeof StoryRoute
   '/telephony': typeof TelephonyRoute
   '/video': typeof VideoRoute
@@ -214,6 +222,7 @@ export interface FileRoutesById {
   '/notifications': typeof NotificationsRoute
   '/podcast': typeof PodcastRoute
   '/settings': typeof SettingsRoute
+  '/site-check': typeof SiteCheckRoute
   '/story': typeof StoryRoute
   '/telephony': typeof TelephonyRoute
   '/video': typeof VideoRoute
@@ -241,6 +250,7 @@ export interface FileRouteTypes {
     | '/notifications'
     | '/podcast'
     | '/settings'
+    | '/site-check'
     | '/story'
     | '/telephony'
     | '/video'
@@ -266,6 +276,7 @@ export interface FileRouteTypes {
     | '/notifications'
     | '/podcast'
     | '/settings'
+    | '/site-check'
     | '/story'
     | '/telephony'
     | '/video'
@@ -291,6 +302,7 @@ export interface FileRouteTypes {
     | '/notifications'
     | '/podcast'
     | '/settings'
+    | '/site-check'
     | '/story'
     | '/telephony'
     | '/video'
@@ -317,6 +329,7 @@ export interface RootRouteChildren {
   NotificationsRoute: typeof NotificationsRoute
   PodcastRoute: typeof PodcastRoute
   SettingsRoute: typeof SettingsRoute
+  SiteCheckRoute: typeof SiteCheckRoute
   StoryRoute: typeof StoryRoute
   TelephonyRoute: typeof TelephonyRoute
   VideoRoute: typeof VideoRoute
@@ -416,6 +429,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/site-check': {
+      id: '/site-check'
+      path: '/site-check'
+      fullPath: '/site-check'
+      preLoaderRoute: typeof SiteCheckRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/story': {
       id: '/story'
       path: '/story'
@@ -509,6 +529,7 @@ const rootRouteChildren: RootRouteChildren = {
   NotificationsRoute: NotificationsRoute,
   PodcastRoute: PodcastRoute,
   SettingsRoute: SettingsRoute,
+  SiteCheckRoute: SiteCheckRoute,
   StoryRoute: StoryRoute,
   TelephonyRoute: TelephonyRoute,
   VideoRoute: VideoRoute,
