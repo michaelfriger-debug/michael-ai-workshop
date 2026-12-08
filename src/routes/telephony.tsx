@@ -124,7 +124,7 @@ export function TelephonyPage() {
             )}
             {tab === "history" && <CallHistory enabled={!!data.history?.enabled} deleteEnabled={!!data.history?.deleteEnabled} />}
             {tab === "contacts" && <Contacts initial={data.contacts} busy={busy} onSave={(list) => void act(() => telSaveConfig({ contacts: list }), "אנשי הקשר נשמרו")} />}
-            {tab === "dial" && <Dial enabled={data.enabled} canDial={!!data.capabilities.outbound || !!data.outbound?.configured} outbound={data.outbound} limit={data.limits.dialsPerDay} used={data.usage.dialsToday} onChanged={() => void load()} />}
+            {tab === "dial" && <Dial calls={data.calls} enabled={data.enabled} canDial={!!data.capabilities.outbound || !!data.outbound?.configured} outbound={data.outbound} limit={data.limits.dialsPerDay} used={data.usage.dialsToday} onChanged={() => void load()} />}
             {tab === "settings" && (
               <>
                 <Settings data={data} busy={busy} onSave={(s) => void act(() => telSaveConfig({ settings: s }), "ההגדרות נשמרו")} />
@@ -220,11 +220,24 @@ function Contacts({ initial, busy, onSave }: { initial: TelContact[]; busy: bool
   );
 }
 
-function Dial({ enabled, canDial, outbound, limit, used, onChanged }: { enabled: boolean; canDial: boolean; outbound?: TelOverview["outbound"]; limit: number; used: number; onChanged: () => void }) {
+/** Outbound call status for the owner. Pending approval is shown by the approval box itself; a lost or unclear result is never retried automatically. */
+function dialStatus(state?: string): { label: string; final: boolean; note?: string } {
+  if (!state || state === "awaiting_owner" || state === "awaiting_confirm") return { label: "ממתין לאישור", final: false };
+  if (state === "ended") return { label: "הסתיים", final: true };
+  if (state === "unknown") return { label: "לא ברור אם השיחה יצאה", final: true, note: "בדוק בהיסטוריה. לא מחייגים שוב בלי אישור חדש." };
+  if (["failed", "timeout", "overrun", "expired", "rejected"].includes(state)) return { label: "נכשל", final: true, note: "לא מחייגים שוב אוטומטית. כדי לנסות שוב צריך אישור חדש." };
+  return { label: "מחייג", final: false };
+}
+function Dial({ calls, enabled, canDial, outbound, limit, used, onChanged }: { calls: TelCall[]; enabled: boolean; canDial: boolean; outbound?: TelOverview["outbound"]; limit: number; used: number; onChanged: () => void }) {
   const [cmd, setCmd] = useState(""); const [to, setTo] = useState(""); const [purpose, setPurpose] = useState("");
   const [options, setOptions] = useState<{ to: string; name: string }[]>([]);
   const [approval, setApproval] = useState<{ id: string; to: string; name: string; until: number } | null>(null);
   const [left, setLeft] = useState(0); const [busy, setBusy] = useState(false);
+  const [placed, setPlaced] = useState<{ id: string; to: string; name: string } | null>(null);
+  const placedCall = placed ? calls.find((c) => c.id === placed.id) : undefined;
+  const st = dialStatus(placedCall?.state);
+  // While a call is in progress the overview is refreshed; nothing here ever dials: a new call always needs a new approval.
+  useEffect(() => { if (!placed || st.final) return; const t = setInterval(() => onChanged(), 4000); return () => clearInterval(t); }, [placed, st.final, onChanged]);
   useEffect(() => { if (!approval) return; const t = setInterval(() => { const l = Math.max(0, Math.ceil((approval.until - Date.now()) / 1000)); setLeft(l); if (l === 0) setApproval(null); }, 500); return () => clearInterval(t); }, [approval]);
   // Nothing is dialed here: this only asks the server for a single-use approval bound to this exact number.
   const request = async (number: string, name = "") => {
@@ -245,7 +258,7 @@ function Dial({ enabled, canDial, outbound, limit, used, onChanged }: { enabled:
   };
   const confirm = async () => {
     if (!approval) return; setBusy(true);
-    try { await telDialConfirm(approval.id, approval.to); toast.success("מאיה מחייגת"); setApproval(null); setTo(""); setCmd(""); setPurpose(""); onChanged(); }
+    try { const r = await telDialConfirm(approval.id, approval.to); toast.success("מאיה מחייגת"); setPlaced({ id: r.call_id, to: approval.to, name: approval.name }); setApproval(null); setTo(""); setCmd(""); setPurpose(""); onChanged(); }
     catch (e) { toast.error(errMsg(e, "החיוג נכשל")); setApproval(null); onChanged(); } finally { setBusy(false); }
   };
   const switchOut = async (on: boolean) => {
@@ -258,6 +271,13 @@ function Dial({ enabled, canDial, outbound, limit, used, onChanged }: { enabled:
   const outOff = !!outbound && !outbound.enabled;
   return (
     <div className="space-y-3">
+      {placed && (
+        <div role="status" aria-label="סטטוס חיוג" className="rounded-xl border border-border p-3 text-sm">
+          <b>{st.label}</b> · {placed.name ? `${placed.name} · ` : ""}<span dir="ltr">{placed.to}</span>
+          {st.note && <p className="text-xs text-muted-foreground">{st.note}</p>}
+          {st.final && <Btn disabled={busy} onClick={() => setPlaced(null)}>סגור</Btn>}
+        </div>
+      )}
       {outbound && (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-border p-3">
           <div className="text-sm"><b>חיוג יוצא: {outbound.enabled ? "פעיל" : "כבוי"}</b><p className="text-xs text-muted-foreground">מאיה מחייגת רק לבקשתך ורק אחרי אישור שלך כאן. החודש: ${outbound.monthSpentUsd.toFixed(2)} מתוך ${outbound.monthlyBudgetUsd}.</p></div>

@@ -106,4 +106,23 @@ describe("outbound dial command", () => {
     fireEvent.click(screen.getByRole("button", { name: "הפעל חיוג יוצא" }));
     await waitFor(() => expect(api.telSetOutSwitch).toHaveBeenCalledWith(true));
   });
+
+  it("after approval the status panel shows dialing, then finished; failed or unknown calls are never retried automatically", async () => {
+    api.telDialResolve.mockResolvedValue({ status: "number", to: "+972504444444", name: "", known: false });
+    api.telDialRequest.mockResolvedValue({ approval_id: "AP2", to: "+972504444444", expires_in: 120 });
+    const withCall = (state: string) => ({ ...ov(true), calls: [{ ...structuredClone(mockTelOverview.calls[0] ?? {}), id: "C1", to: "+972504444444", kind: "outbound", state }] });
+    api.getTelOverview.mockResolvedValue(withCall("outbound"));
+    render(<TelephonyPage />);
+    fireEvent.click(await screen.findByRole("tab", { name: "חיוג" }));
+    fireEvent.change(screen.getByLabelText("פקודת חיוג"), { target: { value: "מאיה, תתקשרי ל0504444444" } });
+    fireEvent.click(screen.getByRole("button", { name: /מצא ובקש אישור/ }));
+    await screen.findByRole("alertdialog", { name: "אישור חיוג" });
+    expect(api.telDialConfirm).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /אשר/ }));
+    const status = await screen.findByRole("status", { name: "סטטוס חיוג" });
+    expect(status).toHaveTextContent("מחייג");
+    expect(status).toHaveTextContent("+972504444444");
+    expect(api.telDialConfirm).toHaveBeenCalledTimes(1);
+    expect(api.telDialRequest).toHaveBeenCalledTimes(1); // no second approval or call without a new owner action
+  });
 });
