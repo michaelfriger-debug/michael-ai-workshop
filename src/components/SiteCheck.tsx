@@ -26,6 +26,23 @@ export default function SiteCheck() {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [report, setReport] = useState<Report | null>(null);
+  const [liveFrame, setLiveFrame] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!running) { setLiveFrame(null); return; }
+    let stopped = false;
+    const id = setInterval(() => {
+      fetch("/api/site-check/live", { credentials: "same-origin" })
+        .then((r) => r.json().then((j) => ({ ok: r.ok, j })))
+        .then(({ ok, j }) => {
+          if (stopped) return;
+          if (ok && j.active === true && j.seq != null) setLiveFrame(`/api/site-check/live/frame?seq=${encodeURIComponent(String(j.seq))}`);
+          else setLiveFrame(null);
+        })
+        .catch(() => {});
+    }, 700);
+    return () => { stopped = true; clearInterval(id); };
+  }, [running]);
 
   useEffect(() => {
     fetch("/api/site-check/sites", { credentials: "same-origin" })
@@ -75,6 +92,13 @@ export default function SiteCheck() {
         {error && <p className="text-sm text-destructive">{error}</p>}
         <p className="text-xs text-muted-foreground">קריאה בלבד · דפדפן נפרד · בלי AI ובלי עלות · מחשב וטלפון</p>
       </div>
+
+      {running && liveFrame && (
+        <div className="rounded-xl border p-2">
+          <p className="mb-1 text-xs text-muted-foreground">תצוגה חיה</p>
+          <img src={liveFrame} alt="תצוגה חיה של הדף" className="w-full rounded-md border" />
+        </div>
+      )}
 
       {report && (
         <>
