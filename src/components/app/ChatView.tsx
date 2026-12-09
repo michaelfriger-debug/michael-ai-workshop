@@ -26,6 +26,8 @@ import { useBrowserTakeover } from "./BrowserTakeover";
 import { liveAgentForModel } from "@/lib/liveBrowser";
 import { VoiceCallButton } from "./VoiceCallButton";
 import { VoiceAvatar } from "./VoiceAvatar";
+import { HermesReminderCard } from "./HermesReminderCard";
+import { parseReminder, type ReminderDraft } from "@/lib/hermesReminders";
 
 /** Shrinks big screenshots/photos before upload (max 1800px, JPEG) so they upload fast and fit model limits. */
 async function shrinkImage(file: File): Promise<File> {
@@ -566,6 +568,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
 }) {
   const takeover = useBrowserTakeover();
   const [messages, setMessages] = useState<CostedMessage[]>(initialMessages);
+  const [reminderDrafts, setReminderDrafts] = useState<Record<number, ReminderDraft>>({});
   const [model, setModelState] = useState(initialModel);
   const [text, setText] = useState("");
   const [pending, setPending] = useState<Attachment[]>([]);
@@ -889,6 +892,11 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
     setMessages(next);
     persist(next);
     setText(""); setPending([]);
+    const reminder = isLocal && effectiveModel === HERMES_MODEL && pending.length === 0 ? parseReminder(t) : null;
+    if (reminder) {
+      setReminderDrafts((drafts) => ({ ...drafts, [next.length - 1]: reminder }));
+      return;
+    }
     const listReply = isLocal && model === HERMES_MODEL && pending.length === 0 ? applyListCommand(parseListCommand(t)) : null;
     if (listReply) {
       const withAnswer = [...next, { role: "assistant" as const, content: listReply, createdAt: Date.now(), model: HERMES_MODEL }];
@@ -1048,8 +1056,8 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
               onSave={(t, resend) => saveEdit(i, t, resend)}
             />
           ) : (
+            <div key={i} className="min-w-0 space-y-3">
             <Bubble
-              key={i}
               m={m}
               openClaw={effectiveModel.startsWith("openclaw:")}
               onRetry={() => retry(i)}
@@ -1057,6 +1065,8 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
                 ? () => { if (isLocal) setEditIdx(i); else { setText(m.content); setMessages((p) => p.slice(0, i)); } }
                 : undefined}
             />
+            {reminderDrafts[i] && <HermesReminderCard draft={reminderDrafts[i]} onCancel={() => setReminderDrafts((drafts) => { const next = { ...drafts }; delete next[i]; return next; })} />}
+            </div>
           ))}
           {thinking && (
             <div className="flex justify-end">{streaming ? <div className="min-w-0 max-w-[92%] rounded-2xl bg-muted px-4 py-3 md:max-w-[75%]">{effectiveModel.startsWith("openclaw:") ? <ThinkingMessage content={streaming} streaming /> : <Markdown>{streaming}</Markdown>}</div> : <div className="rounded-2xl bg-muted px-4 py-3 text-sm text-muted-foreground motion-safe:animate-pulse">חושב...</div>}</div>

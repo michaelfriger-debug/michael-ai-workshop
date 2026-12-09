@@ -1,3 +1,7 @@
+# Hermes reminder approval
+- [x] Add conservative reminder recognition and editable Israel-time approval cards in Hermes chat; 23 focused tests passed. Desktop/mobile browser checks verified demo confirmation, real-host blocking and cancellation, no chat/scheduling/TTS POSTs, no page errors and no horizontal overflow.
+- [ ] Enable real one-shot manager scheduling and verify delivery — waiting for the VPS /api/mgr-create implementation; do not infer ISO support or promise push from successful creation.
+
 # Telephony quick whispers
 - [x] Verify custom preset addition/removal and unsent draft selection: 5 focused tests passed; desktop/mobile browser flows confirmed addition, removal, empty-list recovery, tab retention and zero telephony POSTs. VPS live actions remain unverified; unrelated existing API 404s observed in the localhost preview.
 - [ ] Connect durable presets, live transcript, whisper and barge-in — blocked on verified VPS endpoint contracts; no invented actions or browser persistence.
