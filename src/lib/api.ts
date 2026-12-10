@@ -1108,6 +1108,7 @@ export interface TelOverview {
 }
 const TEL_ERRORS: Record<string, string> = {
   disabled: "שירות הטלפוניה כבוי.", not_configured: "יש להגדיר את המספר של מאיה (ואת המספר שלך אם יש העברת שיחות) לפני ההפעלה.",
+  call_ended: "השיחה הסתיימה, אי אפשר לאשר.",
   expired: "פג תוקף הבקשה.", already_decided: "כבר התקבלה החלטה לשיחה הזו.", stale_decision: "הבקשה התעדכנה. רענן את המסך.",
   number: "מספר טלפון לא תקין.", agent_id: "מזהה סוכנת לא תקין (agent_...).", messageNotify: "בחירת התראות לא תקינה.", contact: "איש קשר לא תקין.", loop_owner_is_maya: "המספר שלך לא יכול להיות המספר של מאיה.",
   loop_dial_self: "אי אפשר לחייג למספר של מאיה.", blocked_number: "המספר חסום.", dial_limit: "הגעת למגבלת החיוגים היומית.",
@@ -1177,6 +1178,18 @@ export async function getTelHistoryAudio(id: string): Promise<Blob> {
 }
 export const telMessageEdit = (id: string, change: { category?: TelCategory; urgency?: TelUrgency; action?: TelAction } | { reset: true }) => telCall<{ ok: boolean }>("/api/tel/message", postJson({ id, ...change }));
 export const telPendingAction = (id: string, action: "accept" | "discard") => telCall<{ ok: boolean }>("/api/tel/pending", postJson({ id, action }));
+
+// ---------- Maya approvals (phone memory stage 2b): owner verification + exact-action approvals. Server routes answer 503 until the feature file exists. ----------
+export type TelVerification = { id: string; callId: string; from: string; name: string; secondsLeft: number };
+export type TelApproval = { id: string; callId: string; action: string; label: string; params: Record<string, string | number | boolean>; summary: string; from: string; secondsLeft: number; bind: string };
+export type TelPending = { now: number; verifications: TelVerification[]; approvals: TelApproval[] };
+export async function getTelPending(): Promise<TelPending> {
+  if (isMockMode()) { const { mockTelPending } = await import("@/mocks/telephony"); return structuredClone(mockTelPending); }
+  return telCall<TelPending>("/api/tel/pending", { cache: "no-store" });
+}
+export const telVerifyDecide = (id: string, action: "approve" | "decline") => telCall<{ ok: boolean; state: string }>("/api/tel/verify/decide", postJson({ id, action }));
+export const telApprovalDecide = (id: string, action: "approve" | "decline") => telCall<{ ok: boolean; state: string }>("/api/tel/approval/decide", postJson({ id, action }));
+export const telVerifyTest = () => telCall<{ ok: boolean; request_id: string; notified: boolean }>("/api/tel/verify/test", postJson({}));
 
 // ---------- War Room: one debate turn = one POST /api/chat with a persona system prompt ----------
 export async function debateTurn(

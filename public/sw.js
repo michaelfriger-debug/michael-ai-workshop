@@ -32,6 +32,8 @@ self.addEventListener("push", (event) => {
     dir: "rtl",
     lang: "he",
     tag: data.tag || undefined,
+    // Urgent requests (Maya approvals): stay on screen until handled; renotify only with a tag (without one showNotification throws).
+    ...(data.urgent === true ? { requireInteraction: true, vibrate: [200, 100, 200], ...(data.tag ? { renotify: true } : {}) } : {}),
     data: { url: data.url || "/" },
   }));
 });

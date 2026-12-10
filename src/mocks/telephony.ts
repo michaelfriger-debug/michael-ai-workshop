@@ -38,3 +38,10 @@ export const mockVoiceDiag: TelVoiceDiagList = {
       events: [{ t: 0, ev: "start" }, { t: 1, ev: "webrtc_try" }, { t: 4, ev: "webrtc_failed", d: "Error" }, { t: 4.1, ev: "websocket_try" }, { t: 5.5, ev: "connected", d: "websocket" }, { t: 6, ev: "audio_received" }] },
   ],
 };
+
+/** Demo approvals (mock mode only; decisions in the demo never leave the page). */
+export const mockTelPending = {
+  now: 0,
+  verifications: [{ id: "v-demo-0001", callId: "CAdemo0001", from: "+972501234567", name: "", secondsLeft: 90 }],
+  approvals: [{ id: "a-demo-0001", callId: "CAdemo0001", action: "send_external_message", label: "שליחת הודעה", params: { to: "דנה", channel: "sms", text: "אאחר ב-10 דקות" }, summary: "לשלוח הודעה לדנה", from: "+972501234567", secondsLeft: 100, bind: "a1b2c3d4e5f60718" }],
+};
