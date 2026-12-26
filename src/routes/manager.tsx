@@ -21,7 +21,10 @@ const PRESETS: { label: string; value: string }[] = [
   { label: "מותאם אישית…", value: "custom" },
 ];
 
-function describe(schedule: string): string {
+// Hermes shows one-time jobs as "once at <date>" in the zone they were created with (often UTC); the exact time is nextRunAt.
+const isOnce = (schedule: string) => /^once\b/i.test(schedule);
+function describe(schedule: string, nextRunAt: string | null = null): string {
+  if (isOnce(schedule)) return nextRunAt ? `פעם אחת: ${when(nextRunAt)}` : "פעם אחת (הסתיימה)";
   const p = PRESETS.find((x) => x.value === schedule);
   if (p) return p.label;
   if (/^\d{4}-\d{2}-\d{2}T/.test(schedule) && Number.isFinite(Date.parse(schedule))) return `פעם אחת: ${when(schedule)}`;
@@ -41,7 +44,7 @@ const newForm = (): Form => ({ name: "", preset: PRESETS[0]!.value, custom: "", 
 function when(iso: string | null): string {
   if (!iso) return "—";
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" });
+  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString("he-IL", { timeZone: "Asia/Jerusalem", dateStyle: "short", timeStyle: "short" });
 }
 
 function ManagerPage() {
@@ -101,7 +104,7 @@ function ManagerPage() {
 
   const edit = (j: ManagerJob) => {
     const known = PRESETS.some((p) => p.value === j.schedule && p.value !== "custom");
-    setForm({ id: j.id, name: j.name, preset: known ? j.schedule : "custom", custom: known ? "" : j.schedule, prompt: j.prompt, deliver: "local" });
+    setForm({ id: j.id, name: j.name, preset: known ? j.schedule : "custom", custom: known ? "" : isOnce(j.schedule) ? j.nextRunAt ?? "" : j.schedule, prompt: j.prompt, deliver: "local" });
     window.scrollTo?.({ top: document.body.scrollHeight, behavior: "smooth" });
   };
 
@@ -141,7 +144,7 @@ function ManagerPage() {
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="truncate font-medium">{j.name}</div>
-                        <div className="text-xs text-muted-foreground">{describe(j.schedule)} · הבא: {when(j.nextRunAt)}</div>
+                        <div className="text-xs text-muted-foreground">{describe(j.schedule, j.nextRunAt)} · הבא: {when(j.nextRunAt)}</div>
                       </div>
                       <span className={cn("shrink-0 rounded-md px-2 py-0.5 text-xs", j.enabled ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-100" : "bg-muted text-muted-foreground")}>
                         {j.enabled ? "פעיל" : "מושהה"}

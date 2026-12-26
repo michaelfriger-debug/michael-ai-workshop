@@ -20,11 +20,22 @@ export function reminderInstant(local: string): Date | null {
   return null;
 }
 
+/** "מחר", "9", "30" -> the Israel wall clock, or "" when that time does not exist. */
+function dayValue(word: string, hour: string, min: string | undefined, now: Date): string {
+  const date = new Date(`${israelLocalTime(now).slice(0, 10)}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + (word === "מחר" ? 1 : word === "מחרתיים" ? 2 : 0));
+  const value = `${date.toISOString().slice(0, 10)}T${hour.padStart(2, "0")}:${min ?? "00"}`;
+  return reminderInstant(value) ? value : "";
+}
+// Questions ("תזכיר לי מה סיכמנו") and repeating requests are not one-time reminders: they go to Hermes like any other message.
+const NOT_ONE_TIME = /^(?:(?:על\s+)?מה|מי|איך|איפה|היכן|מתי|למה|מדוע|כמה|איזה|איזו|אילו|האם|את\s+מה)(?=[\s?]|$)|(?:^|\s)(?:כל\s+(?:יום|בוקר|ערב|לילה|שבוע|חודש|שעה|שנה|\d+|ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת)|מדי\s|בכל\s+(?:יום|בוקר|ערב|שבוע|חודש|שעה))/u;
+
 /** Conservative recognition: incomplete requests open an editable draft, never a guessed schedule. */
 export function parseReminder(text: string, now = new Date()): ReminderDraft | null {
   const match = /^(?:הרמס[,،]?\s*)?תזכיר(?:י)?\s+לי\s+(.+)$/u.exec(text.trim());
   if (!match?.[1]) return null;
   let subject = match[1];
+  if (NOT_ONE_TIME.test(subject)) return null;
   let localTime = "";
   const relative = /^עוד\s+(חצי שעה|שעה|שעתיים|\d+\s*(?:דקות|שעות))\s+(.+)$/u.exec(subject);
   if (relative?.[1] && relative[2]) {
@@ -35,11 +46,12 @@ export function parseReminder(text: string, now = new Date()): ReminderDraft | n
   } else {
     const day = /^(היום|מחר|מחרתיים)\s+(?:בשעה\s*|ב[-־]?\s*)(\d{1,2})(?::(\d{2}))?\s+(.+)$/u.exec(subject);
     if (day?.[1] && day[2] && day[4]) {
-      const date = new Date(`${israelLocalTime(now).slice(0, 10)}T12:00:00Z`);
-      date.setUTCDate(date.getUTCDate() + (day[1] === "מחר" ? 1 : day[1] === "מחרתיים" ? 2 : 0));
-      const value = `${date.toISOString().slice(0, 10)}T${day[2].padStart(2, "0")}:${day[3] ?? "00"}`;
-      if (reminderInstant(value)) localTime = value;
+      localTime = dayValue(day[1], day[2], day[3], now);
       subject = day[4];
+    } else {
+      // The same, with the time at the end: "להתקשר לדנה מחר ב-18:00"
+      const end = /^(.+?)\s+(היום|מחר|מחרתיים)\s+(?:בשעה\s*|ב[-־]?\s*)(\d{1,2})(?::(\d{2}))?[.!]?$/u.exec(subject);
+      if (end?.[1] && end[2] && end[3]) { const value = dayValue(end[2], end[3], end[4], now); if (value) { localTime = value; subject = end[1]; } }
     }
   }
   return { subject: subject.trim(), localTime };

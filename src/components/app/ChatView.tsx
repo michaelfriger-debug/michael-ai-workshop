@@ -907,6 +907,22 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
     }
     void respond(next, pending.map((a) => a.id));
   };
+  const dropReminder = (i: number) => setReminderDrafts((drafts) => { const next = { ...drafts }; delete next[i]; return next; });
+  /** The way out of the card: the original message goes to Hermes like any other. */
+  const sendReminderToHermes = (i: number) => {
+    const m = messages[i];
+    if (!m) return;
+    if (thinking) { toast.error("Hermes עדיין עונה. נסה שוב כשיסיים."); return; }
+    dropReminder(i);
+    const history: CostedMessage[] = i === messages.length - 1 ? messages : [...messages, { ...m, createdAt: Date.now() }];
+    if (history !== messages) { setMessages(history); persist(history); }
+    void respond(history, []);
+  };
+  /** A server-confirmed reminder replaces its card with a message that stays in the chat. */
+  const keepReminder = (i: number, text: string) => {
+    dropReminder(i);
+    setMessages((p) => { const next: CostedMessage[] = [...p, { role: "assistant", content: text, createdAt: Date.now(), model: HERMES_MODEL }]; persist(next); return next; });
+  };
   const retry = (i: number) => {
     if (thinking) return;
     const history = messages.filter((_, j) => j !== i).slice(0, i);
@@ -1065,7 +1081,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
                 ? () => { if (isLocal) setEditIdx(i); else { setText(m.content); setMessages((p) => p.slice(0, i)); } }
                 : undefined}
             />
-            {reminderDrafts[i] && <HermesReminderCard draft={reminderDrafts[i]} onCancel={() => setReminderDrafts((drafts) => { const next = { ...drafts }; delete next[i]; return next; })} />}
+            {reminderDrafts[i] && <HermesReminderCard draft={reminderDrafts[i]} onCancel={() => dropReminder(i)} onSendToHermes={() => sendReminderToHermes(i)} onSaved={(text) => keepReminder(i, text)} />}
             </div>
           ))}
           {thinking && (
