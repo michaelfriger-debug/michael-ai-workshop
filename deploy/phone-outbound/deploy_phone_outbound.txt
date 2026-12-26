@@ -1,0 +1,336 @@
+#!/usr/bin/env bash
+# Outbound calls of Maya (results, Hebrew summary, history, approval card): controlled install + restart in ONE window.
+# The same installer, guard and recovery that were used for the Hermes delivery on 26.12.2026.
+#   bash deploy_phone_outbound.txt --dry-run     reads only. No file, lock, folder, service or data is created or changed
+#   bash deploy_phone_outbound.txt               typed INSTALL, then typed RESTART (10 minutes), otherwise the old files come back by themselves
+#   bash deploy_phone_outbound.txt --recover DIR manual recovery (DIR = the job folder printed at the start)
+#   bash deploy_phone_outbound.txt --close DIR   after a manual recovery: proves that the old code is on disk and running, then removes the boot protection
+# Changes in production: server.js (3 edited lines, 6 new ones) and one new file, phoneOutbound.js.
+# Never touches: telephony.js, inbound calls, WhatsApp, Hermes, flags, ElevenLabs. Outbound dialing must be OFF, and it stays OFF.
+# A call of Maya, or a call state that cannot be read, stops the install. A separate guard process holds the dpkg lock and rolls back if this script dies.
+# Power loss: one temporary boot unit restores the old files before michael-ai starts. It is removed ONLY after a verified success or a verified return to
+# the old code. After a failed recovery it stays, and every boot tries again. It never blocks michael-ai (ordering only, 60 s limit).
+# Recovery replaces a file ONLY if it is byte-for-byte the version this run installed. Nothing is deleted: replaced files are kept in the job folder.
+set -u
+umask 077
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+PKG="${D_PKG:-/root/phone-outbound-stage-20261227}"; APP="${D_APP:-/opt/michael-ai}"; BKR="${D_BK:-/root/agentcore-backups}"; URL="${D_URL:-http://172.17.0.1:3001}"
+CRON="${D_CRON:-/root/.hermes/cron}"; export HD_APP="$APP" HD_CRON="$CRON" PYTHONDONTWRITEBYTECODE=1
+SVC=michael-ai.service; DPKG="${D_DPKG:-/var/lib/dpkg/lock-frontend}"; TTYF="${D_TTY:-/dev/tty}"; DB="${D_DB:-$APP/team-runs.db}"
+T_ANS="${D_T_ANS:-600}"; T_CALL="${D_T_CALL:-300}"; T_UP="${D_T_UP:-90}"; T_STABLE="${D_T_STABLE:-75}"; T_HARD="${D_T_HARD:-3000}"; T_QUIET="${D_T_QUIET:-420}"; T_WATCH="${D_T_WATCH:-5}"; T_CTL="${D_T_CTL:-150}"; TICK="${D_TICK:-3}"
+SV_OLD="${D_SV_OLD:-6b3f0fa5825c02b8abd26bb55590a19dae9e464d9d592c1d2dbd82081e6b2baa}"
+TEL_OLD="${D_TEL_OLD:-43583558a98ee561e375ebc178d8fe160a7ec8889d456497928380ffb566c90b}"; PO_OLD="${D_PO_OLD:-3bfa09873295e45c10d4c5f2b4f20a5ed8dad244a2a968f2989ebb4f695778e5}"
+MOD_NEW=18ee2f4c46827f19f59c30e849561680aa822bbc048af2b4bccbed2c9ac9d91a; PATCH_SHA=3036e077f72efb726ad32acde0b9d86628657f05432828c6df21d4a4829f7740; TOOLS_SHA=0c7487e516ca4d8b428238c06c07ebfa50f5950bfbbf723bd1c2a4f8dbf34ed8
+UNITD="${D_UNITD:-/etc/systemd/system}"; UNIT=phone-outbound-boot-recover.service
+JOB=""; ARMED=0; GPID=""; TL="$PKG/ob_tools.js"
+
+say(){ printf '%s\n' "$*" 2>/dev/null || true; [ -n "$JOB" ] && printf '%s %s\n' "$(date '+%T')" "$*" >> "$JOB/deploy.log" 2>/dev/null; return 0; }
+ok(){ say "  ok  $*"; }
+sha(){ sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
+code(){ curl --noproxy '*' -s -m 8 -o /dev/null -w '%{http_code}' "${@:2}" "$URL$1" 2>/dev/null || true; }
+probe(){ code /api/tel/outbound; }   # without a key: 404 = old code, 401 = new code
+outoff(){ [ ! -e "$APP/data/tel-out-on" ] && [ ! -L "$APP/data/tel-out-on" ]; }
+# A closed terminal must not cut a check in the middle, so checks run in their own session. "restart" does not: Ctrl+C has to stop its watch at once.
+tool(){ if [ "$1" = restart ]; then NODE_NO_WARNINGS=1 node "$TL" "$@" 2>/dev/null; else NODE_NO_WARNINGS=1 setsid -w node "$TL" "$@" 2>/dev/null; fi; }
+prop(){ systemctl show "$SVC" -p "$1" --value 2>/dev/null; }
+healthy(){ [ "$(prop ActiveState)" = active ] && [ "$(code /api/team)" = 200 ]; }
+flags(){ ls "$APP/data" 2>/dev/null | grep -E '^(phone|tel)[a-z-]*-on$|^tel-on$' | tr '\n' ' '; }
+# same definition of an active call as phoneOwner.js; anything unreadable counts as "unknown" and blocks
+calls(){ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(!s||typeof s!=="object")process.exit(3);console.log(Object.values(s.calls||{}).filter(c=>c&&!["ended","rejected"].includes(c.state)&&!["blocked","service_off","service_busy"].includes(c.kind)).length)' "$APP/data/telephony.json" 2>/dev/null || echo unknown; }
+teams(){ [ -f "$DB" ] || { echo 0; return; }; node -e 'const {DatabaseSync}=require("node:sqlite");const d=new DatabaseSync(process.argv[1],{readOnly:true});console.log(d.prepare("SELECT count(*) n FROM runs WHERE ended_at IS NULL AND status IN (\x27running\x27,\x27waiting_approval\x27,\x27queued\x27)").get().n)' "$DB" 2>/dev/null || echo unknown; }
+idle(){ [ "$(calls)" = 0 ] && [ "$(teams)" = 0 ]; }
+pstart(){ awk '{sub(/^.*\) /,"");print $20}' "/proc/$1/stat" 2>/dev/null; }
+same_proc(){ [ -n "$2" ] && [ "$(pstart "$1")" = "$2" ]; }
+setst(){ printf '%s\n' "$1" > "$JOB/state.new" && sync "$JOB/state.new" && mv -f "$JOB/state.new" "$JOB/state" && sync "$JOB"; }
+getst(){ cat "$JOB/state" 2>/dev/null || echo none; }
+final(){ case "$(getst)" in done|rolledback|aborted|failed|restart-pending) return 0;; esac; return 1; }
+val(){ cat "$JOB/$1" 2>/dev/null; }
+want(){ awk -v f="$2" '$2==f{print $1}' "$JOB/$1" 2>/dev/null; }   # $1 = old.sums | new.sums
+unit_text(){ printf '%s\n' '[Unit]' 'Description=Outbound calls: restore the previous files after a crash inside the install window (temporary)' "ConditionPathExists=$JOB/state" "RequiresMountsFor=$JOB $APP" "Before=$SVC" '' '[Service]' 'Type=oneshot' "Environment=PATH=$(dirname "$(command -v node)"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" "ExecStart=/bin/bash $JOB/deploy.sh --boot $JOB" 'TimeoutStartSec=60' '' '[Install]' 'WantedBy=multi-user.target'; }
+arm(){ mkdir -p "$UNITD/multi-user.target.wants" && unit_text > "$JOB/unit" && [ ! -e "$UNITD/$UNIT" ] && cp "$JOB/unit" "$UNITD/$UNIT" && chmod 644 "$UNITD/$UNIT" && ln -sfn "$UNITD/$UNIT" "$UNITD/multi-user.target.wants/$UNIT" && sync "$UNITD/$UNIT" "$UNITD" "$UNITD/multi-user.target.wants"; }
+armed_ok(){ cmp -s "$JOB/unit" "$UNITD/$UNIT" && [ "$(readlink "$UNITD/multi-user.target.wants/$UNIT")" = "$UNITD/$UNIT" ]; }
+# systemd itself knows the unit: it loads this very file (not masked, not overridden), has it enabled for multi-user.target, which this server reaches at boot, and orders it before michael-ai.
+# No daemon-reload: show loads a new unit file by itself, and at boot systemd reads every unit from disk. The live graph (Wants of the target) stays without it until then, on purpose:
+# a reload would also apply unrelated pending changes of other units. Before= in one unit is enough; systemd adds the other side when both are loaded at boot.
+sd_ok(){ [ "$(systemctl show "$UNIT" -p LoadState --value 2>/dev/null)" = loaded ] && [ "$(systemctl show "$UNIT" -p FragmentPath --value 2>/dev/null)" = "$UNITD/$UNIT" ] && [ "$(systemctl is-enabled "$UNIT" 2>/dev/null)" = enabled ] && [ "$(systemctl is-active multi-user.target 2>/dev/null)" = active ] && systemctl show "$UNIT" -p Before --value 2>/dev/null | tr ' ' '\n' | grep -qxF "$SVC"; }
+# who holds the dpkg lock, as the kernel says (0 = nobody). Asked from another process, because a process cannot see its own lock.
+holder(){ python3 -I -c 'import fcntl,struct,sys
+f=open(sys.argv[1],"rb"); r=struct.unpack("hhqqi4x",fcntl.fcntl(f,fcntl.F_GETLK,struct.pack("hhqqi4x",fcntl.F_RDLCK,0,0,0,0))); print(0 if r[0]==fcntl.F_UNLCK else r[4])' "$DPKG" 2>/dev/null; }
+disarm(){ [ -e "$UNITD/$UNIT" ] || return 0; cmp -s "$JOB/unit" "$UNITD/$UNIT" || return 1; rm -f "$UNITD/multi-user.target.wants/$UNIT" "$UNITD/$UNIT"; sync "$UNITD"; [ ! -e "$UNITD/$UNIT" ]; }
+# Restores only our own files. Every replaced file is first kept in $JOB/replaced and checked again, so nothing can be lost.
+restore_files(){
+  local o n cur bad=0
+  o="$(want old.sums server.js)"; n="$(want new.sums server.js)"
+  [ -n "$o" ] && [ "$(sha "$JOB/old/server.js")" = "$o" ] || { say "  הגיבוי פגום"; return 1; }
+  mkdir -p "$JOB/replaced"; rm -f "$APP/server.js.ob-new" "$APP/server.js.ob-rb" "$APP/phoneOutbound.js.ob-new"
+  cur="$(sha "$APP/server.js")"; [ -L "$APP/server.js" ] && cur=link; { [ ! -e "$APP/server.js" ] && [ ! -L "$APP/server.js" ]; } && cur=missing; [ -f "$APP/server.js" ] && [ ! -s "$APP/server.js" ] && cur=missing   # empty = data lost in a power cut
+  if [ "$cur" != "$o" ]; then
+    if [ "$cur" = "$n" ] || [ "$cur" = missing ]; then
+      { [ "$cur" = missing ] || { cp -p "$APP/server.js" "$JOB/replaced/server.js" && [ "$(sha "$JOB/replaced/server.js")" = "$n" ]; }; } && cp -p "$JOB/old/server.js" "$APP/server.js.ob-rb" && sync "$APP/server.js.ob-rb" && mv -f "$APP/server.js.ob-rb" "$APP/server.js" && [ "$(sha "$APP/server.js")" = "$o" ] || { rm -f "$APP/server.js.ob-rb"; say "  server.js לא שוחזר"; bad=1; }
+    else say "  לא נגעתי ב-server.js: הוא שונה על ידי גורם אחר"; bad=1; fi
+  fi
+  # the new module: with the old server.js nobody loads it. Moved aside, not deleted.
+  if [ "$bad" = 0 ] && [ -e "$APP/phoneOutbound.js" ]; then
+    if [ "$(sha "$APP/phoneOutbound.js")" = "$MOD_NEW" ] || [ ! -s "$APP/phoneOutbound.js" ]; then mv -f "$APP/phoneOutbound.js" "$JOB/replaced/phoneOutbound.js" || bad=1; else say "  phoneOutbound.js שונה על ידי גורם אחר ונשאר במקומו. הקוד הקודם לא משתמש בו"; fi
+  fi
+  sync "$APP"; return "$bad"
+}
+fault(){ [ -n "${D_FAULT:-}" ] && [ "$D_FAULT" = "$1" ]; }   # simulation hook only; never set in production
+
+wait_health(){ local e=$((SECONDS+T_UP)); while [ "$SECONDS" -lt "$e" ]; do healthy && return 0; sleep 1; done; return 1; }
+hand(){ say "  הוראות שחזור ידני: $JOB/MANUAL.txt"; armed_ok && say "  הגנת האתחול נשארה פעילה: אם השרת יופעל מחדש, השחזור ינסה שוב לפני עליית השירות" || say "  אזהרה: הגנת האתחול לא פעילה"; }
+
+# Restores the old state whatever step was reached. Safe to run twice and from two processes; only one does the work.
+recover(){
+  local why="$1" st e need=0 n
+  trap '' INT TERM HUP PIPE
+  exec 8>"$JOB/recover.lock"; flock -w 600 8 || return 1
+  if final; then exec 8>&-; return 0; fi
+  TL="$JOB/pkg/ob_tools.js"
+  # Only the restart helper of THIS install is stopped: by the PID and start time that it wrote in this job folder. No process is searched by name.
+  local tp ts; read -r tp ts 2>/dev/null < "$JOB/tool.pid" || tp=""
+  if [ -n "$tp" ] && same_proc "$tp" "${ts:-}"; then kill -KILL "$tp" 2>/dev/null; e=$((SECONDS+5)); while same_proc "$tp" "$ts" && [ "$SECONDS" -lt "$e" ]; do sleep 0.1; done; fi
+  # A restart that systemd is already carrying out, whoever asked for it, is waited for and never cancelled. Not at boot: there michael-ai waits for us.
+  if [ "${BOOT:-0}" = 0 ]; then e=$((SECONDS+T_CTL)); while [ -n "$(prop Job)" ] && [ "$SECONDS" -lt "$e" ]; do sleep 0.3; done; [ -z "$(prop Job)" ] || say "  שים לב: פעולה קודמת של systemd על השירות לא הסתיימה תוך $T_CTL שניות. השחזור ממשיך"; fi
+  st="$(getst)"; say "!! חזרה למצב הקודם. סיבה: $why (שלב: $st)"
+  if fault rec-fail || ! restore_files; then setst failed; say "RESULT: ROLLBACK FAILED. לא כל הקבצים שוחזרו. נדרש טיפול ידני, בלי restart."; hand; exec 8>&-; return 1; fi
+  ok "קוד השרת בגרסה הקודמת"
+  fault rec-kill && [ -z "${ISGUARD:-}" ] && kill -KILL $$
+  fault rec-power && [ -z "${ISGUARD:-}" ] && kill -KILL "$GPID" $$
+  if [ "${BOOT:-0}" = 1 ]; then disarm; setst rolledback; say "RESULT: ROLLED BACK AT BOOT. הקבצים הקודמים שוחזרו לפני עליית השירות."; exec 8>&-; return 0; fi
+  # restart back only if the service may have loaded the new files
+  case "$st" in restarting|verifying) need=1;; esac
+  [ "$(prop MainPID)" = "$(val pid.old)" ] || need=1
+  if [ "$need" = 1 ]; then
+    if healthy; then
+      e=$((SECONDS+T_CALL)); while [ "$(calls)" != 0 ] && [ "$SECONDS" -lt "$e" ]; do sleep "$TICK"; done
+      if [ "$(calls)" != 0 ] && healthy; then setst restart-pending; say "RESULT: FILES RESTORED, RESTART PENDING. יש שיחה פעילה או שמצב השיחות לא ידוע, ולכן השירות לא הופעל מחדש. אחרי השיחה: --recover $JOB"; hand; exec 8>&-; return 1; fi
+    fi
+    timeout -k 5 "$T_CTL" systemctl restart "$SVC" >/dev/null 2>&1 8>&-   # the limit ends only the waiting; the health check below decides
+    if ! wait_health; then setst failed; say "RESULT: ROLLBACK FAILED. הקבצים שוחזרו, אבל השירות לא חזר לפעול."; hand; exec 8>&-; return 1; fi
+    [ "$(probe)" = 404 ] || { setst failed; say "RESULT: ROLLBACK FAILED. השירות לא מריץ את הקוד הקודם."; hand; exec 8>&-; return 1; }
+    ok "השירות הופעל מחדש עם הקוד הקודם ותקין"
+  else ok "השירות לא הופעל מחדש, כי הוא מעולם לא טען את הקוד החדש"; fi
+  disarm || say "  אזהרה: יחידת האתחול הזמנית לא הוסרה: $UNITD/$UNIT"
+  setst rolledback; say "RESULT: ROLLED BACK. המצב הקודם שוחזר ($why)."
+  exec 8>&-; return 0
+}
+
+# ---------- guard: holds the dpkg lock and watches the main process ----------
+if [ "${1:-}" = --guard-lock ]; then   # python takes the lock the way apt does (fcntl) and becomes the guard; the lock survives exec and dies with the process
+  exec python3 -c '
+import fcntl,os,sys
+fd=os.open(sys.argv[1],os.O_RDWR|os.O_CREAT,0o640)
+try: fcntl.lockf(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+except OSError: sys.exit(75)
+os.set_inheritable(fd,True)
+os.execvp("bash",["bash",sys.argv[2],"--guard"]+sys.argv[3:])' "$DPKG" "$SELF" "${@:2}"
+fi
+if [ "${1:-}" = --guard ]; then
+  JOB="$2"; MP="$3"; MS="$4"; ISGUARD=1; trap '' HUP PIPE INT; trap 'exit 0' TERM
+  fault guard-early && kill -KILL $$
+  # ready is written last and in one step: signals are handled, the main process is really there, and the kernel confirms that THIS process holds the lock
+  [ "$(holder)" = "$$" ] && same_proc "$MP" "$MS" || exit 76
+  printf '%s %s\n' "$$" "$(pstart $$)" > "$JOB/guard.new" && sync "$JOB/guard.new" && mv -f "$JOB/guard.new" "$JOB/guard.ready" || exit 76
+  E=$((SECONDS+T_HARD))
+  while ! final; do
+    if ! same_proc "$MP" "$MS"; then sleep 1; final && break; recover "התהליך הראשי נפל"; exit; fi
+    D="$(val deadline)"; if [ -n "$D" ] && [ "$(getst)" = installed ] && [ "$(date +%s)" -gt $((D+T_CALL+60)) ] || [ "$SECONDS" -gt "$E" ]; then kill -KILL "$MP" 2>/dev/null; sleep 1; recover "התהליך הראשי נתקע"; exit; fi
+    sleep 1
+  done
+  exit 0
+fi
+if [ "${1:-}" = --recover ] || [ "${1:-}" = --close ]; then
+  JOB="$(readlink -f "${2:-}")"; case "$JOB" in "$BKR"/phone-outbound-deploy-*) ;; *) JOB=""; say "STOP  תיקייה לא תקינה"; exit 1;; esac
+  [ -f "$JOB/state" ] && [ -d "$JOB/pkg" ] || { say "STOP  אין קובץ מצב"; exit 1; }
+  if [ "$1" = --close ]; then
+    case "$(getst)" in failed|restart-pending) ;; *) say "אין מה לסגור (מצב: $(getst))"; exit 0;; esac
+    [ "$(sha "$APP/server.js")" = "$(want old.sums server.js)" ] && healthy && [ "$(probe)" = 404 ] || { say "STOP  הקוד הקודם לא נמצא בדיסק, או שהשירות לא מריץ אותו. הגנת האתחול נשארת"; exit 1; }
+    TL="$JOB/pkg/ob_tools.js"; disarm || { say "STOP  הגנת האתחול לא הוסרה"; exit 1; }; setst rolledback; say "RESULT: CLOSED. הקוד הקודם פעיל, והגנת האתחול הוסרה."; exit 0
+  fi
+  case "$(getst)" in failed|restart-pending) setst verifying;; esac
+  if [ "$(getst)" = done ] && [ "${3:-}" = --undo-installed ]; then UNDO=1; setst verifying; fi   # the install succeeded, and the owner decided to go back later
+  if final; then say "אין מה לשחזר (מצב: $(getst))"; exit 0; fi
+  recover "שחזור ידני"; exit
+fi
+if [ "${1:-}" = --boot ]; then   # run by the temporary unit, before michael-ai starts; never fails the boot
+  JOB="${2:-}"; [ -f "$JOB/state" ] || exit 0; BOOT=1
+  if [ "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)" = "$(val boot.id)" ] && [ -z "${D_BOOTSIM:-}" ]; then exit 0; fi
+  case "$(getst)" in done|rolledback|aborted) disarm; exit 0;; failed|restart-pending) setst verifying;; esac   # an unfinished recovery is tried again at every boot
+  recover "השרת עלה מחדש לפני שההתקנה או השחזור הושלמו"
+  exit 0
+fi
+DRY=0; [ "${1:-}" = --dry-run ] && { DRY=1; shift; }
+[ $# = 0 ] || { say "STOP  אפשרות לא מוכרת"; exit 1; }
+
+# ---------- main ----------
+nothing(){ [ "$DRY" = 1 ] && say "RESULT: DRY RUN STOPPED. ההתקנה לא הייתה מתחילה. לא שונה דבר." || say "RESULT: STOPPED. לא הותקן דבר ולא בוצע restart."; }
+stop(){ say "STOP  $*"; if [ "$ARMED" = 1 ]; then recover "$*"; else [ -n "$JOB" ] && setst aborted; nothing; fi; exit 1; }
+onsig(){ trap '' INT TERM HUP PIPE; if [ "$ARMED" = 1 ]; then recover "$1"; else [ -n "$JOB" ] && setst aborted; nothing; fi; exit 130; }
+trap 'onsig "עצירה ידנית"' INT TERM; trap 'onsig "החיבור למסוף נותק"' HUP; trap '' PIPE
+guard_ok(){ same_proc "$GPID" "$GS"; }
+guard_full(){ guard_ok && [ "$(cat "$JOB/guard.ready" 2>/dev/null)" = "$GPID $GS" ] && [ "$(holder)" = "$GPID" ]; }   # alive, the same process, and holding the lock now
+# $1 word, $2 limit in seconds, $3 = 1 to watch the service while waiting. 0 = typed, 1 = NO, 2 = timeout, 3 = something changed
+ask(){ local w="$1" e=$((SECONDS+$2)) a rc t
+  while read -r -t 2 _; do :; done < "$TTYF" 2>/dev/null
+  say ">>> הקלד $w ואז Enter. ביטול: NO. זמן: $(($2/60)) דקות."; printf '%s? ' "$w" 2>/dev/null
+  while [ "$SECONDS" -lt "$e" ]; do
+    a=""; t="$SECONDS"; IFS= read -r -t "$TICK" a <&7; rc=$?; a="$(printf '%s' "$a" | tr -d '[:space:]')"
+    [ "$a" = "$w" ] && [ "$rc" = 0 ] && return 0
+    [ "$a" = NO ] && return 1
+    [ -n "$a" ] && [ "$rc" = 0 ] && printf 'לא זוהה. %s? ' "$w" 2>/dev/null
+    [ "$rc" != 0 ] && [ "$SECONDS" = "$t" ] && sleep 1
+    if [ "$3" = 1 ]; then guard_ok || { ASKWHY="תהליך ההגנה נפל"; return 3; }; [ "$(prop MainPID)" = "$PID0" ] || { ASKWHY="השירות הופעל מחדש בלי אישור"; return 3; }; fi
+  done; return 2; }
+installed(){ [ "$(sha "$APP/server.js")" = "$SV_NEW" ] && [ "$(sha "$APP/phoneOutbound.js")" = "$MOD_NEW" ]; }
+nocall(){ local c; c="$(calls)"; [ "$c" = 0 ] || stop "שיחות פעילות: $c"; c="$(teams)"; [ "$c" = 0 ] || stop "ריצות צוות פעילות: $c"; }
+
+say "=== 1. בדיקות לפני הכול (קריאה בלבד)"
+[ "$(id -u)" = 0 ] || stop "נדרש root"
+for c in cmp sync ln node python3 curl flock setsid sha256sum systemctl journalctl awk pgrep; do command -v "$c" >/dev/null || stop "חסר: $c"; done
+[ "$(sha "$PKG/phoneOutbound.js")" = "$MOD_NEW" ] && [ "$(sha "$PKG/patch_server.js")" = "$PATCH_SHA" ] && [ "$(sha "$PKG/ob_tools.js")" = "$TOOLS_SHA" ] || stop "החבילה לא תואמת ל-SHA-256"
+if [ "$DRY" = 0 ]; then
+  exec 7<"$TTYF" || stop "אין מסוף"
+  mkdir -p "$BKR"; exec 9>"$BKR/.phone-outbound-deploy.lock"; flock -n 9 || stop "הרצה אחרת פעילה"
+  exec 6>>"$BKR/.memory-v2-deploy.lock"; flock -n 6 || stop "התקנה אחרת של מערכת הטלפון פעילה"
+else for l in "$BKR/.phone-outbound-deploy.lock" "$BKR/.memory-v2-deploy.lock"; do [ ! -e "$l" ] || flock -n "$l" true || stop "התקנה אחרת פעילה"; done; fi
+for s in "$BKR"/phone-outbound-deploy-*/state "$BKR"/hermes-delivery-deploy-*/state "$BKR"/memory-v2-deploy-*/state; do [ -f "$s" ] || continue; case "$(cat "$s")" in done|rolledback|aborted) ;; *) stop "הרצה קודמת לא הסתיימה: $(dirname "$s"). נדרש --recover";; esac; done
+grep -q '// phone outbound v1' "$APP/server.js" 2>/dev/null && stop "התיקון כבר מותקן"
+H="${D_HOUR:-$(date +%-H)}"; [ "$H" -ge 8 ] && [ "$H" -lt 23 ] || stop "מחוץ לחלון ההתקנה (08:00-23:00)"
+grep -rqsE '^[[:space:]]*KillUserProcesses[[:space:]]*=[[:space:]]*(yes|true|1)' /etc/systemd/logind.conf /etc/systemd/logind.conf.d && stop "KillUserProcesses פעיל, ולכן תהליך ההגנה לא ישרוד ניתוק"
+for u in "$UNITD"/*-boot-recover.service; do [ ! -e "$u" ] || stop "נשארה יחידת אתחול מהרצה קודמת: $u"; done
+[ -f "$APP/server.js" ] && [ ! -L "$APP/server.js" ] || stop "server.js חסר או symlink"
+outoff || stop "החיוג היוצא מופעל. כבה אותו באתר (טלפוניה, חיוג, כבה חיוג יוצא) ואז הרץ שוב"
+[ ! -e "$APP/phoneOutbound.js" ] && [ ! -L "$APP/phoneOutbound.js" ] || stop "כבר קיימים קבצים של המנגנון החדש"
+pgrep -f 'unattended-upgrade( |$)|needrestart|apt-get|dpkg ' >/dev/null 2>&1 && stop "עדכון מערכת או needrestart פעילים עכשיו"
+[ "$(sha "$APP/server.js")" = "$SV_OLD" ] || stop "server.js השתנה מאז הכנת התיקון. $(tool anchors "$APP/server.js")"
+[ "$(sha "$APP/telephony.js")" = "$TEL_OLD" ] && [ "$(sha "$APP/phoneOwner.js")" = "$PO_OLD" ] || stop "קוד הטלפוניה השתנה מאז ההכנה, ולכן אי אפשר לסמוך על זיהוי שיחה פעילה"
+SV_NEW="$(tool patch-sha "$APP/server.js")" || stop "$SV_NEW"
+ok "קוד הייצור זהה לגרסה שנבדקה, והתיקון מתאים לו"
+healthy || stop "השירות לא תקין כרגע"
+B_P="$(code /api/tel/pending)"; B_O="$(code /api/tel/overview)"; B_D="$(probe)"; B_J="$(code /api/manager/deliveries)"
+[ "$B_P" = 401 ] && [ "$B_O" = 401 ] && [ "$B_D" = 404 ] && [ "$B_J" = 200 ] || stop "תשובות לא צפויות: pending=$B_P overview=$B_O outbound=$B_D deliveries=$B_J"
+nocall; ok "השירות תקין. אין שיחה פעילה ואין ריצת צוות. החיוג היוצא כבוי"
+
+say "=== 2. הרצה של המודול החדש על הנתונים הקיימים, בזיכרון בלבד"
+[ -f "$CRON/jobs.json" ] || stop "רשימת המשימות של Hermes לא נמצאה"
+R="$(tool rehearse)" || stop "$R"; while IFS= read -r l; do say "  $l"; done <<< "$R"
+[ "$(tool beat)" -le 180 ] || stop "המתזמן של Hermes לא פעיל"
+for p in $(pgrep -f 'hermes.*gateway'); do grep -qs "$SVC" "/proc/$p/cgroup" && stop "המתזמן של Hermes רץ בתוך $SVC, ולכן restart היה עוצר אותו"; done
+N="$(tool soon 25)"; [ "$N" = 0 ] || stop "יש $N תזכורות חד-פעמיות ב-25 הדקות הקרובות. נסה אחריהן"
+ok "המתזמן פעיל ולא יופעל מחדש. אין תזכורת חד-פעמית קרובה"
+PID0="$(prop MainPID)"; FL0="$(flags)"
+if [ "$DRY" = 1 ]; then
+  say "=== 3. מה תעשה התקנה אמיתית"
+  say "  גיבוי של server.js ושל נתוני הטלפוניה לתיקייה חדשה תחת $BKR"
+  say "  server.js: ${SV_OLD:0:12} -> ${SV_NEW:0:12} (3 שורות משתנות, 6 נוספות) | קובץ חדש: phoneOutbound.js"
+  say "  restart אחד ל-$SVC (PID $PID0), רק אחרי INSTALL ואז RESTART ובלי שיחה פעילה. החיוג היוצא יישאר כבוי"
+  W="$(tool quiet)"; [ "$W" = ok ] && say "  חלון שקט ל-restart: פנוי כרגע" || say "  חלון שקט ל-restart: כרגע $W. ההתקנה תמתין עד $((T_QUIET/60)) דקות"
+  say "RESULT: DRY RUN OK. לא שונה דבר."; exit 0
+fi
+
+say "=== 3. גיבוי"
+JOB="$BKR/phone-outbound-deploy-$(date +%Y%m%d-%H%M%S)-$$"; mkdir "$JOB" || { JOB=""; stop "לא נוצרה תיקיית עבודה"; }
+setst pre; mkdir "$JOB/old" "$JOB/pkg" "$JOB/saved" "$JOB/calc"; cp "$SELF" "$JOB/deploy.sh"; cp "$PKG"/{phoneOutbound.js,patch_server.js,ob_tools.js} "$JOB/pkg/" || stop "העתקת החבילה נכשלה"
+cp -p "$APP/server.js" "$JOB/old/server.js" && cp -p "$APP/data/telephony.json" "$JOB/saved/telephony.json" || stop "הגיבוי נכשל"
+[ ! -e "$APP/data/phone-memory.json" ] || cp -p "$APP/data/phone-memory.json" "$JOB/saved/" || stop "הגיבוי נכשל"
+( cd "$JOB/old" && sha256sum server.js ) > "$JOB/old.sums"; ( cd "$JOB/saved" && sha256sum * ) > "$JOB/saved.sums"
+[ "$(want old.sums server.js)" = "$SV_OLD" ] && node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$JOB/saved/telephony.json" 2>/dev/null || stop "הגיבוי לא תואם למצב הנוכחי"
+tool patch-to "$JOB/old/server.js" "$JOB/calc/server.js" >/dev/null && [ "$(sha "$JOB/calc/server.js")" = "$SV_NEW" ] || stop "לא ניתן לחשב את server.js החדש"
+printf '%s  %s\n' "$SV_NEW" server.js "$MOD_NEW" phoneOutbound.js > "$JOB/new.sums"
+cat > "$JOB/MANUAL.txt" <<EOF_M
+שחזור ידני. להריץ שורה אחת בכל פעם, ורק כשאין שיחה פעילה של מאיה.
+1. ניסיון נוסף של השחזור האוטומטי:
+bash $JOB/deploy.sh --recover $JOB
+אם מופיע ROLLED BACK, סיימת. אם לא, ממשיכים:
+2. שמירת הקובץ הנוכחי בצד:
+cp -p $APP/server.js $JOB/server.js.manual-keep
+3. החזרת הקוד הקודם:
+cp -p $JOB/old/server.js $APP/server.js
+4. בדיקה. הערך חייב להתחיל ב-${SV_OLD:0:12}:
+sha256sum $APP/server.js
+5. הפעלה מחדש:
+systemctl restart $SVC
+6. בדיקה. צריך להופיע 404:
+curl --noproxy '*' -s -o /dev/null -w '%{http_code}\n' $URL/api/tel/outbound
+7. סגירה. מוודא שהקוד הקודם בדיסק ופעיל ומסיר את הגנת האתחול:
+bash $JOB/deploy.sh --close $JOB
+EOF_M
+cat /proc/sys/kernel/random/boot_id > "$JOB/boot.id"; echo "$PID0" > "$JOB/pid.old"; sync "$JOB"/old/* "$JOB"/pkg/* "$JOB"/saved/* "$JOB"/*.* "$JOB/old" "$JOB/pkg" "$JOB/saved" "$JOB"
+ok "גובו: server.js, נתוני הטלפוניה וזיכרון הטלפון"
+say "  תיקיית עבודה: $JOB"
+
+say "=== 4. אישור התקנה (עוד לא שונה דבר)"
+ask INSTALL "$T_ANS" 0; case $? in 0) ;; 1) stop "בוטל";; *) stop "לא התקבל INSTALL בזמן";; esac
+setsid bash "$JOB/deploy.sh" --guard-lock "$JOB" "$$" "$(pstart $$)" </dev/null >>"$JOB/guard.log" 2>&1 7<&- 9>&- 6>&- &
+GPID=$!; for i in $(seq 1 50); do [ -e "$JOB/guard.ready" ] && break; kill -0 "$GPID" 2>/dev/null || break; sleep 0.2; done
+[ -e "$JOB/guard.ready" ] || { kill "$GPID" 2>/dev/null; stop "עדכון מערכת פעיל עכשיו, או שתהליך ההגנה לא הוכיח שהוא מחזיק בנעילה"; }
+GS="$(pstart "$GPID")"; fault guard-after-ready && kill -KILL "$GPID" && sleep 0.3
+guard_full || stop "תהליך ההגנה לא פעיל או לא מחזיק בנעילה"; ok "עדכוני מערכת חסומים זמנית, ותהליך ההגנה פעיל ומחזיק בנעילה (PID $GPID)"
+nocall
+[ "$(prop MainPID)" = "$PID0" ] && [ "$(sha "$APP/server.js")" = "$SV_OLD" ] && [ ! -e "$APP/phoneOutbound.js" ] || stop "המצב השתנה בזמן ההמתנה"
+ARMED=1; setst installing
+arm && armed_ok || stop "לא ניתן להוסיף את יחידת האתחול הזמנית"
+sd_ok || stop "systemd לא מזהה את הגנת האתחול, או שהיא לא קודמת ל-$SVC"
+fault guard-after-arm && kill -KILL "$GPID" && sleep 0.3
+guard_full || stop "תהליך ההגנה נפל לפני החלפת הקבצים"; ok "כל ההגנות פעילות: נעילה, תהליך הגנה והגנת אתחול ש-systemd טען ומסדר לפני $SVC"
+fault kill-armed && kill -KILL $$
+fault power-armed && kill -KILL "$GPID" $$
+cp "$JOB/pkg/phoneOutbound.js" "$APP/phoneOutbound.js.ob-new" && chown --reference="$APP/server.js" "$APP/phoneOutbound.js.ob-new" && chmod --reference="$APP/server.js" "$APP/phoneOutbound.js.ob-new" && sync "$APP/phoneOutbound.js.ob-new" && mv -n "$APP/phoneOutbound.js.ob-new" "$APP/phoneOutbound.js" || stop "כתיבת המודול נכשלה"
+fault fail-between && stop "כשל מדומה"
+fault kill-between && kill -KILL $$
+fault guard-between && kill -KILL "$GPID" && sleep 0.3
+fault power-between && kill -KILL "$GPID" $$
+guard_full && armed_ok || stop "אחת ההגנות נפלה באמצע ההתקנה"
+cp -p "$APP/server.js" "$APP/server.js.ob-new" && cat "$JOB/calc/server.js" > "$APP/server.js.ob-new" && sync "$APP/server.js.ob-new" && [ "$(sha "$APP/server.js")" = "$SV_OLD" ] && mv -f "$APP/server.js.ob-new" "$APP/server.js" && sync "$APP" || stop "כתיבת server.js נכשלה"
+installed || stop "הקבצים שהותקנו לא תואמים"
+echo $(( $(date +%s) + T_ANS )) > "$JOB/deadline"; setst installed
+fault kill-installed && kill -KILL $$
+fault kill-both && { kill -KILL "$GPID"; kill -KILL $$; }
+fault kill-guard && kill -KILL "$GPID"
+ok "הקבצים הותקנו. השירות עדיין מריץ את הקוד הקודם"
+
+say "=== 5. אישור restart. בלי RESTART תוך $((T_ANS/60)) דקות, הקוד הקודם חוזר לבד"
+say "  ההפעלה מחדש אורכת כ-10-20 שניות. RESTART מאשר גם restart נוסף לקוד הקודם אם הבדיקה תיכשל."
+ASKWHY=""; ask RESTART "$T_ANS" 1; case $? in 0) ;; 1) stop "בוטל";; 2) stop "לא התקבל RESTART בזמן";; *) stop "$ASKWHY";; esac
+trap '' HUP   # from here on a lost terminal must not interrupt the restart and its checks
+echo $(( $(date +%s) + T_QUIET )) > "$JOB/deadline"
+E=$((SECONDS+T_QUIET)); LW=""
+while :; do nocall; guard_ok || stop "תהליך ההגנה נפל"; W="$(tool quiet)"; [ "$W" = ok ] && break; [ "$SECONDS" -lt "$E" ] || stop "לא נמצא חלון שקט בלי משימות של Hermes ($W)"; [ "$W" = "$LW" ] || say "  ממתין לחלון שקט: $W"; LW="$W"; sleep "$TICK"; done
+[ "$(prop MainPID)" = "$PID0" ] && guard_ok || stop "המצב השתנה לפני ה-restart"
+outoff || stop "החיוג היוצא הופעל בזמן ההתקנה"
+installed || stop "הקבצים השתנו לפני ה-restart"
+TS="$(date '+%F %T')"; echo $(( $(date +%s) - 40 )) > "$JOB/restart.at"
+say "=== 6. בדיקת שיחות אחרונה, restart ובדיקת תקינות ($T_STABLE שניות)"
+guard_full && armed_ok && sd_ok || stop "אחת ההגנות נפלה לפני ה-restart"
+# One process watches the call list for $T_WATCH seconds, reads it a last time and asks for the restart at once. It writes "restarting" before that last read.
+for K in 1 2 3 4 5 6; do   # the phone system also saves its file without a call; then the watch starts over
+  X="$(tool restart "$SVC" "$JOB/state" "$T_WATCH" "$$" "$(pstart $$)" "$T_CTL" 7<&- 9>&- 6>&-)"; RC=$?; [ "$RC" = 11 ] || break; nocall; [ "$(tool quiet)" = ok ] || break
+done
+case "$RC" in 0) say "  ok  אין שיחה. בין הקריאה האחרונה לבקשת ה-restart עברו $X מילישניות";; 10) setst installed; stop "שיחה פעילה או מצב שיחות לא ידוע ברגע האחרון ($X)";; 11) setst installed; stop "מערכת הטלפון או Hermes פעילים, ולכן לא בוצע restart";; 21) stop "ה-restart לא הסתיים תוך $T_CTL שניות";; *) stop "פקודת ה-restart נכשלה";; esac
+fault power-restarting && kill -KILL "$GPID" $$
+fault kill-restarting && kill -KILL $$
+wait_health || stop "השירות לא חזר לפעול תוך $T_UP שניות"
+setst verifying; PID1="$(prop MainPID)"; NR1="$(prop NRestarts)"
+[ -n "$PID1" ] && [ "$PID1" != 0 ] && [ "$PID1" != "$PID0" ] || stop "ה-PID לא השתנה"
+fault guard-verifying && kill -KILL "$GPID" && sleep 0.3
+fault kill-verifying && kill -KILL $$
+fault power-verifying && kill -KILL "$GPID" $$
+E=$((SECONDS+T_STABLE)); while [ "$SECONDS" -lt "$E" ]; do healthy && [ "$(prop MainPID)" = "$PID1" ] && [ "$(prop NRestarts)" = "$NR1" ] || stop "השירות לא יציב אחרי ה-restart"; sleep "$TICK"; done
+ok "השירות יציב: PID $PID0 -> $PID1"
+guard_ok || say "  אזהרה: תהליך ההגנה נפל אחרי ה-restart. הבדיקה נמשכת, והגנת האתחול פעילה"
+[ "$(code /api/tel/pending)" = "$B_P" ] && [ "$(code /api/tel/overview)" = "$B_O" ] && [ "$(code /api/manager/deliveries)" = 200 ] || stop "נתיבים קיימים עונים אחרת אחרי ה-restart"
+[ "$(probe)" = 401 ] || stop "המנגנון החדש לא פעיל"
+outoff || stop "החיוג היוצא לא כבוי"
+ok "המנגנון החדש פעיל, והחיוג היוצא כבוי. הטלפוניה וההתראות של Hermes עונות כרגיל"
+L="$(journalctl -u "$SVC" --since "$TS" --no-pager -q 2>/dev/null | grep -Ec 'SyntaxError|ReferenceError|TypeError|EADDRINUSE|Cannot find module|Unhandled|hermes delivery not loaded|"ev":"(out_sweep_error|out_post_error|hd_save_failed|hd_state_unreadable|hd_tick)"' || true)"
+[ "${L:-0}" = 0 ] || stop "שגיאות ביומן אחרי ה-restart: $L"
+installed || stop "הקבצים השתנו בזמן הבדיקה"
+[ "$(flags)" = "$FL0" ] || stop "הדגלים השתנו"
+C="$(tool calls-since "$(val restart.at)")"; [ "$C" = 0 ] || say "  שים לב: $C שיחות נרשמו סביב ה-restart. כדאי לבדוק אותן במסך הטלפון"
+[ "$(tool beat)" -le 180 ] && ok "המתזמן של Hermes ממשיך לפעול" || say "  אזהרה: המתזמן של Hermes לא דיווח ב-3 הדקות האחרונות"
+trap '' INT TERM; setst done; disarm && ok "הגנת האתחול הזמנית הוסרה" || say "  אזהרה: יחידת האתחול הזמנית לא הוסרה: $UNITD/$UNIT"
+E=$((SECONDS+15)); while guard_ok && [ "$SECONDS" -lt "$E" ]; do sleep 1; done
+guard_ok && say "  אזהרה: תהליך ההגנה עדיין פעיל (PID $GPID)" || ok "נעילת העדכונים שוחררה"
+say "RESULT: INSTALLED AND RUNNING. מנגנון השיחות היוצאות מותקן. החיוג כבוי ולא בוצעה שיחה."
+say "  גיבוי: $JOB"
