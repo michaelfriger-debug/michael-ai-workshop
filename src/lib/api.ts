@@ -20,7 +20,7 @@ export function isMockMode(): boolean {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, public status?: number) {
+  constructor(message: string, public status?: number, public apiCode?: string) {
     super(message);
   }
 }
@@ -1123,6 +1123,7 @@ const TEL_ERRORS: Record<string, string> = {
   voice_diag_off: "אבחון הקול כבוי.", report: "הדוח לא תקין.", history_unavailable: "אי אפשר לטעון את ההיסטוריה מ-ElevenLabs כרגע.", no_audio: "אין הקלטה לשיחה הזו.", not_found: "השיחה לא נמצאה.", rate: "יותר מדי בקשות. נסה שוב מאוחר יותר.", too_large: "ההקלטה גדולה מדי להשמעה.", delete_failed: "המחיקה ב-ElevenLabs נכשלה, לא נמחק דבר.", conversation_id: "מזהה שיחה לא תקין.", cursor: "בקשת עמוד לא תקינה.", agent: "סוג שיחות לא תקין.",
   category: "קטגוריה לא תקינה.", urgency: "רמת דחיפות לא תקינה.", action: "פעולה לא תקינה.", field: "שדה לא נתמך.", nothing: "אין מה לשנות.",
   provider: "ספק הטלפוניה לא הצליח לחייג.", outbound_disabled: "החיוג היוצא כבוי.", outbound_not_configured: "החיוג היוצא עדיין לא הוגדר בשרת.",
+  purpose: "חסרה מטרה לשיחה.", purpose_mismatch: "המטרה לא תואמת לאישור.", number_not_israeli: "אפשר לחייג רק למספרים ישראליים תקינים.", duration_unverified: "לא הצלחתי לוודא את מגבלת אורך השיחה, ולכן לא חויג דבר.",
   recent_dial: "חוייג המספר הזה לאחרונה. המתן כמה דקות.", provider_unknown: "לא ברור אם השיחה יצאה. בדוק בהיסטוריה לפני ניסיון נוסף.", active: "אי אפשר למחוק שיחה פעילה.", auth: "אין הרשאה.", origin: "הבקשה נדחתה.",
 };
 async function telCall<T>(path: string, init?: RequestInit): Promise<T> {
@@ -1131,7 +1132,7 @@ async function telCall<T>(path: string, init?: RequestInit): Promise<T> {
   try { res = await fetch(path, { ...init, signal: AbortSignal.timeout(20_000) }); } catch { throw new ApiError(hebrewError(undefined)); }
   let body: Record<string, unknown> = {};
   try { body = await res.json(); } catch { /* keep empty */ }
-  if (!res.ok) throw new ApiError(TEL_ERRORS[String(body["error"] ?? "")] ?? hebrewError(res.status), res.status);
+  if (!res.ok) throw new ApiError(TEL_ERRORS[String(body["error"] ?? "")] ?? hebrewError(res.status), res.status, String(body["error"] ?? ""));
   return body as T;
 }
 export async function getTelOverview(): Promise<TelOverview> {
@@ -1147,8 +1148,19 @@ export type TelDialResolve =
   | { status: "none" | "blocked" | "unrecognized" | "invalid_number"; name?: string };
 export const telDialResolve = (body: { text?: string; number?: string }) => telCall<TelDialResolve>("/api/tel/dial/resolve", postJson(body));
 export const telSetOutSwitch = (on: boolean) => telCall<{ ok: boolean; enabled: boolean }>("/api/tel/switch-out", postJson({ on }));
-export const telDialRequest = (to: string, purpose: string) => telCall<{ approval_id: string; to: string; name?: string; expires_in: number }>("/api/tel/dial/request", postJson({ to, purpose }));
-export const telDialConfirm = (approval_id: string, to: string) => telCall<{ ok: boolean; call_id: string }>("/api/tel/dial/confirm", postJson({ approval_id, to }));
+/** A request in the owner's own words. The server splits it by fixed rules; it stores nothing and never dials. */
+export type TelDialParse =
+  | { status: "unrecognized" }
+  | { status: "ok"; to: string; name: string; known: boolean; purpose: string; later: boolean }
+  | { status: "ambiguous"; options: { to: string; name: string }[]; name?: string; purpose: string; later: boolean }
+  | { status: "none" | "blocked" | "invalid_number"; name?: string; purpose: string; later: boolean };
+export const telDialParse = (text: string) => telCall<TelDialParse>("/api/tel/dial/parse", postJson({ text }));
+/** Looks like "מאיה, תתקשרי ל...". Only decides whether to ask the server; the server decides what it means. */
+export const looksLikeCallRequest = (t: string) => t.length <= 500 && /(?:^|[\s,ש])(?:תתקשרי?|התקשרי?|תחייגי?|חייגי?|תצלצלי?|צלצלי?|(?:תרימי?|הרימי|הרם)\s+(?:טלפון|צלצול)|תעש[יה]\s+(?:טלפון|שיחה))(?=[\s,.!]|$)/u.test(t) && !/^\s*(?:אל|לא)\s/u.test(t);
+export const telDialRequest = (to: string, purpose: string, name = "") => telCall<{ approval_id: string; to: string; name?: string; purpose?: string; expires_in: number }>("/api/tel/dial/request", postJson({ to, purpose, name }));
+export const telDialConfirm = (approval_id: string, to: string, purpose: string) => telCall<{ ok: boolean; call_id: string }>("/api/tel/dial/confirm", postJson({ approval_id, to, purpose }));
+export interface TelOutboundCall { id: string; conversationId: string; to: string; name: string; purpose: string; startedAt: number; durationSec: number; costUsd: number; active: boolean; outcome: string; outcomeText: string; summary: string; summaryReady: boolean; deleteAt: number }
+export const getTelOutbound = () => telCall<{ enabled: boolean; calls: TelOutboundCall[]; retentionDays: number }>("/api/tel/outbound", { cache: "no-store" });
 export const telDelete = (kind: "call" | "message" | "all_history", id = "") => telCall<{ ok: boolean }>("/api/tel/delete", postJson({ kind, id }));
 
 /** Diagnostic report of one browser call (safe codes only, see lib/voice-diagnostics). `at` is added by the server. */
@@ -1168,18 +1180,20 @@ export function sendVoiceDiag(report: VoiceReport): void {
 
 // Call history and recordings (owner only). Everything is read from ElevenLabs on demand by the server; the browser never gets a key
 // or a recording link: the audio comes through the server as bytes and plays from a temporary in-memory blob URL (nothing is saved).
-export interface TelHistoryRow { id: string; agent: "browser" | "phone"; source: "web" | "phone" | "other"; startedAt: number; durationSec: number; status: string; result: string; title: string; userMessages: number; language: string; costUsd: number; hasMessage: boolean; titleTranslated?: boolean }
-export interface TelHistoryList { agent: "browser" | "phone"; rows: TelHistoryRow[]; nextCursor: string; hasMore: boolean }
+export type TelHistoryAgent = "browser" | "phone" | "outbound";
+export interface TelHistoryRow { call?: TelOutboundCall | null; id: string; agent: TelHistoryAgent; source: "web" | "phone" | "other"; startedAt: number; durationSec: number; status: string; result: string; title: string; userMessages: number; language: string; costUsd: number; hasMessage: boolean; titleTranslated?: boolean }
+export interface TelHistoryList { agent: TelHistoryAgent; rows: TelHistoryRow[]; nextCursor: string; hasMore: boolean }
 export interface TelHistoryTurn { role: "user" | "agent"; text: string; t: number }
-export interface TelHistoryItem { id: string; agent: "browser" | "phone"; source: "web" | "phone" | "other"; startedAt: number; durationSec: number; status: string; result: string; terminationReason: string; hasAudio: boolean; audioDeleted: boolean; transcriptDeleted: boolean; hasTranscript: boolean; summary: string; summaryTranslated?: boolean; transcript: TelHistoryTurn[] }
+export interface TelHistoryItem { id: string; agent: TelHistoryAgent; source: "web" | "phone" | "other"; startedAt: number; durationSec: number; status: string; result: string; terminationReason: string; hasAudio: boolean; audioDeleted: boolean; transcriptDeleted: boolean; hasTranscript: boolean; summary: string; summaryTranslated?: boolean; transcript: TelHistoryTurn[] }
 export interface TelDeletePlan { dryRun?: boolean; deleted?: boolean; deleteEnabled?: boolean; plan: { elevenlabs: { conversation: string; audio: boolean; transcript: boolean }; local: { calls: number; messages: number } } }
-export const getTelHistory = (agent: "browser" | "phone", cursor = "") => telCall<TelHistoryList>(`/api/tel/history?agent=${agent}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, { cache: "no-store" });
-export const getTelHistoryItem = (id: string) => telCall<TelHistoryItem>(`/api/tel/history/get?id=${encodeURIComponent(id)}`, { cache: "no-store" });
-export const telHistoryDelete = (id: string, confirm = false) => telCall<TelDeletePlan>("/api/tel/history/delete", postJson({ id, confirm }));
-export async function getTelHistoryAudio(id: string): Promise<Blob> {
+const telHistoryBase = (agent: TelHistoryAgent) => (agent === "outbound" ? "/api/tel/outbound" : "/api/tel/history");
+export const getTelHistory = (agent: TelHistoryAgent, cursor = "") => telCall<TelHistoryList>(`${agent === "outbound" ? "/api/tel/outbound/list" : "/api/tel/history"}?agent=${agent}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, { cache: "no-store" });
+export const getTelHistoryItem = (id: string, agent: TelHistoryAgent = "browser") => telCall<TelHistoryItem>(`${telHistoryBase(agent)}/get?id=${encodeURIComponent(id)}`, { cache: "no-store" });
+export const telHistoryDelete = (id: string, confirm = false, agent: TelHistoryAgent = "browser") => telCall<TelDeletePlan>(`${telHistoryBase(agent)}/delete`, postJson({ id, confirm }));
+export async function getTelHistoryAudio(id: string, agent: TelHistoryAgent = "browser"): Promise<Blob> {
   if (isMockMode()) throw new ApiError("פעולות טלפוניה זמינות רק באתר האמיתי.", 0);
   let res: Response;
-  try { res = await fetch(`/api/tel/history/audio?id=${encodeURIComponent(id)}`, { cache: "no-store", signal: AbortSignal.timeout(60_000) }); } catch { throw new ApiError(hebrewError(undefined)); }
+  try { res = await fetch(`${telHistoryBase(agent)}/audio?id=${encodeURIComponent(id)}`, { cache: "no-store", signal: AbortSignal.timeout(60_000) }); } catch { throw new ApiError(hebrewError(undefined)); }
   if (!res.ok) { let b: Record<string, unknown> = {}; try { b = await res.json(); } catch { /* keep empty */ } throw new ApiError(TEL_ERRORS[String(b["error"] ?? "")] ?? hebrewError(res.status), res.status); }
   return res.blob();
 }

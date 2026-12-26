@@ -8,17 +8,21 @@ import {
   getTelHistoryAudio,
   getTelHistoryItem,
   telHistoryDelete,
+  type TelHistoryAgent,
+  type TelOutboundCall,
   type TelDeletePlan,
   type TelHistoryItem,
   type TelHistoryRow,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { localNumber } from "./CallCard";
 
 const fmtTime = (t: number) =>
   t ? new Date(t).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" }) : "-";
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 const errMsg = (e: unknown, f: string) => (e instanceof ApiError ? e.message : f);
 const SOURCE: Record<string, string> = { web: "דפדפן", phone: "טלפון", other: "אחר" };
+const AGENT: Record<TelHistoryAgent, string> = { browser: "דפדפן", phone: "טלפון", outbound: "יוצאות" };
 const STATUS: Record<string, string> = {
   done: "הסתיימה",
   failed: "נכשלה",
@@ -36,7 +40,7 @@ export function CallHistory({
   enabled: boolean;
   deleteEnabled: boolean;
 }) {
-  const [agent, setAgent] = useState<"browser" | "phone">("browser");
+  const [agent, setAgent] = useState<TelHistoryAgent>("browser");
   const [rows, setRows] = useState<TelHistoryRow[]>([]);
   const [next, setNext] = useState("");
   const [loading, setLoading] = useState(false);
@@ -44,7 +48,7 @@ export function CallHistory({
   const [openId, setOpenId] = useState<string | null>(null);
   const seq = useRef(0);
 
-  const load = useCallback(async (a: "browser" | "phone", cursor = "") => {
+  const load = useCallback(async (a: TelHistoryAgent, cursor = "") => {
     const my = ++seq.current;
     setLoading(true);
     setError(null);
@@ -76,7 +80,7 @@ export function CallHistory({
   return (
     <section aria-label="היסטוריית שיחות" className="space-y-3">
       <div className="flex gap-1" role="group" aria-label="סוג שיחות">
-        {(["browser", "phone"] as const).map((a) => (
+        {(["browser", "phone", "outbound"] as const).map((a) => (
           <button
             key={a}
             aria-pressed={agent === a}
@@ -86,7 +90,7 @@ export function CallHistory({
               agent === a ? "bg-accent font-medium" : "hover:bg-accent/60",
             )}
           >
-            {a === "browser" ? "דפדפן" : "טלפון"}
+            {AGENT[a]}
           </button>
         ))}
       </div>
@@ -110,15 +114,16 @@ export function CallHistory({
               onClick={() => setOpenId(openId === r.id ? null : r.id)}
             >
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium">{r.title || "שיחה ללא כותרת"}</p>
+                <p className="text-sm font-medium">{r.agent === "outbound" && r.call ? <>{r.call.name || <span dir="ltr">{localNumber(r.call.to)}</span>}: {r.call.outcomeText}</> : r.title || "שיחה ללא כותרת"}</p>
                 <p className="text-xs text-muted-foreground">
-                  {fmtTime(r.startedAt)} · {mmss(r.durationSec)} · {SOURCE[r.source] ?? r.source} ·{" "}
-                  {STATUS[r.status] ?? r.status}
+                  {fmtTime(r.startedAt)} · {mmss(r.durationSec)}
+                  {r.call ? "" : ` · ${SOURCE[r.source] ?? r.source} · ${STATUS[r.status] ?? r.status}`}
                   {r.hasMessage ? " · יש הודעה" : ""}
                 </p>
+                {r.call?.purpose && <p className="truncate text-xs text-muted-foreground">{r.call.purpose}</p>}
               </div>
             </button>
-            {openId === r.id && <HistoryDetail id={r.id} deleteEnabled={deleteEnabled} />}
+            {openId === r.id && <>{r.call && <OutboundInfo call={r.call} />}<HistoryDetail id={r.id} agent={r.agent} known={!!r.call} deleteEnabled={deleteEnabled} /></>}
           </li>
         ))}
       </ul>
@@ -132,7 +137,19 @@ export function CallHistory({
   );
 }
 
-function HistoryDetail({ id, deleteEnabled }: { id: string; deleteEnabled: boolean }) {
+function OutboundInfo({ call }: { call: TelOutboundCall }) {
+  return (
+    <dl className="space-y-1 border-t border-border p-3 text-sm">
+      <div><dt className="inline text-muted-foreground">אל: </dt><dd className="inline">{call.name} <span dir="ltr">{localNumber(call.to)}</span></dd></div>
+      {call.purpose && <div><dt className="inline text-muted-foreground">מטרה: </dt><dd className="inline">{call.purpose}</dd></div>}
+      <div><dt className="inline text-muted-foreground">תוצאה: </dt><dd className="inline">{call.outcomeText}</dd></div>
+      {call.summary && <div><dt className="inline text-muted-foreground">סיכום: </dt><dd className="inline whitespace-pre-line">{call.summary}</dd></div>}
+      {call.deleteAt > 0 && <p className="text-xs text-muted-foreground">ההקלטה והתמלול יימחקו אוטומטית ב-{fmtTime(call.deleteAt)}.</p>}
+    </dl>
+  );
+}
+
+function HistoryDetail({ id, agent, known, deleteEnabled }: { id: string; agent: TelHistoryAgent; known: boolean; deleteEnabled: boolean }) {
   const [item, setItem] = useState<TelHistoryItem | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
@@ -142,7 +159,7 @@ function HistoryDetail({ id, deleteEnabled }: { id: string; deleteEnabled: boole
     let live = true;
     setItem(null);
     setError(null);
-    getTelHistoryItem(id)
+    getTelHistoryItem(id, agent)
       .then((x) => {
         if (live) setItem(x);
       })
@@ -152,7 +169,7 @@ function HistoryDetail({ id, deleteEnabled }: { id: string; deleteEnabled: boole
     return () => {
       live = false;
     };
-  }, [id]);
+  }, [id, agent]);
   useEffect(
     () => () => {
       if (audioUrl) URL.revokeObjectURL(audioUrl);
@@ -163,7 +180,7 @@ function HistoryDetail({ id, deleteEnabled }: { id: string; deleteEnabled: boole
     if (audioBusy) return;
     setAudioBusy(true);
     try {
-      setAudioUrl(URL.createObjectURL(await getTelHistoryAudio(id)));
+      setAudioUrl(URL.createObjectURL(await getTelHistoryAudio(id, agent)));
     } catch (e) {
       toast.error(errMsg(e, "ההקלטה לא נטענה"));
     } finally {
@@ -172,7 +189,7 @@ function HistoryDetail({ id, deleteEnabled }: { id: string; deleteEnabled: boole
   };
   const prepare = async () => {
     try {
-      setPlan(await telHistoryDelete(id, false));
+      setPlan(await telHistoryDelete(id, false, agent));
     } catch (e) {
       toast.error(errMsg(e, "הכנת המחיקה נכשלה"));
     }
@@ -185,7 +202,7 @@ function HistoryDetail({ id, deleteEnabled }: { id: string; deleteEnabled: boole
     )
       return;
     try {
-      const r = await telHistoryDelete(id, true);
+      const r = await telHistoryDelete(id, true, agent);
       setPlan(r);
       if (r.deleted) {
         toast.success("השיחה נמחקה");
@@ -205,7 +222,7 @@ function HistoryDetail({ id, deleteEnabled }: { id: string; deleteEnabled: boole
     return <p className="border-t border-border p-3 text-sm text-muted-foreground">טוען…</p>;
   return (
     <div className="space-y-3 border-t border-border p-3">
-      {item.summary && (
+      {item.summary && !known && (
         <div className="space-y-1">
           <p className="text-sm">{item.summary}</p>
           {item.summaryTranslated && <p className="text-xs text-muted-foreground">הסיכום תורגם אוטומטית לעברית; התמלול המקורי למטה ללא שינוי.</p>}
@@ -232,7 +249,7 @@ function HistoryDetail({ id, deleteEnabled }: { id: string; deleteEnabled: boole
           {item.transcript.map((t, i) => (
             <li key={i} className="text-sm">
               <span className="text-xs text-muted-foreground">
-                {t.role === "agent" ? "מאיה" : "מתקשר"} · {mmss(Math.round(t.t))}
+                {t.role === "agent" ? "מאיה" : agent === "outbound" ? "הצד השני" : "מתקשר"} · {mmss(Math.round(t.t))}
               </span>
               <br />
               {t.text}
