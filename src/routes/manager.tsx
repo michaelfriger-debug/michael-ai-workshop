@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Network, Pause, Pencil, Play, Plus, RefreshCw, Sun, Trash2, Zap } from "lucide-react";
 import { PageHeader } from "@/components/app/PageHeader";
 import { createManagerJob, editManagerJob, getManagerJobs, getManagerRuns, managerJobAction, type ManagerJob } from "@/lib/api";
+import { ReminderDeliveries } from "@/components/app/ReminderDeliveries";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/manager")({
@@ -147,7 +148,7 @@ function ManagerPage() {
                         <div className="text-xs text-muted-foreground">{describe(j.schedule, j.nextRunAt)} · הבא: {when(j.nextRunAt)}</div>
                       </div>
                       <span className={cn("shrink-0 rounded-md px-2 py-0.5 text-xs", j.enabled ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-100" : "bg-muted text-muted-foreground")}>
-                        {j.enabled ? "פעיל" : "מושהה"}
+                        {isOnce(j.schedule) ? (j.enabled ? "נקבעה" : j.lastRunAt ? "הסתיימה" : "מושהית") : j.enabled ? "פעיל" : "מושהה"}
                       </span>
                     </div>
                     <div className="mt-1 text-xs text-muted-foreground">
@@ -166,6 +167,7 @@ function ManagerPage() {
                   </li>
                 ))}
               </ul>
+              <ReminderDeliveries />
 
               {form ? (
                 <div className="space-y-2 rounded-xl border border-border bg-card p-3">

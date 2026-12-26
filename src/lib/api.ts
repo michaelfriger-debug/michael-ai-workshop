@@ -739,6 +739,14 @@ export async function getManagerJobs(): Promise<{ jobs: ManagerJob[] }> {
   }
   return json("/api/manager/jobs", { cache: "no-store" }, { retries: 0 });
 }
+/** Delivery of one-time reminders. "accepted" = a push service took the message; nothing here says that a device showed it. */
+export interface ReminderDelivery { jobId: string; text: string; dueAt: string; state: "waiting" | "accepted" | "failed"; reason: string; acceptedAt: string | null; devicesAccepted: number; devices: number; retrying: boolean }
+/** null = this server does not report delivery (older version). */
+export async function getReminderDeliveries(): Promise<ReminderDelivery[] | null> {
+  if (isMockMode()) return null;
+  try { return (await json<{ deliveries: ReminderDelivery[] | null }>("/api/manager/deliveries", { cache: "no-store" }, { retries: 0 })).deliveries ?? null; }
+  catch (e) { if (e instanceof ApiError && e.status === 404) return null; throw e; }
+}
 /** deliver: "local" = result goes to the in-app notifications, "telegram" = Telegram. */
 export async function createManagerJob(b: { name: string; schedule: string; prompt: string; deliver?: string }): Promise<void> {
   if (isMockMode()) {
