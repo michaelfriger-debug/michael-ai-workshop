@@ -2,13 +2,14 @@
 // Maya's outbound calls: everything around the existing owner-approved dialing (telephony.js v3.9), which is used as it is and not changed.
 //  - outcome of every call: finished, no answer, busy, declined, voicemail, the other side hung up, time limit, wrong number, not placed, unknown
 //  - three independent sources, so a lost webhook never leaves a call "dialing": the transcript webhook, the failure webhook, and a read-only status check
-//  - ONE notification per call, without the content of the conversation (it can appear on a locked screen); the Hebrew summary is on the site only
+//  - ONE notification per call, with the result only: no name, number, purpose or summary (it can appear on a locked screen). Everything else is on the site
 //  - natural-language requests are split by fixed rules (no AI, no cost). Nothing in this file places a call: only TEL.dialConfirm does, after the owner's approval
 // Inbound calls: postCall() returns null for every event that is not certainly an outbound one, and the caller then runs the unchanged inbound code.
 const crypto = require('crypto');
 
 const LIM = Object.freeze({ maxSec: 180, ringSec: 35, checkAfterMs: 40000, webhookGraceMs: 60000, giveUpMs: 330000, lostDialMs: 180000, purposeMin: 3, purposeMax: 300, nameMax: 40, heTries: 5, heEveryMs: 600000, keepMs: 30 * 86400000 });
 const TEXT = Object.freeze({ completed: 'הסתיימה', no_answer: 'אין מענה', busy: 'תפוס', declined: 'השיחה נדחתה', voicemail: 'ענה תא קולי', no_speech: 'ענו, אבל לא דיברו', hung_up: 'הצד השני ניתק', time_limit: 'נגמר הזמן שהוקצב', wrong_number: 'מספר שגוי או לא האדם הנכון', failed: 'השיחה לא יצאה', unknown: 'התוצאה לא ידועה' });
+const PUSH_TITLE = '📞 שיחה יוצאת'; // a notification can appear on a locked screen: fixed texts only, never a name, a number, the purpose or the summary
 const GOAL = Object.freeze({ answered: 'התקבלה תשובה', partial: 'התקבלה תשובה חלקית', not_answered: 'לא התקבלה תשובה' });
 const TALKED = ['completed', 'hung_up', 'time_limit', 'wrong_number'];
 const out = (status, body) => ({ status, body });
@@ -85,22 +86,21 @@ function create(TEL) {
   const heb = (t) => !!t && TEL.hebRatio(t) >= 0.5;
 
   // One notification per call. The marker is written BEFORE sending and lives outside the call record, so a restart or a late event cannot repeat it.
-  function notify(d, s, key, title, body) {
+  function notify(d, s, key, body) {
     if (!s.outNotified || typeof s.outNotified !== 'object') s.outNotified = {};
     for (const [k, t] of Object.entries(s.outNotified)) if (d.now - t > LIM.keepMs) delete s.outNotified[k];
     const k = sha(key).slice(0, 24); if (s.outNotified[k]) return false;
     s.outNotified[k] = d.now; d.writeState(s);
-    Promise.resolve().then(() => d.push({ title, body, url: '/telephony', tag: 'tel-out-' + k, source: 'telephony' })).catch(() => say(d, { ev: 'out_push_failed' }));
+    Promise.resolve().then(() => d.push({ title: PUSH_TITLE, body: body + ' הפרטים באתר.', url: '/telephony', tag: 'tel-out-' + k, source: 'telephony' })).catch(() => say(d, { ev: 'out_push_failed' }));
     return true;
   }
-  const who = (c) => c.contactName || (c.to ? 'מספר שמסתיים ב-' + String(c.to).slice(-4) : 'היעד');
   function finish(d, s, c, res, src) {
     const first = !c.outcome;
     c.outcome = res.outcome; c.goal = res.goal || ''; c.outcomeSrc = src; c.outcomeAt = c.outcomeAt || d.now;
     c.state = 'ended'; c.endedAt = c.endedAt || d.now;
     for (const a of Object.values(s.dials || {})) if (a.callId && (a.callId === c.id || a.callId === c.conversationId)) if (src !== 'timeout') a.settled = true; // the budget reservation ends with a known result; the 10-minute guard against a second dial stays
     d.writeState(s); if (first) say(d, { ev: 'out_result', outcome: c.outcome, src });
-    notify(d, s, c.conversationId || c.id, '📞 ' + who(c), outcomeText(c) + '. הפרטים באתר.');
+    notify(d, s, c.conversationId || c.id, outcomeText(c) + '.');
   }
   // The Hebrew summary comes from fields that the agent's own analysis fills in Hebrew. Otherwise the general summary is translated (existing daily cap).
   function fields(c, data) {
@@ -200,7 +200,7 @@ function create(TEL) {
         if (a && a.state === 'unknown') {
           const hit = ((j && j.conversations) || []).find((x) => x && x.agent_id === agent && x.direction === 'outbound' && CONV.test(String(x.conversation_id)) && TEL.e164(String(x.user_phone_number || '').replace(/^(?=\d)/, '+')) === a.to && Math.abs(x.start_time_unix_secs * 1000 - a.dialedAt) < 120000 && !s.calls[x.conversation_id]);
           if (hit) { a.state = 'placed'; a.callId = hit.conversation_id; s.calls[hit.conversation_id] = { id: hit.conversation_id, conversationId: hit.conversation_id, to: a.to, from: (s.settings || {}).mayaNumber || '', kind: 'outbound', contactName: a.name || '', state: 'outbound', startedAt: a.dialedAt, transfers: 0, reason: a.purpose }; d.writeState(s); }
-          else if (d.now - a.dialedAt >= LIM.lostDialMs) { a.lostAt = d.now; notify(d, s, 'dial:' + a.id, '📞 ' + who({ contactName: a.name, to: a.to }), 'לא ברור אם השיחה יצאה. לא מחייגים שוב לבד. הפרטים באתר.'); }
+          else if (d.now - a.dialedAt >= LIM.lostDialMs) { a.lostAt = d.now; notify(d, s, 'dial:' + a.id, 'לא ברור אם השיחה יצאה. לא מחייגים שוב לבד.'); }
         }
       }
       await translate(makeDeps());

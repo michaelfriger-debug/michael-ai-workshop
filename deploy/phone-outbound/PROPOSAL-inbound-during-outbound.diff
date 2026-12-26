@@ -1,8 +1,0 @@
-190a191
-> const activeIn = (s) => active(s).filter((c) => c.kind !== 'outbound'); // an outbound call does not make Maya busy for a caller
-312,313c313,314
-<   if (active(s).length >= LIMITS.maxConcurrent || s.usage.callsToday >= LIMITS.callsPerDay || s.usage.costMonthUsd >= LIMITS.monthlyBudgetUsd) {
-<     const why = active(s).length >= LIMITS.maxConcurrent ? 'busy' : s.usage.callsToday >= LIMITS.callsPerDay ? 'daily_limit' : 'budget';
----
->   if (activeIn(s).length >= LIMITS.maxConcurrent || s.usage.callsToday >= LIMITS.callsPerDay || s.usage.costMonthUsd >= LIMITS.monthlyBudgetUsd) {
->     const why = activeIn(s).length >= LIMITS.maxConcurrent ? 'busy' : s.usage.callsToday >= LIMITS.callsPerDay ? 'daily_limit' : 'budget';
