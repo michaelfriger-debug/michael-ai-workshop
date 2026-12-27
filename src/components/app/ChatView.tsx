@@ -5,7 +5,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import type { Attachment, Message } from "@/mocks/data";
 import { toast } from "sonner";
 import { useNavigate } from "@tanstack/react-router";
-import { ApiError, CHAT_ACCEPT, HERMES_MODEL, MAX_UPLOAD_BYTES, getModels, generateImage, getWorkspaceList, streamChat, uploadChatAttachment, workspaceReply, type ApiModel, type ChatUsage } from "@/lib/api";
+import { ApiError, CHAT_ACCEPT, HERMES_MODEL, MAX_UPLOAD_BYTES, getModels, generateImage, getWorkspaceList, isMockMode, looksLikeCallRequest, streamChat, uploadChatAttachment, workspaceReply, type ApiModel, type ChatUsage } from "@/lib/api";
 import { autoTitle, createLocalChat, getLocalChat, getStoredModel, saveLocalChat, setStoredModel, useLocalChats, type LegacyMessage } from "@/lib/chatStore";
 import { applyListCommand, parseListCommand } from "@/lib/hermesLists";
 import { useServerSpeech } from "@/hooks/use-server-speech";
@@ -27,6 +27,7 @@ import { liveAgentForModel } from "@/lib/liveBrowser";
 import { VoiceCallButton } from "./VoiceCallButton";
 import { VoiceAvatar } from "./VoiceAvatar";
 import { HermesReminderCard } from "./HermesReminderCard";
+import { CallCard } from "@/components/telephony/CallCard";
 import { parseReminder, type ReminderDraft } from "@/lib/hermesReminders";
 
 /** Shrinks big screenshots/photos before upload (max 1800px, JPEG) so they upload fast and fit model limits. */
@@ -569,6 +570,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   const takeover = useBrowserTakeover();
   const [messages, setMessages] = useState<CostedMessage[]>(initialMessages);
   const [reminderDrafts, setReminderDrafts] = useState<Record<number, ReminderDraft>>({});
+  const [callDrafts, setCallDrafts] = useState<Record<number, string>>({});
   const [model, setModelState] = useState(initialModel);
   const [text, setText] = useState("");
   const [pending, setPending] = useState<Attachment[]>([]);
@@ -897,6 +899,11 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
       setReminderDrafts((drafts) => ({ ...drafts, [next.length - 1]: reminder }));
       return;
     }
+    // "מאיה, תתקשרי ל..." opens a card. The message itself never dials: the owner approves number and purpose with a click.
+    if (isLocal && effectiveModel === HERMES_MODEL && pending.length === 0 && !isMockMode() && looksLikeCallRequest(t)) {
+      setCallDrafts((drafts) => ({ ...drafts, [next.length - 1]: t }));
+      return;
+    }
     const listReply = isLocal && model === HERMES_MODEL && pending.length === 0 ? applyListCommand(parseListCommand(t)) : null;
     if (listReply) {
       const withAnswer = [...next, { role: "assistant" as const, content: listReply, createdAt: Date.now(), model: HERMES_MODEL }];
@@ -909,11 +916,13 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   };
   const dropReminder = (i: number) => setReminderDrafts((drafts) => { const next = { ...drafts }; delete next[i]; return next; });
   /** The way out of the card: the original message goes to Hermes like any other. */
+  const dropCall = (i: number) => setCallDrafts((drafts) => { const next = { ...drafts }; delete next[i]; return next; });
+  const addNote = (text: string) => setMessages((p) => { const next: CostedMessage[] = [...p, { role: "assistant", content: text, createdAt: Date.now(), model: HERMES_MODEL }]; persist(next); return next; });
   const sendReminderToHermes = (i: number) => {
     const m = messages[i];
     if (!m) return;
     if (thinking) { toast.error("Hermes עדיין עונה. נסה שוב כשיסיים."); return; }
-    dropReminder(i);
+    dropReminder(i); dropCall(i);
     const history: CostedMessage[] = i === messages.length - 1 ? messages : [...messages, { ...m, createdAt: Date.now() }];
     if (history !== messages) { setMessages(history); persist(history); }
     void respond(history, []);
@@ -921,7 +930,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
   /** A server-confirmed reminder replaces its card with a message that stays in the chat. */
   const keepReminder = (i: number, text: string) => {
     dropReminder(i);
-    setMessages((p) => { const next: CostedMessage[] = [...p, { role: "assistant", content: text, createdAt: Date.now(), model: HERMES_MODEL }]; persist(next); return next; });
+    addNote(text);
   };
   const retry = (i: number) => {
     if (thinking) return;
@@ -1082,6 +1091,7 @@ export function ChatView({ title, initialMessages = [], initialModel, useStoredM
                 : undefined}
             />
             {reminderDrafts[i] && <HermesReminderCard draft={reminderDrafts[i]} onCancel={() => dropReminder(i)} onSendToHermes={() => sendReminderToHermes(i)} onSaved={(text) => keepReminder(i, text)} />}
+            {callDrafts[i] && <CallCard text={callDrafts[i]} onClose={() => dropCall(i)} onSendToHermes={() => sendReminderToHermes(i)} onNote={addNote} />}
             </div>
           ))}
           {thinking && (

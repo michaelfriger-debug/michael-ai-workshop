@@ -95,7 +95,7 @@ describe("call history screen", () => {
     expect(api.getTelHistoryAudio).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /האזן להקלטה/ }));
     const player = await screen.findByLabelText("הקלטת השיחה");
-    expect(api.getTelHistoryAudio).toHaveBeenCalledWith("conv_AAAAAAAA11111111");
+    expect(api.getTelHistoryAudio).toHaveBeenCalledWith("conv_AAAAAAAA11111111", "browser");
     expect(player.getAttribute("src")).toBe("blob:fake-1");
     cleanup();
     expect(revokeUrl).toHaveBeenCalledWith("blob:fake-1");
@@ -139,7 +139,7 @@ describe("call history screen", () => {
     fireEvent.click(screen.getByRole("button", { name: /מה יימחק/ }));
     expect(await screen.findByText(/לא נמחק דבר/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "מחק לצמיתות" })).toBeNull();
-    expect(api.telHistoryDelete).toHaveBeenCalledWith("conv_AAAAAAAA11111111", false);
+    expect(api.telHistoryDelete).toHaveBeenCalledWith("conv_AAAAAAAA11111111", false, "browser");
   });
   it("paging: 'load more' passes the cursor and appends", async () => {
     api.getTelHistory

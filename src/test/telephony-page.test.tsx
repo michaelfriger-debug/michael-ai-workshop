@@ -1,9 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+vi.mock("@tanstack/react-router", async (orig) => ({ ...(await orig<typeof import("@tanstack/react-router")>()), Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a> }));
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   getTelOverview: vi.fn(), telDecide: vi.fn(async () => ({ ok: true, state: "approved" })), telSetSwitch: vi.fn(async () => ({ ok: true, enabled: true })),
-  telSaveConfig: vi.fn(async () => ({ ok: true })), telDialRequest: vi.fn(), telDialResolve: vi.fn(), telSetOutSwitch: vi.fn(async () => ({ ok: true, enabled: true })), telDialConfirm: vi.fn(async () => ({ ok: true, call_id: "X" })), telDelete: vi.fn(async () => ({ ok: true })), telPendingAction: vi.fn(async () => ({ ok: true })),
+  telSaveConfig: vi.fn(async () => ({ ok: true })), telDialRequest: vi.fn(), telDialParse: vi.fn(), getTelOutbound: vi.fn(async () => ({ enabled: true, calls: [], retentionDays: 30 })), telSetOutSwitch: vi.fn(async () => ({ ok: true, enabled: true })), telDialConfirm: vi.fn(async () => ({ ok: true, call_id: "X" })), telDelete: vi.fn(async () => ({ ok: true })), telPendingAction: vi.fn(async () => ({ ok: true })),
 }));
 vi.mock("@/lib/api", async (orig) => ({ ...(await orig<typeof import("@/lib/api")>()), ...api, isMockMode: () => false }));
 vi.mock("@/components/app/PageHeader", () => ({ PageHeader: ({ title }: { title: string }) => <h1>{title}</h1> }));
@@ -56,14 +57,18 @@ describe("telephony admin screen", () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("יש להגדיר את המספר שלך ואת המספר של מאיה לפני ההפעלה."));
   });
   it("outbound dialing is two steps: request shows the exact number, confirm sends the approval id with that same number", async () => {
-    api.telDialRequest.mockResolvedValue({ approval_id: "AP1", to: "+972506666666", expires_in: 120 });
+    api.telDialRequest.mockResolvedValue({ approval_id: "AP1", to: "+972506666666", name: "", purpose: "לקבוע תור", expires_in: 120 });
     await ready(); fireEvent.click(screen.getByRole("tab", { name: "חיוג" }));
+    fireEvent.click(screen.getByRole("button", { name: "הקלד מספר ומטרה" }));
+    fireEvent.change(screen.getByLabelText("שם היעד"), { target: { value: "מרפאת השיניים" } });
     fireEvent.change(screen.getByLabelText("מספר לחיוג"), { target: { value: "050-6666666" } });
-    fireEvent.click(screen.getByRole("button", { name: /בקש אישור לחיוג/ }));
-    expect(await screen.findByRole("alertdialog", { name: "אישור חיוג" })).toHaveTextContent("+972506666666");
+    fireEvent.change(screen.getByLabelText("מטרת השיחה"), { target: { value: "לקבוע תור" } });
+    fireEvent.click(screen.getByRole("button", { name: "המשך לאישור" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "אישור חיוג" });
+    expect(dialog).toHaveTextContent("050-666-6666"); expect(dialog).toHaveTextContent("לקבוע תור");
     expect(api.telDialConfirm).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /אשר וחייג/ }));
-    await waitFor(() => expect(api.telDialConfirm).toHaveBeenCalledWith("AP1", "+972506666666"));
+    await waitFor(() => expect(api.telDialConfirm).toHaveBeenCalledWith("AP1", "+972506666666", "לקבוע תור"));
   });
   it("dialing is not offered when the service is off", async () => {
     api.getTelOverview.mockResolvedValue({ ...base(), enabled: false });
