@@ -20,7 +20,7 @@ export function isMockMode(): boolean {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, public status?: number, public apiCode?: string) {
+  constructor(message: string, public status?: number, public apiCode?: string, public body?: Record<string, unknown>) {
     super(message);
   }
 }
@@ -1124,6 +1124,18 @@ const TEL_ERRORS: Record<string, string> = {
   category: "קטגוריה לא תקינה.", urgency: "רמת דחיפות לא תקינה.", action: "פעולה לא תקינה.", field: "שדה לא נתמך.", nothing: "אין מה לשנות.",
   provider: "ספק הטלפוניה לא הצליח לחייג.", outbound_disabled: "החיוג היוצא כבוי.", outbound_not_configured: "החיוג היוצא עדיין לא הוגדר בשרת.",
   purpose: "חסרה מטרה לשיחה.", purpose_mismatch: "המטרה לא תואמת לאישור.", number_not_israeli: "אפשר לחייג רק למספרים ישראליים תקינים.", duration_unverified: "לא הצלחתי לוודא את מגבלת אורך השיחה, ולכן לא חויג דבר.",
+  name_required: "כתוב את שם האדם או העסק. מאיה חייבת לוודא עם מי היא מדברת לפני שהיא אומרת למה התקשרה.",
+  name_sensitive: "השם כולל פרט רגיש או מספר, והוא נאמר בתחילת השיחה. כתוב רק את שם האדם או העסק.",
+  purpose_sensitive: "המטרה כוללת מידע רגיש, ולכן מאיה לא תמסור אותה בטלפון. נסח אותה בלי הפרט הזה.",
+  purpose_free_message: "מאיה לא מוסרת הודעה חופשית לאדם אחר. נסח שאלה קצרה או בקשה עניינית.",
+  purpose_unclear: "יש במטרה מילים שהמערכת לא מכירה. בדוק שאין בהן מידע פרטי.",
+  provider_not_supported: "החיוג דרך ספק הטלפוניה הזה חסום, כי הוא היה חושף את מטרת השיחה מראש. לא חויג דבר.",
+  purpose_channel_not_configured: "הערוץ המאובטח של מטרת השיחה עדיין לא הוגדר בשרת. לא חויג דבר.",
+  agent_not_two_stage: "הסוכנת היוצאת עדיין לא בגרסה שמוודאת עם מי היא מדברת. לא חויג דבר.",
+  purpose_in_request: "הבקשה נעצרה, כי מטרת השיחה הייתה נשלחת לספק מראש. לא חויג דבר.",
+  unexpected_address: "הבקשה נעצרה, כי היא הופנתה לכתובת לא מוכרת. לא חויג דבר.",
+  no_approval: "האישור לא נמצא. לא חויג דבר. בקש אישור חדש.",
+  tel_failed: "שגיאה פנימית בשרת הטלפוניה.",
   recent_dial: "חוייג המספר הזה לאחרונה. המתן כמה דקות.", provider_unknown: "לא ברור אם השיחה יצאה. בדוק בהיסטוריה לפני ניסיון נוסף.", active: "אי אפשר למחוק שיחה פעילה.", auth: "אין הרשאה.", origin: "הבקשה נדחתה.",
 };
 async function telCall<T>(path: string, init?: RequestInit): Promise<T> {
@@ -1132,7 +1144,7 @@ async function telCall<T>(path: string, init?: RequestInit): Promise<T> {
   try { res = await fetch(path, { ...init, signal: AbortSignal.timeout(20_000) }); } catch { throw new ApiError(hebrewError(undefined)); }
   let body: Record<string, unknown> = {};
   try { body = await res.json(); } catch { /* keep empty */ }
-  if (!res.ok) throw new ApiError(TEL_ERRORS[String(body["error"] ?? "")] ?? hebrewError(res.status), res.status, String(body["error"] ?? ""));
+  if (!res.ok) throw new ApiError(TEL_ERRORS[String(body["error"] ?? "")] ?? hebrewError(res.status), res.status, String(body["error"] ?? ""), body);
   return body as T;
 }
 export async function getTelOverview(): Promise<TelOverview> {
@@ -1157,7 +1169,7 @@ export type TelDialParse =
 export const telDialParse = (text: string) => telCall<TelDialParse>("/api/tel/dial/parse", postJson({ text }));
 /** Looks like "מאיה, תתקשרי ל...". Only decides whether to ask the server; the server decides what it means. */
 export const looksLikeCallRequest = (t: string) => t.length <= 500 && /(?:^|[\s,ש])(?:תתקשרי?|התקשרי?|תחייגי?|חייגי?|תצלצלי?|צלצלי?|(?:תרימי?|הרימי|הרם)\s+(?:טלפון|צלצול)|תעש[יה]\s+(?:טלפון|שיחה))(?=[\s,.!]|$)/u.test(t) && !/^\s*(?:אל|לא)\s/u.test(t);
-export const telDialRequest = (to: string, purpose: string, name = "") => telCall<{ approval_id: string; to: string; name?: string; purpose?: string; expires_in: number }>("/api/tel/dial/request", postJson({ to, purpose, name }));
+export const telDialRequest = (to: string, purpose: string, name = "", okWords: string[] = []) => telCall<{ approval_id: string; to: string; name?: string; purpose?: string; expires_in: number }>("/api/tel/dial/request", postJson({ to, purpose, name, ...(okWords.length ? { ok_words: okWords } : {}) }));
 export const telDialConfirm = (approval_id: string, to: string, purpose: string) => telCall<{ ok: boolean; call_id: string }>("/api/tel/dial/confirm", postJson({ approval_id, to, purpose }));
 export interface TelOutboundCall { id: string; conversationId: string; to: string; name: string; purpose: string; startedAt: number; durationSec: number; costUsd: number; active: boolean; outcome: string; outcomeText: string; summary: string; summaryReady: boolean; deleteAt: number }
 export const getTelOutbound = () => telCall<{ enabled: boolean; calls: TelOutboundCall[]; retentionDays: number }>("/api/tel/outbound", { cache: "no-store" });

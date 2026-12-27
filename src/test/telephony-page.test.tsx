@@ -60,6 +60,7 @@ describe("telephony admin screen", () => {
     api.telDialRequest.mockResolvedValue({ approval_id: "AP1", to: "+972506666666", name: "", purpose: "לקבוע תור", expires_in: 120 });
     await ready(); fireEvent.click(screen.getByRole("tab", { name: "חיוג" }));
     fireEvent.click(screen.getByRole("button", { name: "הקלד מספר ומטרה" }));
+    fireEvent.change(screen.getByLabelText("שם היעד"), { target: { value: "מרפאת השיניים" } });
     fireEvent.change(screen.getByLabelText("מספר לחיוג"), { target: { value: "050-6666666" } });
     fireEvent.change(screen.getByLabelText("מטרת השיחה"), { target: { value: "לקבוע תור" } });
     fireEvent.click(screen.getByRole("button", { name: "המשך לאישור" }));

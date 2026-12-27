@@ -43,6 +43,37 @@ describe("call card", () => {
     expect(f.onNote.mock.calls.map((c) => c[0]).join(" ")).not.toContain("הרכב"); // the content is not kept in the chat
     expect(f.onNote).toHaveBeenCalledTimes(2);
   });
+  it("asks about unknown words, sends exactly these words only after the owner approved them, and forgets them when the purpose changes", async () => {
+    const no = () => new ApiError("יש במטרה מילים שהמערכת לא מכירה.", 422, "purpose_unclear", { words: ["קומפרסור", "בוכנה"] });
+    api.telDialRequest.mockRejectedValueOnce(no()).mockRejectedValueOnce(no());
+    card(); await screen.findByRole("button", { name: "המשך לאישור" }); click("המשך לאישור");
+    expect(await screen.findByRole("group", { name: "מילים לבדיקה" })).toHaveTextContent("קומפרסור, בוכנה");
+    fireEvent.change(screen.getByLabelText("מטרת השיחה"), { target: { value: "לשאול על הקומפרסור" } });
+    expect(screen.queryByRole("group", { name: "מילים לבדיקה" })).toBeNull();
+    click("המשך לאישור"); await screen.findByRole("group", { name: "מילים לבדיקה" });
+    expect(api.telDialRequest.mock.calls.map((c) => c[3])).toEqual([[], []]);
+    click("המילים בסדר, המשך"); await screen.findByRole("alertdialog", { name: "אישור חיוג" });
+    expect(api.telDialRequest).toHaveBeenLastCalledWith("050-111-2222", "לשאול על הקומפרסור", "מוסך אבי", ["קומפרסור", "בוכנה"]);
+    expect(api.telDialConfirm).not.toHaveBeenCalled();
+  });
+  it("shows the kind of a sensitive purpose, and offers no way around it", async () => {
+    api.telDialRequest.mockRejectedValue(new ApiError("המטרה כוללת מידע רגיש", 422, "purpose_sensitive", { category: "מידע רפואי" }));
+    card(); await screen.findByRole("button", { name: "המשך לאישור" }); click("המשך לאישור");
+    expect(await screen.findByRole("alert")).toHaveTextContent("מידע רגיש (מידע רפואי)");
+    expect(screen.queryByRole("button", { name: /בסדר/ })).toBeNull();
+  });
+  it("needs a name before anything is sent", async () => {
+    api.telDialParse.mockResolvedValue({ ...parsed, name: "" }); card(); await screen.findByRole("button", { name: "המשך לאישור" }); click("המשך לאישור");
+    expect(screen.getByRole("alert")).toHaveTextContent("כתוב את שם האדם"); expect(api.telDialRequest).not.toHaveBeenCalled();
+  });
+  it("an internal error while dialing is not shown as \"no call went out\"", async () => {
+    api.telDialConfirm.mockRejectedValue(new ApiError("שגיאה", 502, "tel_failed")); card(); await toApproval(); click("אשר וחייג");
+    expect(await screen.findByText("מצב השיחה לא ידוע")).toBeInTheDocument(); expect(screen.queryByRole("button", { name: "חזור לפרטים" })).toBeNull();
+  });
+  it("a refusal before dialing says that no call went out", async () => {
+    api.telDialConfirm.mockRejectedValue(new ApiError("הסוכנת היוצאת עדיין לא בגרסה", 409, "agent_not_two_stage")); card(); await toApproval(); click("אשר וחייג");
+    expect(await screen.findByText("השיחה לא יצאה")).toBeInTheDocument(); expect(screen.getByRole("alert")).toHaveTextContent("הסוכנת היוצאת");
+  });
   it("the approval text comes from the server, not from the form", async () => {
     api.telDialRequest.mockResolvedValue({ ...stored, purpose: "מה שנשמר בשרת" });
     card(); expect(await toApproval()).toHaveTextContent("מה שנשמר בשרת");
@@ -52,7 +83,7 @@ describe("call card", () => {
     api.telDialParse.mockResolvedValue({ status: "ambiguous", name: "דני", purpose: "למסור שלום", later: false, options: [{ to: "+972503334444", name: "דני כהן" }, { to: "+972505556666", name: "דני לוי" }] });
     card("תתקשרי לדני ותגידי שלום"); await screen.findByRole("group", { name: "בחר למי להתקשר" });
     expect(screen.getByLabelText("מספר לחיוג")).toHaveValue(""); click("המשך לאישור"); expect(screen.getByRole("alert")).toHaveTextContent("חסר מספר"); expect(api.telDialRequest).not.toHaveBeenCalled();
-    click(/דני לוי/); click("המשך לאישור"); await waitFor(() => expect(api.telDialRequest).toHaveBeenCalledWith("050-555-6666", "למסור שלום", "דני לוי"));
+    click(/דני לוי/); click("המשך לאישור"); await waitFor(() => expect(api.telDialRequest).toHaveBeenCalledWith("050-555-6666", "למסור שלום", "דני לוי", []));
   });
   it("missing purpose, unknown contact and a later time: an editable form with an explanation, no approval request", async () => {
     api.telDialParse.mockResolvedValue({ status: "none", name: "רופא", purpose: "", later: true });
@@ -109,5 +140,15 @@ describe("outbound calls in the history", () => {
     render(<CallHistory enabled deleteEnabled={false} />); click("יוצאות");
     await screen.findByText("מוסך אבי: אין מענה"); expect(screen.getByText("מוסך אבי: הסתיימה, התקבלה תשובה")).toBeInTheDocument(); expect(screen.getByText("שיחה ישנה")).toBeInTheDocument();
     click(/אין מענה/); expect(await screen.findByText("לא התקיימה שיחה, ולכן אין תשובה.")).toBeInTheDocument(); expect(api.getTelHistoryItem).toHaveBeenCalledWith("conv_2", "outbound");
+  });
+});
+
+describe("every refusal of the outbound server has its own Hebrew text", () => {
+  const CODES = ["name_required", "name_sensitive", "purpose_sensitive", "purpose_free_message", "purpose_unclear", "provider_not_supported", "purpose_channel_not_configured", "agent_not_two_stage", "purpose_in_request", "unexpected_address", "tel_failed", "no_approval", "purpose", "purpose_mismatch", "number", "number_not_israeli", "outbound_disabled", "outbound_not_configured", "duration_unverified", "provider", "provider_unknown", "recent_dial", "used", "expired", "busy", "budget", "dial_limit", "number_mismatch"];
+  it.each(CODES)("%s", async (code) => {
+    const real = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: code, words: ["א"] }), { status: 422 })));
+    const e = await real.telDialRequest("1", "2", "3").catch((x: unknown) => x) as ApiError; vi.unstubAllGlobals();
+    expect(e.apiCode).toBe(code); expect(e.body?.["words"]).toEqual(["א"]); expect(e.message).not.toMatch(/^הבקשה נכשלה|[a-z_]{4,}/);
   });
 });

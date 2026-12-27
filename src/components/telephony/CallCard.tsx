@@ -36,6 +36,7 @@ export function CallCard({ text, onClose, onSendToHermes, onNote, onChanged }: P
   const [options, setOptions] = useState<{ to: string; name: string }[]>([]);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
+  const [words, setWords] = useState<string[]>([]); // words of the purpose that the server does not know; only the owner can approve them
   const [busy, setBusy] = useState(false);
   const [approval, setApproval] = useState<Approval | null>(null);
   const [left, setLeft] = useState(0);
@@ -92,16 +93,22 @@ export function CallCard({ text, onClose, onSendToHermes, onNote, onChanged }: P
     cb.current.onChanged?.();
   }, [call]);
 
-  const once = async (job: () => Promise<void>) => { if (lock.current) return; lock.current = true; setBusy(true); setError(""); try { await job(); } finally { lock.current = false; if (alive.current) setBusy(false); } };
-  const request = () => {
+  const once = async (job: () => Promise<void>) => { if (lock.current) return; lock.current = true; setBusy(true); setError(""); setWords([]); try { await job(); } finally { lock.current = false; if (alive.current) setBusy(false); } };
+  const request = (okWords: string[] = []) => {
+    if (!/\p{L}{2}/u.test(name)) { setError("כתוב את שם האדם או העסק. מאיה חייבת לוודא עם מי היא מדברת."); return; }
     if (!to.trim()) { setError("חסר מספר טלפון."); return; }
     if ((purpose.match(/\p{L}/gu) ?? []).length < 3) { setError("כתוב מה לשאול או למסור. מאיה תדבר רק על זה."); return; }
     void once(async () => {
       try {
-        const r = await telDialRequest(to, purpose, name);
+        const r = await telDialRequest(to, purpose, name, okWords);
         if (!alive.current) return;
         setApproval({ id: r.approval_id, to: r.to, name: r.name ?? "", purpose: r.purpose ?? "", until: Date.now() + r.expires_in * 1000 }); setLeft(r.expires_in); setNote(""); setOptions([]); setStep("approve");
-      } catch (e) { if (alive.current) setError(msg(e, "הבקשה נכשלה. לא חויג דבר.")); }
+      } catch (e) {
+        if (!alive.current) return;
+        const b = e instanceof ApiError ? e.body : undefined, w = Array.isArray(b?.["words"]) ? b["words"].filter((x): x is string => typeof x === "string") : [];
+        if (e instanceof ApiError && e.apiCode === "purpose_unclear") setWords(w);
+        setError(msg(e, "הבקשה נכשלה. לא חויג דבר.") + (b?.["category"] ? ` (${String(b["category"])})` : ""));
+      }
     });
   };
   const confirm = () => {
@@ -117,7 +124,8 @@ export function CallCard({ text, onClose, onSendToHermes, onNote, onChanged }: P
         cb.current.onChanged?.();
         if (!alive.current) return;
         // A known refusal of the server means that no call went out. Anything else may have, so no new attempt is offered here.
-        const refused = e instanceof ApiError && !!e.apiCode && e.apiCode !== "provider_unknown" && e.apiCode !== "used";
+        // "tel_failed" is an internal error that can also happen after the provider was asked.
+        const refused = e instanceof ApiError && !!e.apiCode && !["provider_unknown", "used", "tel_failed"].includes(e.apiCode);
         setRetryable(refused); setApproval(null); setStep("failed");
         setError(refused ? msg(e, "") : "לא ברור אם השיחה יצאה. לא מחייגים שוב לבד. בדוק בטלפוניה, תחת היסטוריה, יוצאות.");
       }
@@ -147,7 +155,7 @@ export function CallCard({ text, onClose, onSendToHermes, onNote, onChanged }: P
       <div><dt className="text-muted-foreground">אל</dt><dd className="text-base font-medium">{approval.name && <>{approval.name} </>}<span dir="ltr">{localNumber(approval.to)}</span></dd></div>
       <div><dt className="text-muted-foreground">מטרה</dt><dd className="text-base">{approval.purpose}</dd></div>
     </dl>
-    <p className="text-xs text-muted-foreground">מאיה תאמר שהיא עוזרת בינה מלאכותית שלך, ותדבר רק על המטרה הזו. האישור תקף לשיחה אחת, עוד {left} שניות.</p>
+    <p className="text-xs text-muted-foreground">מאיה תאמר שהיא עוזרת בינה מלאכותית שלך, ותגיד למה היא מתקשרת רק אחרי שמי שענה אמר את השם. האישור תקף לשיחה אחת, עוד {left} שניות.</p>
     {alert}
     <div className="flex flex-wrap gap-2">
       <button type="button" disabled={busy} className={main} onClick={confirm}>{busy ? "מחייגת…" : "אשר וחייג"}</button>
@@ -159,12 +167,13 @@ export function CallCard({ text, onClose, onSendToHermes, onNote, onChanged }: P
     <h3 className="font-medium">בקשה למאיה להתקשר</h3>
     {note && <p role="status" className="text-sm">{note}</p>}
     {options.length > 0 && <div role="group" aria-label="בחר למי להתקשר" className="flex flex-wrap gap-2">{options.map((o) => <button key={o.to} type="button" className="min-h-11 rounded-lg border border-border px-3 text-sm hover:bg-accent" onClick={() => { setName(o.name); setTo(localNumber(o.to)); setOptions([]); setNote(""); }}>{o.name} <span dir="ltr" className="text-muted-foreground">{localNumber(o.to)}</span></button>)}</div>}
-    <label className="block space-y-1 text-sm">למי<input aria-label="שם היעד" className={field} value={name} maxLength={40} disabled={busy} onChange={(e) => setName(e.target.value)} /></label>
+    <label className="block space-y-1 text-sm">למי<input aria-label="שם היעד" className={field} value={name} maxLength={40} disabled={busy} onChange={(e) => setName(e.target.value)} /><span className="block text-xs text-muted-foreground">השם שבו האדם או העסק מציג את עצמו. בשם כמו "אמא" מאיה לא תוכל לוודא מי ענה.</span></label>
     <label className="block space-y-1 text-sm">מספר טלפון<input aria-label="מספר לחיוג" dir="ltr" inputMode="tel" className={field} value={to} disabled={busy} onChange={(e) => setTo(e.target.value)} /></label>
-    <label className="block space-y-1 text-sm">מה לשאול או למסור<textarea aria-label="מטרת השיחה" rows={2} maxLength={300} className={field} value={purpose} disabled={busy} onChange={(e) => setPurpose(e.target.value)} /></label>
+    <label className="block space-y-1 text-sm">מה לשאול או למסור<textarea aria-label="מטרת השיחה" rows={2} maxLength={300} className={field} value={purpose} disabled={busy} onChange={(e) => { setPurpose(e.target.value); setWords([]); }} /></label>
     {alert}
+    {words.length > 0 && <div role="group" aria-label="מילים לבדיקה" className="space-y-2 rounded-lg border border-border p-3 text-sm"><p>המילים: <strong>{words.join(", ")}</strong></p><button type="button" disabled={busy} className={plain} onClick={() => request(words)}>המילים בסדר, המשך</button></div>}
     <div className="flex flex-wrap gap-2">
-      <button type="button" disabled={busy} className={main} onClick={request}>{busy ? "בודק…" : "המשך לאישור"}</button>
+      <button type="button" disabled={busy} className={main} onClick={() => request()}>{busy ? "בודק…" : "המשך לאישור"}</button>
       {onSendToHermes && <button type="button" disabled={busy} className={plain} onClick={onSendToHermes}>שלח ל־Hermes במקום</button>}
       <button type="button" disabled={busy} className={plain} onClick={onClose}>בטל</button>
     </div>
