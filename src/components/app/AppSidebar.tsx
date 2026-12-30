@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Bell, Bot, Brain, Building2, Clapperboard, Feather, Folder, Globe, ImagePlay, Lock, Mic, Monitor, Network, Phone, Plus, Search, Settings, Users, X } from "lucide-react";
+import { Bell, Bot, Brain, Building2, Clapperboard, Feather, Folder, Globe, Headset, ImagePlay, Lock, Mic, Monitor, Network, Phone, Plus, Search, Settings, Users, X } from "lucide-react";
 import { getAgents, getMockChats, getNotifications, getWorkspaceList } from "@/lib/api";
 import { useActiveChats } from "@/lib/activeChats";
 import { useLocalChats } from "@/lib/chatStore";
@@ -199,6 +199,10 @@ export function AppSidebar({ onNavigate, onClose }: { onNavigate?: () => void; o
         <Link to="/site-check" onClick={onNavigate} className={cn(item, "mt-1", is("/site-check") && active)}>
           <Globe className="size-4" /> בדיקת אתר
         </Link>
+        {/* a separate service behind the same sign-in, so a full page load and not a router link */}
+        <a href="/wa-agents/" onClick={onNavigate} className={cn(item, "mt-1")}>
+          <Headset className="size-4" /> סוכני שירות
+        </a>
 
         <Label>סוכנים</Label>
         {agents.map((a) => {
